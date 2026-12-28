@@ -11,7 +11,7 @@ documento firmado (envía solo el número del certificado).
 
 | Caso | Cómo |
 |---|---|
-| Una PC | Abrir `dist\RustPDF-1.3.0-x64.msi` (pide administrador e instala para todos los usuarios) |
+| Una PC | Descargar `RustPDF-1.3.0-x64.msi` de [Releases](https://github.com/jrsprescott/rustpdf/releases) y abrirlo (pide administrador e instala para todos los usuarios) |
 | Muchas PC, sin ventanas | `msiexec /i RustPDF-1.3.0-x64.msi /qn` |
 | Actualizar | Instalar el MSI nuevo encima; reemplaza la versión anterior |
 | Desinstalar | *Configuración → Aplicaciones*, o `msiexec /x RustPDF-1.3.0-x64.msi /qn` |
@@ -129,3 +129,7 @@ Para depurar sin robar el foco: `RUSTPDF_POS=x,y`, en píxeles físicos.
 
 PDFium 162.0.8230 (sin JavaScript) procede de `bblanchon/pdfium-binaries`. Tesseract 5.5.6 se compila con
 `vendor/ocr/compilar-tesseract.sh`. Las licencias se reúnen en `dist\licencias.txt`.
+
+## Licencia
+
+[MIT](LICENSE). Los componentes de terceros conservan las suyas, que se instalan en `licencias.txt`.

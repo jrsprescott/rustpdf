@@ -3,6 +3,7 @@ name = "rustpdf-vista"
 version = "1.3.0"
 edition = "2024"
 description = "Vista previa de PDF en el Explorador de Windows"
+license = "MIT"
 publish = false
 
 [lib]

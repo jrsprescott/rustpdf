@@ -6,6 +6,7 @@ name = "rustpdf"
 version = "1.3.0"
 edition = "2024"
 description = "Lector y editor de PDF ligero para Windows"
+license = "MIT"
 publish = false
 
 [dependencies]

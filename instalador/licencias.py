@@ -15,7 +15,8 @@ while pending:
         pending += [d["pkg"] for d in nodes[node]["deps"] if any(k["kind"] is None for k in d["dep_kinds"])]
 used.remove(data["resolve"]["root"])
 
-parts, texts = ["RustPDF incluye estos componentes de terceros.\n"], {}
+own = (root / "LICENSE").read_text(encoding="utf-8")
+parts, texts = [f"RustPDF\n\n{own}\nRustPDF incluye estos componentes de terceros.\n"], {}
 def add(title, files):
     parts.append(f"\n{'=' * 78}\n{title}\n{'=' * 78}\n")
     for f in files:
