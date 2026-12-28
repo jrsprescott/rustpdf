@@ -1,0 +1,1958 @@
+//! Cambios sobre el documento: anotaciones, texto, imágenes y páginas.
+//!
+//! Lo que el usuario añade (texto, imágenes, firmas, dibujos) se guarda como anotación estándar, así que
+//! puede moverse o borrarse después y no altera el contenido original de la página.
+
+use std::collections::HashSet;
+use std::ffi::{CStr, CString, c_int, c_ulong, c_void};
+use std::io::Write;
+use std::ptr;
+use std::rc::Rc;
+
+use super::{BITMAP_BGRX, Document, FileAccess, FileWrite, Handle, Library, NORMAL_SPAN, PdfError, RectF, write_block};
+use crate::text::Rect;
+use crate::wide;
+
+const BITMAP_BGR: c_int = 2;
+const BITMAP_BGRA: c_int = 4;
+const ANNOT_TEXT: c_int = 1;
+const ANNOT_LINK: c_int = 2;
+const ANNOT_SQUARE: c_int = 5;
+const ANNOT_CIRCLE: c_int = 6;
+const ANNOT_HIGHLIGHT: c_int = 9;
+const ANNOT_UNDERLINE: c_int = 10;
+const ANNOT_SQUIGGLY: c_int = 11;
+const ANNOT_STRIKEOUT: c_int = 12;
+const ANNOT_STAMP: c_int = 13;
+const ANNOT_INK: c_int = 15;
+const ANNOT_POPUP: c_int = 16;
+const ANNOT_WIDGET: c_int = 20;
+const FLAG_PRINT: c_int = 4;
+const OBJECT_TEXT: c_int = 1;
+const OBJECT_IMAGE: c_int = 3;
+const OBJECT_FORM: c_int = 5;
+const FONT_TRUETYPE: c_int = 2;
+const INVISIBLE_TEXT: c_int = 3;
+const SAVE_FULL: u32 = 2;
+const SAVE_UNLOCKED: u32 = 3;
+/// Lado de una nota adhesiva, en puntos.
+const NOTE_SIZE: f64 = 22.0;
+/// Interlineado respecto al tamaño de letra.
+pub const LINE_SPACING: f64 = 1.2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rgb(pub u8, pub u8, pub u8);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Markup {
+    Highlight,
+    Underline,
+    Squiggly,
+    StrikeOut,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    Rectangle,
+    Ellipse,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Family {
+    Sans,
+    Serif,
+    Mono,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextStyle {
+    pub family: Family,
+    pub bold: bool,
+    pub italic: bool,
+    pub size: f32,
+    pub color: Rgb,
+}
+
+/// Imagen lista para insertar.
+#[derive(Clone, PartialEq)]
+pub enum Image {
+    /// Archivo JPEG completo: se incrusta sin volver a comprimir.
+    Jpeg { data: Vec<u8>, width: u32, height: u32 },
+    /// Píxeles BGRA de arriba abajo.
+    Pixels { data: Vec<u8>, width: u32, height: u32 },
+}
+
+impl std::fmt::Debug for Image {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (w, h) = self.size();
+        write!(f, "Image({w}x{h})")
+    }
+}
+
+impl Image {
+    pub fn size(&self) -> (u32, u32) {
+        match self {
+            Self::Jpeg { width, height, .. } | Self::Pixels { width, height, .. } => (*width, *height),
+        }
+    }
+}
+
+/// Elemento de una página que se puede seleccionar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Annot(usize),
+    Object(usize),
+}
+
+/// Esquina o borde donde va el folio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    TopRight,
+    TopLeft,
+    BottomRight,
+    BottomCenter,
+}
+
+/// Numeración de expedientes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Folio {
+    /// Texto anterior al número, como «Folio ».
+    pub prefix: String,
+    pub first: u32,
+    /// Cifras mínimas: se completa con ceros.
+    pub digits: usize,
+    pub place: Place,
+    /// La última página lleva el primer número, como en los expedientes que crecen por delante.
+    pub descending: bool,
+    /// Añade debajo el número en letras.
+    pub in_words: bool,
+}
+
+impl Folio {
+    /// Interpreta el primer folio, como `000125` o `Folio 12`.
+    pub fn parse(first: &str) -> Option<(String, u32, usize)> {
+        let first = first.trim();
+        let digits = first.bytes().rev().take_while(u8::is_ascii_digit).count();
+        let (prefix, number) = first.split_at(first.len() - digits);
+        Some((prefix.to_owned(), number.parse().ok()?, digits))
+    }
+
+    /// Líneas del folio de una página.
+    fn lines(&self, page: usize, total: usize) -> Vec<String> {
+        let offset = if self.descending { total - 1 - page } else { page };
+        let n = self.first.saturating_add(u32::try_from(offset).unwrap_or(u32::MAX));
+        let mut lines = vec![format!("{}{n:0width$}", self.prefix, width = self.digits)];
+        if self.in_words {
+            lines.push(crate::text::in_words(n));
+        }
+        lines
+    }
+}
+
+/// Los puntos y rectángulos van en coordenadas 0..1 de la página tal como se ve.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Edit {
+    Markup { page: usize, kind: Markup, rects: Vec<Rect>, color: Rgb },
+    Ink { page: usize, strokes: Vec<Vec<(f32, f32)>>, color: Rgb, width: f32 },
+    Shape { page: usize, kind: Shape, rect: Rect, color: Rgb, width: f32 },
+    Note { page: usize, at: (f32, f32), text: String, color: Rgb },
+    Text { page: usize, at: (f32, f32), lines: Vec<String>, style: TextStyle, frame: Option<Rect> },
+    Image { page: usize, rect: Rect, image: Image },
+    Move { page: usize, target: Target, rect: Rect },
+    Delete { page: usize, target: Target },
+    SetNote { page: usize, annot: usize, text: String },
+    ReplaceLine { page: usize, first: usize, last: usize, text: String, font: Option<Vec<u8>> },
+    InsertBlank { at: usize },
+    InsertPdf { at: usize, data: Vec<u8> },
+    DeletePages(Vec<usize>),
+    RotatePages(Vec<usize>),
+    MovePage { from: usize, to: usize },
+    Watermark { text: String, color: Rgb, opacity: u8 },
+    NumberPages,
+    Folio(Folio),
+    Flatten,
+}
+
+impl Edit {
+    /// Página afectada, o `None` si cambia todo el documento.
+    pub fn page(&self) -> Option<usize> {
+        match self {
+            Self::Markup { page, .. }
+            | Self::Ink { page, .. }
+            | Self::Shape { page, .. }
+            | Self::Note { page, .. }
+            | Self::Text { page, .. }
+            | Self::Image { page, .. }
+            | Self::Move { page, .. }
+            | Self::Delete { page, .. }
+            | Self::SetNote { page, .. }
+            | Self::ReplaceLine { page, .. } => Some(*page),
+            _ => None,
+        }
+    }
+}
+
+/// Anotación visible de una página.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnnotInfo {
+    pub index: usize,
+    pub rect: Rect,
+    pub is_note: bool,
+    /// Resaltados y similares siguen al texto y no se mueven.
+    pub movable: bool,
+    pub contents: String,
+}
+
+/// Línea de texto existente que se va a editar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LineInfo {
+    pub page: usize,
+    pub first: usize,
+    pub last: usize,
+    pub rect: Rect,
+    pub text: String,
+    pub style: TextStyle,
+    /// Nombre de la fuente original, sin el prefijo de subconjunto.
+    pub font: String,
+    /// La fuente incrustada solo trae los caracteres usados: puede faltar alguno al escribir.
+    pub known: HashSet<char>,
+}
+
+/// Tramo de texto con su aspecto, para convertir a otros formatos.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextSpan {
+    pub rect: Rect,
+    pub text: String,
+    pub style: TextStyle,
+    pub font: String,
+}
+
+/// Palabra reconocida por el OCR.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OcrWord {
+    pub rect: Rect,
+    pub text: String,
+}
+
+fn failed(what: &str) -> PdfError {
+    PdfError::Edit(what.to_owned())
+}
+
+fn number(n: usize) -> Result<c_int, PdfError> {
+    c_int::try_from(n).map_err(|_| PdfError::Page(n))
+}
+
+/// Relación entre la página tal como se ve y sus coordenadas internas.
+#[derive(Clone, Copy)]
+struct Frame {
+    origin: (f64, f64),
+    /// Vectores de un punto (1/72") hacia la derecha y hacia abajo, en coordenadas internas.
+    right: (f64, f64),
+    down: (f64, f64),
+    /// Tamaño visible en puntos.
+    size: (f64, f64),
+}
+
+impl Frame {
+    fn at(&self, x: f64, y: f64) -> (f64, f64) {
+        (self.origin.0 + self.right.0 * x + self.down.0 * y, self.origin.1 + self.right.1 * x + self.down.1 * y)
+    }
+
+    /// Punto 0..1 a coordenadas internas.
+    fn point(&self, p: (f32, f32)) -> [f32; 2] {
+        let (x, y) = self.at(f64::from(p.0) * self.size.0, f64::from(p.1) * self.size.1);
+        [x as f32, y as f32]
+    }
+
+    fn rect(&self, r: Rect) -> RectF {
+        let ([ax, ay], [bx, by]) = (self.point((r.x0, r.y0)), self.point((r.x1, r.y1)));
+        RectF { left: ax.min(bx), right: ax.max(bx), top: ay.max(by), bottom: ay.min(by) }
+    }
+
+    /// Matriz que coloca el cuadrado unidad (o una línea de texto) derecho y con la escala dada.
+    fn upright(&self, x: f64, y: f64, w: f64, h: f64) -> [f64; 6] {
+        let (e, f) = self.at(x, y);
+        [self.right.0 * w, self.right.1 * w, -self.down.0 * h, -self.down.1 * h, e, f]
+    }
+}
+
+fn is_valid(r: &RectF) -> bool {
+    r.right - r.left > 0.01 && r.top - r.bottom > 0.01
+}
+
+/// Transformación que lleva el rectángulo `a` al `b`.
+fn mapping(a: &RectF, b: &RectF) -> [f64; 6] {
+    let (sx, sy) = ((b.right - b.left) / (a.right - a.left), (b.top - b.bottom) / (a.top - a.bottom));
+    let (sx, sy) = (f64::from(sx), f64::from(sy));
+    [sx, 0.0, 0.0, sy, f64::from(b.left) - f64::from(a.left) * sx, f64::from(b.bottom) - f64::from(a.bottom) * sy]
+}
+
+/// Página abierta solo mientras dura un cambio.
+struct OpenPage<'doc> {
+    doc: &'doc Document,
+    handle: Handle,
+}
+
+impl Drop for OpenPage<'_> {
+    fn drop(&mut self) {
+        // SAFETY: la página se abrió en `Document::edit_page` y no se usa después.
+        unsafe { (self.doc.0.api.close_page)(self.handle) };
+    }
+}
+
+struct Annot<'page> {
+    page: &'page OpenPage<'page>,
+    handle: Handle,
+}
+
+impl Drop for Annot<'_> {
+    fn drop(&mut self) {
+        // SAFETY: anotación abierta por este mismo tipo.
+        unsafe { (self.page.doc.0.api.annot_close)(self.handle) };
+    }
+}
+
+struct Font<'doc> {
+    doc: &'doc Document,
+    handle: Handle,
+}
+
+impl Drop for Font<'_> {
+    fn drop(&mut self) {
+        // SAFETY: fuente cargada por `Document::load_font`; los objetos creados conservan su referencia.
+        unsafe { (self.doc.0.api.font_close)(self.handle) };
+    }
+}
+
+impl Library {
+    /// Crea un documento con una imagen por página.
+    pub fn images_to_pdf(&self, images: impl IntoIterator<Item = Image>) -> Result<Document, PdfError> {
+        /// Tamaño A4 en puntos; las imágenes se ajustan a él sin ampliarse más de la cuenta.
+        const A4: (f64, f64) = (595.28, 841.89);
+        let doc = self.create()?;
+        for (i, image) in images.into_iter().enumerate() {
+            let (w, h) = (f64::from(image.size().0.max(1)), f64::from(image.size().1.max(1)));
+            let paper = if w > h { (A4.1, A4.0) } else { A4 };
+            let scale = (paper.0 / w).min(paper.1 / h);
+            doc.add_image_page(i, (w * scale, h * scale), &image)?;
+        }
+        Ok(doc)
+    }
+}
+
+impl Document {
+    /// Suelta la página en uso para que el próximo dibujo relea sus cambios.
+    pub fn forget_page(&self) {
+        for (_, page) in [self.0.last_page.take(), self.0.form_page.take()].into_iter().flatten() {
+            self.0.close_page(page);
+        }
+    }
+
+    fn edit_page(&self, index: usize) -> Result<OpenPage<'_>, PdfError> {
+        self.forget_page();
+        // SAFETY: documento abierto; PDFium valida el índice.
+        let handle = unsafe { (self.0.api.load_page)(self.0.handle, number(index)?) };
+        if handle.is_null() { Err(PdfError::Page(index)) } else { Ok(OpenPage { doc: self, handle }) }
+    }
+
+    pub fn page_count(&self) -> usize {
+        // SAFETY: documento abierto.
+        usize::try_from(unsafe { (self.0.api.page_count)(self.0.handle) }).unwrap_or(0)
+    }
+
+    fn new_page(&self, at: usize, (w, h): (f64, f64)) -> Result<(), PdfError> {
+        self.forget_page();
+        // SAFETY: documento abierto; la página creada se cierra enseguida.
+        unsafe {
+            let page = (self.0.api.page_new)(self.0.handle, number(at)?, w, h);
+            if page.is_null() {
+                return Err(failed("No se pudo crear la página."));
+            }
+            (self.0.api.page_generate)(page);
+            (self.0.api.close_page)(page);
+        }
+        Ok(())
+    }
+
+    /// Inserta una página ocupada por una imagen.
+    pub fn add_image_page(&self, at: usize, size: (f64, f64), image: &Image) -> Result<(), PdfError> {
+        self.new_page(at, size)?;
+        let page = self.edit_page(at)?;
+        let object = page.image(image)?;
+        page.place(object, page.frame()?.upright(0.0, size.1, size.0, size.1))?;
+        page.generate()
+    }
+
+    /// Escribe una copia completa del documento.
+    pub fn save(&self, out: &mut dyn Write) -> Result<(), PdfError> {
+        self.write(out, SAVE_FULL)
+    }
+
+    /// Copia sin contraseña.
+    pub fn to_bytes_unlocked(&self) -> Result<Vec<u8>, PdfError> {
+        let mut bytes = Vec::new();
+        self.write(&mut bytes, SAVE_UNLOCKED)?;
+        Ok(bytes)
+    }
+
+    fn write(&self, out: &mut dyn Write, flags: u32) -> Result<(), PdfError> {
+        // La página del formulario sigue abierta: cerrarla quitaría el campo activo a media palabra.
+        if let Some((_, page)) = self.0.last_page.take() {
+            self.0.close_page(page);
+        }
+        // SAFETY: solo se borra la duración del préstamo; `sink` no sobrevive a esta función.
+        let out = unsafe { std::mem::transmute::<*mut (dyn Write + '_), *mut (dyn Write + 'static)>(out) };
+        let mut sink = FileWrite { version: 1, write: write_block, out, error: None };
+        // SAFETY: documento abierto y `sink` vivo durante la llamada.
+        let ok = unsafe { (self.0.api.save_copy)(self.0.handle, &mut sink, flags) } != 0;
+        match sink.error {
+            Some(e) => Err(PdfError::Edit(format!("No se pudo guardar: {e}"))),
+            None if ok => Ok(()),
+            None => Err(failed("No se pudo guardar el documento.")),
+        }
+    }
+
+    pub fn to_bytes(&self) -> Result<Vec<u8>, PdfError> {
+        let mut bytes = Vec::new();
+        self.save(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    /// Añade páginas de otro documento; `None` las copia todas.
+    pub fn import(&self, source: &Document, pages: Option<&[usize]>, at: usize) -> Result<(), PdfError> {
+        self.forget_page();
+        source.forget_page();
+        let pages = pages.map(|p| p.iter().map(|&n| number(n)).collect::<Result<Vec<_>, _>>()).transpose()?;
+        let (list, len) = pages.as_ref().map_or((ptr::null(), 0), |p| (p.as_ptr(), p.len() as c_ulong));
+        // SAFETY: ambos documentos abiertos; la lista vive durante la llamada.
+        let ok = unsafe { (self.0.api.import_pages)(self.0.handle, source.0.handle, list, len, number(at)?) };
+        let mut borrowed = self.0.borrowed.borrow_mut();
+        borrowed.push(Rc::clone(&source.0));
+        if ok != 0 { Ok(()) } else { Err(failed("No se pudieron copiar las páginas.")) }
+    }
+
+    /// Documento nuevo en A4 con dos o cuatro páginas por hoja.
+    pub fn per_sheet(&self, library: &Library, count: usize) -> Result<Document, PdfError> {
+        const A4: (f32, f32) = (595.28, 841.89);
+        // Las anotaciones no se copian: antes se fijan.
+        self.apply(&Edit::Flatten)?;
+        self.forget_page();
+        let (w, h) = self.page_size(0).ok_or(PdfError::Page(0))?;
+        // Dos páginas verticales van en una hoja apaisada; cuatro conservan la orientación.
+        let is_wide = (w > h) != (count == 2);
+        let ((sw, sh), (x, y)) = match (is_wide, count) {
+            (true, 2) => ((A4.1, A4.0), (2, 1)),
+            (false, 2) => (A4, (1, 2)),
+            (true, _) => ((A4.1, A4.0), (2, 2)),
+            (false, _) => (A4, (2, 2)),
+        };
+        // SAFETY: documento abierto; devuelve otro propio, que `wrap` cierra al soltarse.
+        let handle = unsafe { (self.0.api.import_several)(self.0.handle, sw, sh, x, y) };
+        let new = library.wrap(handle, super::Source::default())?;
+        new.0.borrowed.borrow_mut().push(Rc::clone(&self.0));
+        Ok(new)
+    }
+
+    fn load_font(&self, style: &TextStyle, text: &str, data: Option<&[u8]>) -> Result<Font<'_>, PdfError> {
+        let api = &self.0.api;
+        let encodable = text
+            .chars()
+            .all(|c| matches!(c, ' '..='~' | '\u{A0}'..='\u{FF}') || "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ".contains(c));
+        let system = if data.is_none() && !encodable { crate::fonts::system_font(style) } else { None };
+        // SAFETY: documento abierto; PDFium copia los datos de la fuente.
+        let handle = unsafe {
+            match data.or(system.as_deref()) {
+                Some(d) => {
+                    let len = u32::try_from(d.len()).map_err(|_| failed("La fuente es demasiado grande."))?;
+                    (api.font_load)(self.0.handle, d.as_ptr(), len, FONT_TRUETYPE, 1)
+                }
+                None => (api.font_standard)(self.0.handle, standard_name(style).as_ptr()),
+            }
+        };
+        if handle.is_null() { Err(failed("No se pudo cargar la fuente.")) } else { Ok(Font { doc: self, handle }) }
+    }
+
+    fn text_object(&self, font: Handle, size: f32, text: &str) -> Result<Handle, PdfError> {
+        let text = wide(text);
+        // SAFETY: documento y fuente abiertos; el texto termina en NUL.
+        unsafe {
+            let object = (self.0.api.text_new)(self.0.handle, font, size);
+            if object.is_null() {
+                return Err(failed("No se pudo crear el texto."));
+            }
+            if (self.0.api.text_set)(object, text.as_ptr()) == 0 {
+                (self.0.api.object_destroy)(object);
+                return Err(failed("La fuente no admite ese texto."));
+            }
+            Ok(object)
+        }
+    }
+
+    /// Aplica un cambio. Si falla, el documento puede haber quedado a medias: quien llama debe
+    /// restaurar la copia previa.
+    pub fn apply(&self, edit: &Edit) -> Result<(), PdfError> {
+        match edit {
+            Edit::Markup { page, kind, rects, color } => self.add_markup(*page, *kind, rects, *color),
+            Edit::Ink { page, strokes, color, width } => self.add_ink(*page, strokes, *color, *width),
+            Edit::Shape { page, kind, rect, color, width } => {
+                let page = self.edit_page(*page)?;
+                let subtype = if *kind == Shape::Rectangle { ANNOT_SQUARE } else { ANNOT_CIRCLE };
+                let annot = page.create(subtype, &page.frame()?.rect(*rect))?;
+                annot.color(*color);
+                annot.border(*width);
+                Ok(())
+            }
+            Edit::Note { page, at, text, color } => {
+                let page = self.edit_page(*page)?;
+                let f = page.frame()?;
+                let (w, h) = ((NOTE_SIZE / f.size.0) as f32, (NOTE_SIZE / f.size.1) as f32);
+                let rect = f.rect(Rect { x0: at.0, y0: at.1, x1: at.0 + w, y1: at.1 + h });
+                let annot = page.create(ANNOT_TEXT, &rect)?;
+                annot.color(*color);
+                annot.set_string(c"Contents", text)
+            }
+            Edit::Text { page, at, lines, style, frame } => self.add_text(*page, *at, lines, style, *frame),
+            Edit::Image { page, rect, image } => {
+                let page = self.edit_page(*page)?;
+                let f = page.frame()?;
+                let annot = page.create(ANNOT_STAMP, &f.rect(*rect))?;
+                let object = page.image(image)?;
+                let (w, h) = (f64::from(rect.x1 - rect.x0) * f.size.0, f64::from(rect.y1 - rect.y0) * f.size.1);
+                annot.append(object, f.upright(f64::from(rect.x0) * f.size.0, f64::from(rect.y1) * f.size.1, w, h))
+            }
+            Edit::Move { page, target, rect } => self.move_target(*page, *target, *rect),
+            Edit::Delete { page, target } => {
+                let page = self.edit_page(*page)?;
+                match target {
+                    Target::Annot(i) => {
+                        // SAFETY: página abierta; PDFium valida el índice.
+                        let ok = unsafe { (self.0.api.annot_remove)(page.handle, number(*i)?) };
+                        if ok != 0 { Ok(()) } else { Err(failed("No se pudo borrar la anotación.")) }
+                    }
+                    Target::Object(i) => {
+                        page.remove_object(page.object(*i)?)?;
+                        page.generate()
+                    }
+                }
+            }
+            Edit::SetNote { page, annot, text } => self.edit_page(*page)?.annot(*annot)?.set_string(c"Contents", text),
+            Edit::ReplaceLine { page, first, last, text, font } => {
+                self.replace_line(*page, *first, *last, text, font.as_deref())
+            }
+            Edit::InsertBlank { at } => {
+                let near = at.saturating_sub(1).min(self.page_count().saturating_sub(1));
+                self.new_page(*at, self.page_size(near).unwrap_or((595.0, 842.0)))
+            }
+            Edit::InsertPdf { at, data } => {
+                let other = Library(std::rc::Rc::clone(&self.0.api)).open_bytes(data.clone(), None)?;
+                self.import(&other, None, *at)
+            }
+            Edit::DeletePages(pages) => {
+                if pages.len() >= self.page_count() {
+                    return Err(failed("El documento debe conservar al menos una página."));
+                }
+                self.forget_page();
+                let mut pages = pages.clone();
+                pages.sort_unstable();
+                pages.dedup();
+                for &p in pages.iter().rev() {
+                    // SAFETY: documento abierto y ninguna página en uso.
+                    unsafe { (self.0.api.page_delete)(self.0.handle, number(p)?) };
+                }
+                Ok(())
+            }
+            Edit::RotatePages(pages) => {
+                for &p in pages {
+                    let page = self.edit_page(p)?;
+                    // SAFETY: página abierta.
+                    unsafe {
+                        let turns = (self.0.api.page_rotation)(page.handle);
+                        (self.0.api.page_set_rotation)(page.handle, (turns + 1) % 4);
+                    }
+                }
+                Ok(())
+            }
+            Edit::MovePage { from, to } => {
+                self.forget_page();
+                let from = number(*from)?;
+                // SAFETY: documento abierto; la lista tiene un elemento.
+                let ok = unsafe { (self.0.api.move_pages)(self.0.handle, &from, 1, number(*to)?) };
+                if ok != 0 { Ok(()) } else { Err(failed("No se pudo mover la página.")) }
+            }
+            Edit::Watermark { text, color, opacity } => self.watermark(text, *color, *opacity),
+            Edit::NumberPages => self.number_pages(),
+            Edit::Folio(folio) => self.add_folios(folio),
+            Edit::Flatten => {
+                for i in 0..self.page_count() {
+                    let page = self.edit_page(i)?;
+                    // SAFETY: página abierta; 0 es el modo de pantalla.
+                    if unsafe { (self.0.api.page_flatten)(page.handle, 0) } == 0 {
+                        return Err(failed("No se pudieron fijar los cambios."));
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn add_markup(&self, page: usize, kind: Markup, rects: &[Rect], color: Rgb) -> Result<(), PdfError> {
+        let page = self.edit_page(page)?;
+        let f = page.frame()?;
+        let Some(all) = rects.iter().copied().reduce(Rect::union) else {
+            return Err(failed("No hay texto seleccionado."));
+        };
+        let subtype = match kind {
+            Markup::Highlight => ANNOT_HIGHLIGHT,
+            Markup::Underline => ANNOT_UNDERLINE,
+            Markup::Squiggly => ANNOT_SQUIGGLY,
+            Markup::StrikeOut => ANNOT_STRIKEOUT,
+        };
+        let annot = page.create(subtype, &f.rect(all))?;
+        annot.color(color);
+        for r in rects {
+            let q = f.rect(*r);
+            // Orden que esperan los visores: arriba izquierda y derecha, abajo izquierda y derecha.
+            let quad = [q.left, q.top, q.right, q.top, q.left, q.bottom, q.right, q.bottom];
+            // SAFETY: anotación abierta y arreglo local de ocho valores.
+            unsafe { (self.0.api.annot_quad)(annot.handle, &quad) };
+        }
+        Ok(())
+    }
+
+    fn add_ink(&self, page: usize, strokes: &[Vec<(f32, f32)>], color: Rgb, width: f32) -> Result<(), PdfError> {
+        let page = self.edit_page(page)?;
+        let f = page.frame()?;
+        let strokes: Vec<Vec<[f32; 2]>> =
+            strokes.iter().filter(|s| s.len() > 1).map(|s| s.iter().map(|&p| f.point(p)).collect()).collect();
+        let rect = ink_rect(&strokes, width).ok_or_else(|| failed("El trazo está vacío."))?;
+        let annot = page.create(ANNOT_INK, &rect)?;
+        annot.color(color);
+        annot.border(width);
+        annot.set_strokes(&strokes);
+        Ok(())
+    }
+
+    fn add_text(
+        &self,
+        page: usize,
+        at: (f32, f32),
+        lines: &[String],
+        style: &TextStyle,
+        frame: Option<Rect>,
+    ) -> Result<(), PdfError> {
+        let page = self.edit_page(page)?;
+        let f = page.frame()?;
+        let font = self.load_font(style, &lines.concat(), None)?;
+        let size = f64::from(style.size);
+        let (x, mut y) = (f64::from(at.0) * f.size.0, f64::from(at.1) * f.size.1 + size * 0.95);
+        let mut objects = Vec::new();
+        let mut right = x;
+        for line in lines {
+            if !line.trim().is_empty() {
+                let object = self.text_object(font.handle, style.size, line)?;
+                page.fill(object, style.color, 255);
+                right = right.max(x + f64::from(page.bounds(object).right));
+                objects.push((object, f.upright(x, y, 1.0, 1.0)));
+            }
+            y += size * LINE_SPACING;
+        }
+        if objects.is_empty() {
+            return Err(failed("El texto está vacío."));
+        }
+        let top = f64::from(at.1) * f.size.1;
+        let used = Rect {
+            x0: at.0,
+            y0: (top / f.size.1) as f32,
+            x1: ((right + 2.0) / f.size.0) as f32,
+            y1: ((y - size * 0.9) / f.size.1) as f32,
+        };
+        if let Some(outline) = frame.map(|r| f.rect(r.union(used))) {
+            let border = page.create(ANNOT_SQUARE, &outline)?;
+            border.color(style.color);
+            border.border(1.0);
+        }
+        let annot = page.create(ANNOT_STAMP, &f.rect(used))?;
+        for (object, matrix) in objects {
+            annot.append(object, matrix)?;
+        }
+        annot.set_string(c"Contents", &lines.join("\n"))
+    }
+
+    fn move_target(&self, page: usize, target: Target, rect: Rect) -> Result<(), PdfError> {
+        let page = self.edit_page(page)?;
+        let new = page.frame()?.rect(rect);
+        if !is_valid(&new) {
+            return Err(failed("El tamaño no es válido."));
+        }
+        match target {
+            Target::Object(i) => {
+                let object = page.object(i)?;
+                let old = page.bounds(object);
+                if !is_valid(&old) {
+                    return Err(failed("Este objeto no se puede mover."));
+                }
+                page.transform(object, mapping(&old, &new));
+                page.generate()
+            }
+            Target::Annot(i) => {
+                let annot = page.annot(i)?;
+                let old = annot.rect();
+                if !is_valid(&old) {
+                    return Err(failed("Esta anotación no se puede mover."));
+                }
+                let m = mapping(&old, &new);
+                match annot.subtype() {
+                    // Los visores ajustan el contenido al rectángulo nuevo.
+                    ANNOT_STAMP => {}
+                    ANNOT_INK => {
+                        let strokes: Vec<Vec<[f32; 2]>> =
+                            annot.strokes().into_iter().map(|s| s.into_iter().map(|p| apply(m, p)).collect()).collect();
+                        // SAFETY: anotación abierta; enseguida se escriben los trazos nuevos.
+                        unsafe { (self.0.api.annot_ink_clear)(annot.handle) };
+                        annot.drop_appearance();
+                        annot.set_strokes(&strokes);
+                    }
+                    _ => annot.drop_appearance(),
+                }
+                annot.set_rect(&new);
+                Ok(())
+            }
+        }
+    }
+
+    fn watermark(&self, text: &str, color: Rgb, opacity: u8) -> Result<(), PdfError> {
+        let style = TextStyle { family: Family::Sans, bold: true, italic: false, size: 60.0, color };
+        let font = self.load_font(&style, text, None)?;
+        for i in 0..self.page_count() {
+            let page = self.edit_page(i)?;
+            let f = page.frame()?;
+            let object = self.text_object(font.handle, style.size, text)?;
+            page.fill(object, color, opacity);
+            let b = page.bounds(object);
+            let (w, h) = (f64::from(b.right - b.left).max(1.0), f64::from(b.top - b.bottom).max(1.0));
+            let scale = (f.size.0.hypot(f.size.1) * 0.6 / w).min(3.0);
+            // Centra el texto en el origen, lo gira 45° y lo lleva al centro de la página.
+            let (cx, cy) = (f64::from(b.left) + w / 2.0, f64::from(b.bottom) + h / 2.0);
+            let k = scale * std::f64::consts::FRAC_1_SQRT_2;
+            page.transform(object, [k, k, -k, k, -k * cx + k * cy, -k * cx - k * cy]);
+            page.place(object, f.upright(f.size.0 / 2.0, f.size.1 / 2.0, 1.0, 1.0))?;
+            page.generate()?;
+        }
+        Ok(())
+    }
+
+    fn number_pages(&self) -> Result<(), PdfError> {
+        let style = TextStyle { family: Family::Sans, bold: false, italic: false, size: 9.0, color: Rgb(90, 90, 90) };
+        let font = self.load_font(&style, "0", None)?;
+        let total = self.page_count();
+        for i in 0..total {
+            let page = self.edit_page(i)?;
+            let f = page.frame()?;
+            let object = self.text_object(font.handle, style.size, &format!("{} / {total}", i + 1))?;
+            page.fill(object, style.color, 255);
+            let width = f64::from(page.bounds(object).right);
+            page.place(object, f.upright((f.size.0 - width) / 2.0, f.size.1 - 20.0, 1.0, 1.0))?;
+            page.generate()?;
+        }
+        Ok(())
+    }
+
+    fn add_folios(&self, folio: &Folio) -> Result<(), PdfError> {
+        const MARGIN: f64 = 24.0;
+        const SIZE: f32 = 12.0;
+        const WORDS_SIZE: f32 = 8.0;
+        let mut style = TextStyle { family: Family::Sans, bold: true, italic: false, size: SIZE, color: Rgb(0, 0, 0) };
+        let bold = self.load_font(&style, &folio.prefix, None)?;
+        style.bold = false;
+        let plain = self.load_font(&style, "", None)?;
+        let total = self.page_count();
+        for i in 0..total {
+            let page = self.edit_page(i)?;
+            let f = page.frame()?;
+            let lines = folio.lines(i, total);
+            let is_top = matches!(folio.place, Place::TopRight | Place::TopLeft);
+            let mut y = if is_top {
+                MARGIN + f64::from(SIZE) * 0.7
+            } else {
+                f.size.1 - MARGIN - (lines.len() - 1) as f64 * f64::from(WORDS_SIZE) * LINE_SPACING
+            };
+            for (n, line) in lines.iter().enumerate() {
+                let (font, size) = if n == 0 { (&bold, SIZE) } else { (&plain, WORDS_SIZE) };
+                let object = self.text_object(font.handle, size, line)?;
+                page.fill(object, style.color, 255);
+                let width = f64::from(page.bounds(object).right);
+                let x = match folio.place {
+                    Place::TopLeft => MARGIN,
+                    Place::TopRight | Place::BottomRight => f.size.0 - MARGIN - width,
+                    Place::BottomCenter => (f.size.0 - width) / 2.0,
+                };
+                page.place(object, f.upright(x, y, 1.0, 1.0))?;
+                y += f64::from(WORDS_SIZE) * LINE_SPACING;
+            }
+            page.generate()?;
+        }
+        Ok(())
+    }
+
+    /// Si la página usa plantillas o campos de formulario, que otras páginas pueden compartir.
+    pub fn has_shareable_parts(&self, index: usize) -> Result<bool, PdfError> {
+        let page = self.edit_page(index)?;
+        for i in 0..page.object_count() {
+            if page.object_type(page.object(i)?) == OBJECT_FORM {
+                return Ok(true);
+            }
+        }
+        // SAFETY: página abierta.
+        let count = unsafe { (self.0.api.annot_count)(page.handle) };
+        for i in 0..usize::try_from(count).unwrap_or(0) {
+            // Una anotación ilegible no permite descartarlo.
+            if page.annot(i).map_or(true, |a| a.subtype() == ANNOT_WIDGET) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Datos sin descomprimir de cada imagen de una página, para saber si quedaron en otro archivo.
+    pub fn raw_images(&self, index: usize) -> Result<Vec<Vec<u8>>, PdfError> {
+        let page = self.edit_page(index)?;
+        let mut out = Vec::new();
+        for i in 0..page.object_count() {
+            let object = page.object(i)?;
+            if page.object_type(object) != OBJECT_IMAGE {
+                continue;
+            }
+            // SAFETY: objeto de la página abierta; el búfer tiene el tamaño que informa la primera llamada.
+            unsafe {
+                let get = self.0.api.image_raw;
+                let mut data = vec![0u8; get(object, ptr::null_mut(), 0) as usize];
+                get(object, data.as_mut_ptr().cast(), data.len() as c_ulong);
+                out.push(data);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Datos de la línea de texto que contiene un carácter.
+    pub fn line_info(&self, page: usize, index: usize) -> Result<LineInfo, PdfError> {
+        let text = self.text(page)?;
+        // La página pudo cambiar desde que se hizo clic.
+        if index >= text.chars.len() {
+            return Err(failed("Ahí ya no hay texto."));
+        }
+        let (mut first, mut last) = text.line_at(index);
+        let open = self.edit_page(page)?;
+        let chars = open.text()?;
+        // Un objeto se sustituye entero: la línea crece hasta cubrir todos los que toca.
+        let objects: HashSet<usize> = (first..=last).map(|i| chars.object(i) as usize).filter(|&o| o != 0).collect();
+        let belongs = |i: usize| objects.contains(&(chars.object(i) as usize));
+        while first > 0 && belongs(first - 1) {
+            first -= 1;
+        }
+        while last + 1 < text.chars.len() && belongs(last + 1) {
+            last += 1;
+        }
+        let lead = (first..=last).find(|&i| !chars.object(i).is_null()).ok_or_else(|| failed("Ahí no hay texto."))?;
+        let object = chars.object(lead);
+        let (style, font) = open.style(object);
+        // SAFETY: objeto de texto de la página abierta.
+        let handle = unsafe { (self.0.api.text_font)(object) };
+        let known = (0..text.chars.len())
+            .filter(|&i| {
+                let o = chars.object(i);
+                // SAFETY: igual que arriba; el nulo se descarta antes.
+                !o.is_null() && unsafe { (self.0.api.text_font)(o) } == handle
+            })
+            .filter_map(|i| char::from_u32(text.chars[i].unit))
+            .collect();
+        let rect = text.rects(first, last).into_iter().reduce(Rect::union).unwrap_or_default();
+        let content = text.slice(first, last).replace(['\r', '\n'], "");
+        Ok(LineInfo { page, first, last, rect, text: content, style, font, known })
+    }
+
+    fn replace_line(
+        &self,
+        page: usize,
+        first: usize,
+        last: usize,
+        text: &str,
+        font_data: Option<&[u8]>,
+    ) -> Result<(), PdfError> {
+        let info = self.line_info(page, first)?;
+        let page = self.edit_page(page)?;
+        let api = &self.0.api;
+        let mut objects: Vec<Handle> = Vec::new();
+        {
+            let chars = page.text()?;
+            for o in (first..=last).map(|i| chars.object(i)).filter(|o| !o.is_null()) {
+                if !objects.contains(&o) {
+                    objects.push(o);
+                }
+            }
+        }
+        let lead = *objects.first().ok_or_else(|| failed("Ahí no hay texto."))?;
+        if !text.trim().is_empty() {
+            let (mut matrix, mut size) = ([1.0f32, 0.0, 0.0, 1.0, 0.0, 0.0], 12.0f32);
+            // SAFETY: objeto de la página abierta y punteros locales.
+            let original = unsafe {
+                (api.object_matrix)(lead, &mut matrix);
+                (api.text_size)(lead, &mut size);
+                (api.text_font)(lead)
+            };
+            let same_font =
+                font_data.is_none() && !original.is_null() && text.chars().all(|c| c == ' ' || info.known.contains(&c));
+            let object = match same_font.then(|| self.text_object(original, size, text)) {
+                Some(Ok(object)) => object,
+                _ => {
+                    let font = self.load_font(&info.style, text, font_data)?;
+                    self.text_object(font.handle, size, text)?
+                }
+            };
+            page.fill(object, info.style.color, 255);
+            page.place(object, matrix.map(f64::from))?;
+        }
+        for o in objects {
+            page.remove_object(o)?;
+        }
+        page.generate()
+    }
+
+    /// Anotaciones visibles, sin enlaces ni campos de formulario.
+    pub fn annotations(&self, index: usize) -> Result<Vec<AnnotInfo>, PdfError> {
+        let handle = self.0.page(index)?;
+        let page = std::mem::ManuallyDrop::new(OpenPage { doc: self, handle });
+        // SAFETY: página abierta.
+        let count = usize::try_from(unsafe { (self.0.api.annot_count)(handle) }).unwrap_or(0);
+        Ok((0..count)
+            .filter_map(|i| {
+                let annot = page.annot(i).ok()?;
+                let kind = annot.subtype();
+                if matches!(kind, 0 | ANNOT_LINK | ANNOT_POPUP | ANNOT_WIDGET) {
+                    return None;
+                }
+                let r = annot.rect();
+                let rect = self.0.normalize(handle, r.left.into(), r.top.into(), r.right.into(), r.bottom.into());
+                Some(AnnotInfo {
+                    index: i,
+                    rect,
+                    is_note: kind == ANNOT_TEXT,
+                    movable: matches!(kind, ANNOT_TEXT | ANNOT_SQUARE | ANNOT_CIRCLE | ANNOT_STAMP | ANNOT_INK),
+                    contents: annot.string(c"Contents"),
+                })
+            })
+            .collect())
+    }
+
+    /// Elemento bajo un punto: primero las anotaciones y después las imágenes u objetos.
+    pub fn pick(&self, index: usize, (x, y): (f32, f32)) -> Result<Option<(Target, Rect)>, PdfError> {
+        let hit = self.annotations(index)?.into_iter().rev().find(|a| a.movable && a.rect.contains(x, y));
+        if let Some(a) = hit {
+            return Ok(Some((Target::Annot(a.index), a.rect)));
+        }
+        let handle = self.0.page(index)?;
+        let page = std::mem::ManuallyDrop::new(OpenPage { doc: self, handle });
+        let area = |r: &Rect| (r.x1 - r.x0) * (r.y1 - r.y0);
+        Ok((0..page.object_count())
+            .rev()
+            .filter_map(|i| {
+                let b = page.bounds(page.object(i).ok()?);
+                let r = self.0.normalize(handle, b.left.into(), b.top.into(), b.right.into(), b.bottom.into());
+                (!r.is_empty() && r.contains(x, y)).then_some((Target::Object(i), r))
+            })
+            // Un fondo que cubre la página no debe tapar lo que hay encima.
+            .find(|(_, r)| area(r) < 0.9))
+    }
+
+    /// Tramos de texto de una página, separados por línea y por huecos amplios.
+    pub fn spans(&self, index: usize) -> Result<Vec<TextSpan>, PdfError> {
+        let text = self.text(index)?;
+        let page = self.edit_page(index)?;
+        let chars = page.text()?;
+        let mut spans = Vec::new();
+        let mut i = 0;
+        while i < text.chars.len() {
+            if text.chars[i].rect.is_empty() {
+                i += 1;
+                continue;
+            }
+            let mut end = text.span_end(i);
+            let object = chars.object(i);
+            let (style, font) = page.style(object);
+            // Un cambio de fuente o de grosor corta el tramo para conservar las negritas.
+            let mut seen = object;
+            for (j, c) in text.chars.iter().enumerate().take(end + 1).skip(i + 1) {
+                let o = chars.object(j);
+                if o.is_null() || o == seen || c.rect.is_empty() {
+                    continue;
+                }
+                seen = o;
+                if page.style(o) != (style.clone(), font.clone()) {
+                    end = j - 1;
+                    break;
+                }
+            }
+            let content = text.slice(i, end).replace(['\r', '\n'], "");
+            if !content.trim().is_empty()
+                && let Some(rect) = text.rects(i, end).into_iter().reduce(Rect::union)
+            {
+                spans.push(TextSpan { rect, text: content, style, font });
+            }
+            i = end + 1;
+        }
+        Ok(spans)
+    }
+
+    /// Imágenes de una página como píxeles, con su posición.
+    pub fn images(&self, index: usize) -> Result<Vec<(Rect, Image)>, PdfError> {
+        let page = self.edit_page(index)?;
+        let mut out = Vec::new();
+        for i in 0..page.object_count() {
+            let object = page.object(i)?;
+            let b = page.bounds(object);
+            if page.object_type(object) != OBJECT_IMAGE || !is_valid(&b) {
+                continue;
+            }
+            let rect = self.0.normalize(page.handle, b.left.into(), b.top.into(), b.right.into(), b.bottom.into());
+            if let Some((data, width, height)) = page.rendered(object).or_else(|| page.bitmap(object)) {
+                out.push((rect, Image::Pixels { data, width, height }));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Oculta el texto de una página en esta copia abierta, para dibujar solo el fondo.
+    pub fn hide_text(&self, index: usize) -> Result<(), PdfError> {
+        self.forget_page();
+        let handle = self.0.page(index)?;
+        let page = std::mem::ManuallyDrop::new(OpenPage { doc: self, handle });
+        for i in 0..page.object_count() {
+            let object = page.object(i)?;
+            if page.object_type(object) == OBJECT_TEXT {
+                // SAFETY: objeto de la página abierta.
+                unsafe { (self.0.api.object_active)(object, 0) };
+            }
+        }
+        Ok(())
+    }
+
+    /// Añade el texto reconocido como capa invisible: se puede buscar y copiar.
+    pub fn add_ocr(&self, index: usize, words: &[OcrWord]) -> Result<(), PdfError> {
+        let style = TextStyle { family: Family::Sans, bold: false, italic: false, size: 10.0, color: Rgb(0, 0, 0) };
+        let page = self.edit_page(index)?;
+        let f = page.frame()?;
+        for word in words {
+            // Un espacio final separa las palabras al copiar.
+            let text = format!("{} ", word.text);
+            let font = self.load_font(&style, &text, None)?;
+            let object = self.text_object(font.handle, style.size, &text)?;
+            let r = word.rect;
+            let (w, h) = (f64::from(r.x1 - r.x0) * f.size.0, f64::from(r.y1 - r.y0) * f.size.1);
+            let b = page.bounds(object);
+            let (bw, bh) = (f64::from(b.right - b.left).max(0.1), f64::from(b.top - b.bottom).max(0.1));
+            // SAFETY: objeto recién creado.
+            unsafe { (self.0.api.text_render_mode)(object, INVISIBLE_TEXT) };
+            page.place(object, f.upright(f64::from(r.x0) * f.size.0, f64::from(r.y1) * f.size.1, w / bw, h / bh))?;
+        }
+        page.generate()
+    }
+
+    /// Marcadores del documento: nivel, título y página.
+    pub fn outline(&self) -> Vec<(usize, String, Option<usize>)> {
+        const MAX_ITEMS: usize = 5_000;
+        const MAX_DEPTH: usize = 12;
+        let d = &self.0;
+        let mut out = Vec::new();
+        // SAFETY: documento abierto; un marcador nulo pide la raíz.
+        let mut stack = vec![(0, unsafe { (d.api.bookmark_child)(d.handle, ptr::null_mut()) })];
+        while let Some((level, mark)) = stack.pop() {
+            if mark.is_null() || out.len() >= MAX_ITEMS {
+                continue;
+            }
+            // SAFETY: marcador válido del documento abierto; el búfer tiene el tamaño informado.
+            unsafe {
+                let len = (d.api.bookmark_title)(mark, ptr::null_mut(), 0) as usize;
+                let mut title = vec![0u16; len / 2 + 1];
+                (d.api.bookmark_title)(mark, title.as_mut_ptr().cast(), (title.len() * 2) as c_ulong);
+                let end = title.iter().position(|&c| c == 0).unwrap_or(title.len());
+                let mut dest = (d.api.bookmark_dest)(d.handle, mark);
+                if dest.is_null() {
+                    let action = (d.api.bookmark_action)(mark);
+                    if !action.is_null() {
+                        dest = (d.api.action_dest)(d.handle, action);
+                    }
+                }
+                let page = if dest.is_null() { -1 } else { (d.api.dest_page)(d.handle, dest) };
+                out.push((level, String::from_utf16_lossy(&title[..end]), usize::try_from(page).ok()));
+                stack.push((level, (d.api.bookmark_next)(d.handle, mark)));
+                if level < MAX_DEPTH {
+                    stack.push((level + 1, (d.api.bookmark_child)(d.handle, mark)));
+                }
+            }
+        }
+        out
+    }
+
+    /// Indica si hay un campo de formulario en un punto.
+    pub fn form_at(&self, index: usize, at: (f32, f32)) -> Result<bool, PdfError> {
+        let d = &self.0;
+        if d.form.is_null() {
+            return Ok(false);
+        }
+        let handle = d.page(index)?;
+        let page = std::mem::ManuallyDrop::new(OpenPage { doc: self, handle });
+        let [x, y] = page.frame()?.point(at).map(f64::from);
+        // SAFETY: página y entorno de formularios abiertos.
+        Ok(unsafe { (d.api.form_field_at)(d.form, handle, x, y) } >= 0)
+    }
+
+    /// Pulsa sobre un campo de formulario. Devuelve si había uno en ese punto.
+    pub fn form_click(&self, index: usize, at: (f32, f32)) -> Result<bool, PdfError> {
+        let d = &self.0;
+        if d.form.is_null() {
+            return Ok(false);
+        }
+        let handle = d.page(index)?;
+        let page = std::mem::ManuallyDrop::new(OpenPage { doc: self, handle });
+        let [x, y] = page.frame()?.point(at).map(f64::from);
+        // SAFETY: página y entorno de formularios abiertos.
+        unsafe {
+            if (d.api.form_field_at)(d.form, handle, x, y) < 0 {
+                self.form_commit();
+                return Ok(false);
+            }
+            if d.form_page.borrow().is_none_or(|(i, _)| i != index) {
+                self.form_commit();
+                d.form_page.replace(d.last_page.take());
+            }
+            (d.api.form_down)(d.form, handle, 0, x, y);
+            (d.api.form_up)(d.form, handle, 0, x, y);
+        }
+        Ok(true)
+    }
+
+    /// Escribe un carácter en el campo activo.
+    pub fn form_char(&self, index: usize, c: u32) -> Result<(), PdfError> {
+        let handle = self.0.page(index)?;
+        // SAFETY: página y entorno de formularios abiertos.
+        unsafe { (self.0.api.form_char)(self.0.form, handle, c as c_int, 0) };
+        Ok(())
+    }
+
+    /// Envía una tecla (flechas, suprimir) al campo activo.
+    pub fn form_key(&self, index: usize, key: u16) -> Result<(), PdfError> {
+        let handle = self.0.page(index)?;
+        // SAFETY: página y entorno de formularios abiertos.
+        unsafe { (self.0.api.form_key)(self.0.form, handle, c_int::from(key), 0) };
+        Ok(())
+    }
+
+    /// Confirma lo escrito en el campo activo.
+    pub fn form_commit(&self) {
+        if !self.0.form.is_null() {
+            // SAFETY: entorno de formularios abierto.
+            unsafe { (self.0.api.form_blur)(self.0.form) };
+        }
+        if let Some((_, page)) = self.0.form_page.take() {
+            self.0.close_page(page);
+        }
+    }
+}
+
+/// Texto de una página abierta, para saber a qué objeto pertenece cada carácter.
+struct PageChars<'page> {
+    page: &'page OpenPage<'page>,
+    handle: Handle,
+}
+
+impl PageChars<'_> {
+    fn object(&self, index: usize) -> Handle {
+        // SAFETY: página de texto abierta; PDFium valida el índice.
+        c_int::try_from(index).map_or(ptr::null_mut(), |i| unsafe { (self.page.doc.0.api.text_object)(self.handle, i) })
+    }
+}
+
+impl Drop for PageChars<'_> {
+    fn drop(&mut self) {
+        // SAFETY: abierta por `OpenPage::text`.
+        unsafe { (self.page.doc.0.api.text_close)(self.handle) };
+    }
+}
+
+impl OpenPage<'_> {
+    fn frame(&self) -> Result<Frame, PdfError> {
+        let point = |x, y| {
+            let (mut px, mut py) = (0.0, 0.0);
+            // SAFETY: página abierta y punteros locales.
+            unsafe {
+                (self.doc.0.api.device_to_page)(self.handle, 0, 0, NORMAL_SPAN, NORMAL_SPAN, 0, x, y, &mut px, &mut py)
+            };
+            (px, py)
+        };
+        let (o, r, d) = (point(0, 0), point(NORMAL_SPAN, 0), point(0, NORMAL_SPAN));
+        let size = ((r.0 - o.0).hypot(r.1 - o.1), (d.0 - o.0).hypot(d.1 - o.1));
+        if size.0 < 1.0 || size.1 < 1.0 {
+            return Err(failed("La página tiene un tamaño no válido."));
+        }
+        Ok(Frame {
+            origin: o,
+            right: ((r.0 - o.0) / size.0, (r.1 - o.1) / size.0),
+            down: ((d.0 - o.0) / size.1, (d.1 - o.1) / size.1),
+            size,
+        })
+    }
+
+    fn text(&self) -> Result<PageChars<'_>, PdfError> {
+        // SAFETY: página abierta.
+        let handle = unsafe { (self.doc.0.api.text_load)(self.handle) };
+        if handle.is_null() { Err(failed("No se pudo leer el texto.")) } else { Ok(PageChars { page: self, handle }) }
+    }
+
+    fn create(&self, subtype: c_int, rect: &RectF) -> Result<Annot<'_>, PdfError> {
+        // SAFETY: página abierta.
+        let handle = unsafe { (self.doc.0.api.annot_create)(self.handle, subtype) };
+        if handle.is_null() {
+            return Err(failed("No se pudo crear la anotación."));
+        }
+        let annot = Annot { page: self, handle };
+        // SAFETY: anotación abierta.
+        unsafe { (self.doc.0.api.annot_flags)(handle, FLAG_PRINT) };
+        annot.set_rect(rect);
+        Ok(annot)
+    }
+
+    fn annot(&self, index: usize) -> Result<Annot<'_>, PdfError> {
+        // SAFETY: página abierta; PDFium valida el índice.
+        let handle = unsafe { (self.doc.0.api.annot_get)(self.handle, number(index)?) };
+        if handle.is_null() { Err(failed("La anotación ya no existe.")) } else { Ok(Annot { page: self, handle }) }
+    }
+
+    fn object_count(&self) -> usize {
+        // SAFETY: página abierta.
+        usize::try_from(unsafe { (self.doc.0.api.page_objects)(self.handle) }).unwrap_or(0)
+    }
+
+    fn object(&self, index: usize) -> Result<Handle, PdfError> {
+        // SAFETY: página abierta; PDFium valida el índice.
+        let object = unsafe { (self.doc.0.api.page_object)(self.handle, number(index)?) };
+        if object.is_null() { Err(failed("El objeto ya no existe.")) } else { Ok(object) }
+    }
+
+    fn object_type(&self, object: Handle) -> c_int {
+        // SAFETY: objeto de una página abierta.
+        unsafe { (self.doc.0.api.object_type)(object) }
+    }
+
+    fn bounds(&self, object: Handle) -> RectF {
+        let mut r = RectF::default();
+        // SAFETY: objeto válido y punteros a campos locales.
+        unsafe { (self.doc.0.api.object_bounds)(object, &mut r.left, &mut r.bottom, &mut r.right, &mut r.top) };
+        r
+    }
+
+    fn fill(&self, object: Handle, c: Rgb, alpha: u8) {
+        // SAFETY: objeto válido.
+        unsafe { (self.doc.0.api.object_fill)(object, c.0.into(), c.1.into(), c.2.into(), alpha.into()) };
+    }
+
+    fn transform(&self, object: Handle, m: [f64; 6]) {
+        // SAFETY: objeto válido.
+        unsafe { (self.doc.0.api.object_transform)(object, m[0], m[1], m[2], m[3], m[4], m[5]) };
+    }
+
+    /// Transforma un objeto nuevo y lo entrega a la página.
+    fn place(&self, object: Handle, matrix: [f64; 6]) -> Result<(), PdfError> {
+        self.transform(object, matrix);
+        // SAFETY: objeto suelto; la página pasa a ser su dueña.
+        if unsafe { (self.doc.0.api.page_insert)(self.handle, object) } != 0 {
+            Ok(())
+        } else {
+            Err(failed("No se pudo insertar el objeto."))
+        }
+    }
+
+    fn remove_object(&self, object: Handle) -> Result<(), PdfError> {
+        // SAFETY: si la página lo suelta, el objeto pasa a ser nuestro y se destruye una vez.
+        unsafe {
+            if (self.doc.0.api.page_remove)(self.handle, object) == 0 {
+                return Err(failed("Este contenido está dentro de un bloque que no se puede editar."));
+            }
+            (self.doc.0.api.object_destroy)(object);
+        }
+        Ok(())
+    }
+
+    fn generate(&self) -> Result<(), PdfError> {
+        // SAFETY: página abierta.
+        if unsafe { (self.doc.0.api.page_generate)(self.handle) } != 0 {
+            Ok(())
+        } else {
+            Err(failed("No se pudo actualizar la página."))
+        }
+    }
+
+    /// Crea un objeto de imagen suelto que ocupa el cuadrado unidad.
+    fn image(&self, image: &Image) -> Result<Handle, PdfError> {
+        let api = &self.doc.0.api;
+        // SAFETY: documento abierto.
+        let object = unsafe { (api.image_new)(self.doc.0.handle) };
+        if object.is_null() {
+            return Err(failed("No se pudo crear la imagen."));
+        }
+        let result = match image {
+            Image::Jpeg { data, .. } => self.set_jpeg(object, data),
+            Image::Pixels { data, width, height } => self.set_pixels(object, data, *width, *height),
+        };
+        if let Err(e) = result {
+            // SAFETY: el objeto sigue suelto y no se devuelve.
+            unsafe { (api.object_destroy)(object) };
+            return Err(e);
+        }
+        Ok(object)
+    }
+
+    fn set_pixels(&self, object: Handle, data: &[u8], width: u32, height: u32) -> Result<(), PdfError> {
+        let api = &self.doc.0.api;
+        let bad = || failed("La imagen no es válida.");
+        let (w, h) = (c_int::try_from(width).map_err(|_| bad())?, c_int::try_from(height).map_err(|_| bad())?);
+        let stride = w.checked_mul(4).ok_or_else(bad)?;
+        if w == 0 || h == 0 || data.len() != stride as usize * h as usize {
+            return Err(bad());
+        }
+        let mut page = self.handle;
+        // SAFETY: `data` cubre alto por paso; PDFium solo lo lee y copia, y el bitmap se destruye aquí.
+        let ok = unsafe {
+            let bitmap = (api.bitmap_create)(w, h, BITMAP_BGRA, data.as_ptr().cast_mut().cast(), stride);
+            if bitmap.is_null() {
+                return Err(bad());
+            }
+            let ok = (api.image_bitmap)(&mut page, 1, object, bitmap);
+            (api.bitmap_destroy)(bitmap);
+            ok
+        };
+        if ok != 0 { Ok(()) } else { Err(bad()) }
+    }
+
+    fn set_jpeg(&self, object: Handle, data: &[u8]) -> Result<(), PdfError> {
+        let len = c_ulong::try_from(data.len()).map_err(|_| failed("La imagen es demasiado grande."))?;
+        let mut access = FileAccess { len, get_block: read_memory, param: (&raw const data).cast_mut().cast() };
+        let mut page = self.handle;
+        // SAFETY: la variante «Inline» lee todo durante la llamada; `access` y `data` siguen vivos.
+        let ok = unsafe { (self.doc.0.api.image_jpeg)(&mut page, 1, object, &mut access) };
+        if ok != 0 { Ok(()) } else { Err(failed("El JPEG no es válido.")) }
+    }
+
+    /// Imagen tal como se ve: con su máscara de transparencia y su orientación.
+    fn rendered(&self, object: Handle) -> Option<(Vec<u8>, u32, u32)> {
+        /// Lado máximo del resultado, para no agotar la memoria con imágenes enormes.
+        const MAX_SIDE: f64 = 4000.0;
+        let api = &self.doc.0.api;
+        let mut m = [0f32; 6];
+        // SAFETY: objeto de imagen de la página abierta y matriz local.
+        let native = unsafe {
+            if (api.object_matrix)(object, &mut m) == 0 {
+                return None;
+            }
+            let bitmap = (api.image_get_bitmap)(object);
+            if bitmap.is_null() {
+                return None;
+            }
+            let width = (api.bitmap_width)(bitmap);
+            (api.bitmap_destroy)(bitmap);
+            f64::from(width)
+        };
+        let m = m.map(f64::from);
+        let (w, h) = (m[0].hypot(m[1]), m[2].hypot(m[3]));
+        if w < 0.1 || h < 0.1 {
+            return None;
+        }
+        // PDFium dibuja a un píxel por punto: se amplía la matriz hasta la resolución original.
+        let k = (native / w).min(MAX_SIDE / w.max(h)).max(1.0);
+        // SAFETY: como arriba; la matriz se restaura enseguida.
+        let (bitmap, turns) = unsafe {
+            (api.object_transform)(object, k, 0.0, 0.0, k, 0.0, 0.0);
+            let bitmap = (api.image_rendered)(self.doc.0.handle, self.handle, object);
+            (api.object_transform)(object, 1.0 / k, 0.0, 0.0, 1.0 / k, 0.0, 0.0);
+            (bitmap, (api.page_rotation)(self.handle))
+        };
+        let (mut data, mut w, mut h) = self.pixels(bitmap)?;
+        for _ in 0..turns {
+            data = rotate(&data, w as usize, h as usize);
+            (w, h) = (h, w);
+        }
+        Some((data, w, h))
+    }
+
+    /// Píxeles BGRA de un objeto de imagen, sin máscara.
+    fn bitmap(&self, object: Handle) -> Option<(Vec<u8>, u32, u32)> {
+        // SAFETY: objeto de imagen de la página abierta.
+        self.pixels(unsafe { (self.doc.0.api.image_get_bitmap)(object) })
+    }
+
+    /// Copia un bitmap de PDFium como BGRA y lo destruye.
+    fn pixels(&self, bitmap: Handle) -> Option<(Vec<u8>, u32, u32)> {
+        let api = &self.doc.0.api;
+        // SAFETY: bitmap propio; se destruye al final y se lee dentro de sus límites.
+        unsafe {
+            if bitmap.is_null() {
+                return None;
+            }
+            let (w, h) = ((api.bitmap_width)(bitmap).max(0) as usize, (api.bitmap_height)(bitmap).max(0) as usize);
+            let stride = (api.bitmap_stride)(bitmap).max(0) as usize;
+            let bytes = match (api.bitmap_format)(bitmap) {
+                1 => 1,
+                BITMAP_BGR => 3,
+                BITMAP_BGRX | BITMAP_BGRA => 4,
+                _ => 0,
+            };
+            let has_alpha = (api.bitmap_format)(bitmap) == BITMAP_BGRA;
+            let buffer = (api.bitmap_buffer)(bitmap).cast::<u8>();
+            let mut out = Vec::new();
+            if bytes > 0 && !buffer.is_null() && stride >= w * bytes {
+                out.reserve_exact(w * h * 4);
+                let source = std::slice::from_raw_parts(buffer, stride * h);
+                for row in source.chunks_exact(stride) {
+                    for p in row[..w * bytes].chunks_exact(bytes) {
+                        out.extend_from_slice(&match bytes {
+                            1 => [p[0], p[0], p[0], 255],
+                            3 => [p[0], p[1], p[2], 255],
+                            _ => [p[0], p[1], p[2], if has_alpha { p[3] } else { 255 }],
+                        });
+                    }
+                }
+            }
+            (api.bitmap_destroy)(bitmap);
+            (!out.is_empty()).then_some((out, w as u32, h as u32))
+        }
+    }
+
+    fn style(&self, object: Handle) -> (TextStyle, String) {
+        let mut style = TextStyle { family: Family::Sans, bold: false, italic: false, size: 12.0, color: Rgb(0, 0, 0) };
+        if object.is_null() {
+            return (style, String::new());
+        }
+        let api = &self.doc.0.api;
+        let mut name = [0u8; 256];
+        let mut matrix = [1.0f32, 0.0, 0.0, 1.0, 0.0, 0.0];
+        let (mut r, mut g, mut b, mut a) = (0, 0, 0, 0);
+        // SAFETY: objeto de texto de la página abierta y punteros locales con su tamaño real.
+        let (flags, weight) = unsafe {
+            (api.text_size)(object, &mut style.size);
+            (api.object_matrix)(object, &mut matrix);
+            (api.object_get_fill)(object, &mut r, &mut g, &mut b, &mut a);
+            let font = (api.text_font)(object);
+            if font.is_null() {
+                return (style, String::new());
+            }
+            (api.font_name)(font, name.as_mut_ptr().cast(), name.len() - 1);
+            ((api.font_flags)(font), (api.font_weight)(font))
+        };
+        style.size *= matrix[2].hypot(matrix[3]);
+        style.color = Rgb(r as u8, g as u8, b as u8);
+        let name = CStr::from_bytes_until_nul(&name).map(CStr::to_string_lossy).unwrap_or_default();
+        // «ABCDEF+Arial-Bold» es un subconjunto de «Arial-Bold».
+        let name = name.split_once('+').map_or(&*name, |(_, n)| n).to_owned();
+        let lower = name.to_lowercase();
+        // Bits del descriptor de fuente: 1 monoespaciada, 2 con serifa, 7 cursiva.
+        style.bold = weight >= 600 || lower.contains("bold") || lower.contains("black");
+        style.italic = flags & 64 != 0 || lower.contains("italic") || lower.contains("oblique");
+        style.family = if flags & 1 != 0 || lower.contains("courier") || lower.contains("consol") {
+            Family::Mono
+        } else if flags & 2 != 0 || lower.contains("times") || lower.contains("georgia") || lower.contains("cambria") {
+            Family::Serif
+        } else {
+            Family::Sans
+        };
+        (style, name)
+    }
+}
+
+impl Annot<'_> {
+    fn subtype(&self) -> c_int {
+        // SAFETY: anotación abierta.
+        unsafe { (self.page.doc.0.api.annot_subtype)(self.handle) }
+    }
+
+    fn rect(&self) -> RectF {
+        let mut r = RectF::default();
+        // SAFETY: anotación abierta y estructura local.
+        unsafe { (self.page.doc.0.api.annot_rect)(self.handle, &mut r) };
+        // Algunos programas guardan los lados invertidos.
+        RectF {
+            left: r.left.min(r.right),
+            right: r.left.max(r.right),
+            top: r.top.max(r.bottom),
+            bottom: r.top.min(r.bottom),
+        }
+    }
+
+    fn set_rect(&self, r: &RectF) {
+        // SAFETY: anotación abierta y estructura viva.
+        unsafe { (self.page.doc.0.api.annot_set_rect)(self.handle, r) };
+    }
+
+    fn color(&self, c: Rgb) {
+        // SAFETY: anotación abierta; 0 es el color principal.
+        unsafe { (self.page.doc.0.api.annot_color)(self.handle, 0, c.0.into(), c.1.into(), c.2.into(), 255) };
+    }
+
+    fn border(&self, width: f32) {
+        // SAFETY: anotación abierta.
+        unsafe { (self.page.doc.0.api.annot_border)(self.handle, 0.0, 0.0, width) };
+    }
+
+    fn set_string(&self, key: &CStr, value: &str) -> Result<(), PdfError> {
+        let value = wide(value);
+        // SAFETY: anotación abierta y cadenas terminadas en NUL.
+        let ok = unsafe { (self.page.doc.0.api.annot_set_string)(self.handle, key.as_ptr(), value.as_ptr()) };
+        if ok != 0 { Ok(()) } else { Err(failed("No se pudo guardar el texto de la anotación.")) }
+    }
+
+    fn string(&self, key: &CStr) -> String {
+        let get = self.page.doc.0.api.annot_string;
+        // SAFETY: anotación abierta; el búfer tiene el tamaño que informa la primera llamada.
+        unsafe {
+            let len = get(self.handle, key.as_ptr(), ptr::null_mut(), 0) as usize;
+            let mut buf = vec![0u16; len / 2 + 1];
+            get(self.handle, key.as_ptr(), buf.as_mut_ptr(), (buf.len() * 2) as c_ulong);
+            let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            String::from_utf16_lossy(&buf[..end])
+        }
+    }
+
+    fn append(&self, object: Handle, matrix: [f64; 6]) -> Result<(), PdfError> {
+        self.page.transform(object, matrix);
+        // SAFETY: objeto suelto; la anotación pasa a ser su dueña.
+        if unsafe { (self.page.doc.0.api.annot_append)(self.handle, object) } != 0 {
+            Ok(())
+        } else {
+            Err(failed("No se pudo añadir el contenido."))
+        }
+    }
+
+    fn drop_appearance(&self) {
+        // SAFETY: anotación abierta; el nulo borra la apariencia y PDFium la regenera al dibujar.
+        unsafe { (self.page.doc.0.api.annot_set_ap)(self.handle, 0, ptr::null()) };
+    }
+
+    fn set_strokes(&self, strokes: &[Vec<[f32; 2]>]) {
+        for s in strokes {
+            // SAFETY: anotación abierta; se pasa la longitud real de los puntos.
+            unsafe { (self.page.doc.0.api.annot_ink)(self.handle, s.as_ptr(), s.len()) };
+        }
+    }
+
+    fn strokes(&self) -> Vec<Vec<[f32; 2]>> {
+        let api = &self.page.doc.0.api;
+        // SAFETY: anotación abierta; cada búfer tiene el tamaño que informa la primera llamada.
+        unsafe {
+            (0..(api.annot_ink_count)(self.handle))
+                .map(|i| {
+                    let len = (api.annot_ink_path)(self.handle, i, ptr::null_mut(), 0);
+                    let mut points = vec![[0.0f32; 2]; len as usize];
+                    (api.annot_ink_path)(self.handle, i, points.as_mut_ptr(), len);
+                    points
+                })
+                .collect()
+        }
+    }
+}
+
+fn apply(m: [f64; 6], [x, y]: [f32; 2]) -> [f32; 2] {
+    let (x, y) = (f64::from(x), f64::from(y));
+    [(m[0] * x + m[2] * y + m[4]) as f32, (m[1] * x + m[3] * y + m[5]) as f32]
+}
+
+fn ink_rect(strokes: &[Vec<[f32; 2]>], width: f32) -> Option<RectF> {
+    let points = || strokes.iter().flatten();
+    points().next()?;
+    let min = |i: usize| points().map(|p| p[i]).fold(f32::MAX, f32::min) - width;
+    let max = |i: usize| points().map(|p| p[i]).fold(f32::MIN, f32::max) + width;
+    Some(RectF { left: min(0), bottom: min(1), right: max(0), top: max(1) })
+}
+
+/// Fuente estándar que todo visor de PDF trae, sin aumentar el tamaño del archivo.
+fn standard_name(s: &TextStyle) -> CString {
+    let name = match (s.family, s.bold, s.italic) {
+        (Family::Sans, false, false) => "Helvetica",
+        (Family::Sans, true, false) => "Helvetica-Bold",
+        (Family::Sans, false, true) => "Helvetica-Oblique",
+        (Family::Sans, true, true) => "Helvetica-BoldOblique",
+        (Family::Serif, false, false) => "Times-Roman",
+        (Family::Serif, true, false) => "Times-Bold",
+        (Family::Serif, false, true) => "Times-Italic",
+        (Family::Serif, true, true) => "Times-BoldItalic",
+        (Family::Mono, false, false) => "Courier",
+        (Family::Mono, true, false) => "Courier-Bold",
+        (Family::Mono, false, true) => "Courier-Oblique",
+        (Family::Mono, true, true) => "Courier-BoldOblique",
+    };
+    CString::new(name).expect("los nombres son constantes sin NUL")
+}
+
+/// # Safety
+/// Solo la llama PDFium, con `param` apuntando a un `&[u8]` vivo y un búfer de `size` bytes.
+unsafe extern "C" fn read_memory(param: *mut c_void, pos: c_ulong, buf: *mut u8, size: c_ulong) -> c_int {
+    // SAFETY: lo garantiza `OpenPage::set_jpeg`.
+    let data: &[u8] = unsafe { *param.cast::<&[u8]>() };
+    match data.get(pos as usize..pos as usize + size as usize) {
+        Some(block) => {
+            // SAFETY: PDFium garantiza `size` bytes escribibles.
+            unsafe { ptr::copy_nonoverlapping(block.as_ptr(), buf, block.len()) };
+            1
+        }
+        None => 0,
+    }
+}
+
+/// Gira una imagen BGRA 90° en sentido horario.
+fn rotate(data: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len());
+    for x in 0..w {
+        for y in (0..h).rev() {
+            out.extend_from_slice(&data[(y * w + x) * 4..][..4]);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::pdfium::{Purpose, Region, TEST_LOCK, test_dll};
+
+    const W: i32 = 595;
+    const H: i32 = 842;
+
+    fn library() -> Library {
+        Library::load(&test_dll()).expect("pdfium.dll está en vendor")
+    }
+
+    fn fixture(library: &Library) -> Document {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/basico.pdf");
+        library.open(&path, None).expect("el PDF es válido")
+    }
+
+    fn reopen(library: &Library, doc: &Document) -> Document {
+        library.open_bytes(doc.to_bytes().expect("se guarda"), None).expect("se reabre")
+    }
+
+    fn draw(doc: &Document, page: usize) -> Vec<u32> {
+        let (w, h) = doc.page_size(page).map(|(w, h)| (w.round() as i32, h.round() as i32)).expect("existe");
+        doc.render(Region { page, full: (w, h), x: 0, y: 0, w, h, rotation: 0 }, Purpose::Screen).expect("se dibuja")
+    }
+
+    /// Rectángulo 0..1 que contiene todos los píxeles distintos.
+    fn difference(a: &[u32], b: &[u32], width: usize) -> Option<Rect> {
+        let height = a.len() / width;
+        a.iter().zip(b).enumerate().filter(|(_, (a, b))| (*a ^ *b) & 0xFF_FFFF != 0).fold(
+            None,
+            |r: Option<Rect>, (i, _)| {
+                let (x, y) = ((i % width) as f32 / width as f32, (i / width) as f32 / height as f32);
+                let p = Rect { x0: x, y0: y, x1: x + 1.0 / width as f32, y1: y + 1.0 / height as f32 };
+                Some(r.map_or(p, |r| r.union(p)))
+            },
+        )
+    }
+
+    fn inside(inner: Rect, outer: Rect) -> bool {
+        const SLACK: f32 = 0.012;
+        inner.x0 >= outer.x0 - SLACK
+            && inner.y0 >= outer.y0 - SLACK
+            && inner.x1 <= outer.x1 + SLACK
+            && inner.y1 <= outer.y1 + SLACK
+    }
+
+    fn red_square() -> Image {
+        Image::Pixels { data: [0u8, 0, 255, 255].repeat(16), width: 4, height: 4 }
+    }
+
+    fn style(size: f32) -> TextStyle {
+        TextStyle { family: Family::Sans, bold: false, italic: false, size, color: Rgb(200, 0, 0) }
+    }
+
+    const AREA: Rect = Rect { x0: 0.55, y0: 0.55, x1: 0.8, y1: 0.65 };
+
+    #[test]
+    fn annotations_appear_where_asked_and_survive_saving() {
+        let _guard = TEST_LOCK.lock();
+        let library = library();
+        let blue = Rgb(0, 80, 220);
+        let zigzag = vec![vec![(0.56, 0.56), (0.7, 0.64), (0.79, 0.56)]];
+        let mut cases = vec![
+            Edit::Ink { page: 0, strokes: zigzag, color: blue, width: 2.0 },
+            Edit::Shape { page: 0, kind: Shape::Rectangle, rect: AREA, color: blue, width: 2.0 },
+            Edit::Shape { page: 0, kind: Shape::Ellipse, rect: AREA, color: blue, width: 2.0 },
+            Edit::Note { page: 0, at: (AREA.x0, AREA.y0), text: "Revisión: ñandú".into(), color: Rgb(255, 210, 0) },
+            Edit::Text {
+                page: 0,
+                at: (AREA.x0, AREA.y0),
+                lines: vec!["Año".into(), "nuevo".into()],
+                style: style(14.0),
+                frame: None,
+            },
+            Edit::Image { page: 0, rect: AREA, image: red_square() },
+        ];
+        for kind in [Markup::Highlight, Markup::Underline, Markup::Squiggly, Markup::StrikeOut] {
+            cases.push(Edit::Markup { page: 0, kind, rects: vec![AREA], color: Rgb(255, 210, 0) });
+        }
+        for edit in cases {
+            let doc = fixture(&library);
+            let before = draw(&doc, 0);
+            doc.apply(&edit).expect("se aplica");
+            let saved = reopen(&library, &doc);
+            for d in [&doc, &saved] {
+                let area = difference(&before, &draw(d, 0), W as usize).unwrap_or_else(|| panic!("no se ve: {edit:?}"));
+                assert!(inside(area, AREA), "fuera de sitio: {area:?} en {edit:?}");
+                assert_eq!(d.annotations(0).expect("hay anotaciones").len(), 1, "{edit:?}");
+            }
+            // Al borrarla, la página queda idéntica.
+            saved
+                .apply(&Edit::Delete { page: 0, target: Target::Annot(saved.annotations(0).expect("hay")[0].index) })
+                .expect("se borra");
+            assert_eq!(difference(&before, &draw(&saved, 0), W as usize), None, "quedaron restos: {edit:?}");
+        }
+    }
+
+    #[test]
+    fn stamps_and_ink_move_and_resize() {
+        let _guard = TEST_LOCK.lock();
+        let library = library();
+        let target = Rect { x0: 0.1, y0: 0.8, x1: 0.35, y1: 0.95 };
+        for edit in [
+            Edit::Image { page: 0, rect: AREA, image: red_square() },
+            Edit::Text {
+                page: 0,
+                at: (AREA.x0, AREA.y0),
+                lines: vec!["Mover".into()],
+                style: style(14.0),
+                frame: None,
+            },
+            Edit::Ink { page: 0, strokes: vec![vec![(0.56, 0.56), (0.79, 0.64)]], color: Rgb(0, 0, 200), width: 2.0 },
+            Edit::Shape { page: 0, kind: Shape::Ellipse, rect: AREA, color: Rgb(0, 0, 200), width: 2.0 },
+        ] {
+            let doc = fixture(&library);
+            let before = draw(&doc, 0);
+            doc.apply(&edit).expect("se aplica");
+            draw(&doc, 0);
+            let (picked, _) =
+                doc.pick(0, (0.6, 0.565)).expect("se consulta").unwrap_or_else(|| panic!("no se encontró {edit:?}"));
+            doc.apply(&Edit::Move { page: 0, target: picked, rect: target }).expect("se mueve");
+            let area = difference(&before, &draw(&reopen(&library, &doc), 0), W as usize)
+                .unwrap_or_else(|| panic!("no se ve {edit:?}"));
+            assert!(inside(area, target), "{area:?} en {edit:?}");
+            assert!(area.x1 - area.x0 > 0.18, "no creció: {area:?} en {edit:?}");
+        }
+    }
+
+    #[test]
+    fn text_is_upright_on_rotated_pages() {
+        let _guard = TEST_LOCK.lock();
+        let library = library();
+        let doc = fixture(&library);
+        let before = draw(&doc, 1);
+        doc.apply(&Edit::Text {
+            page: 1,
+            at: (0.4, 0.5),
+            lines: vec!["Texto horizontal".into()],
+            style: style(14.0),
+            frame: None,
+        })
+        .expect("se aplica");
+        let r = difference(&before, &draw(&doc, 1), H as usize).expect("se ve");
+        assert!((r.x1 - r.x0) * H as f32 > 4.0 * (r.y1 - r.y0) * W as f32, "{r:?}");
+        assert!(r.x0 > 0.39 && r.y0 > 0.49, "{r:?}");
+    }
+
+    #[test]
+    fn edits_existing_lines() {
+        let _guard = TEST_LOCK.lock();
+        let library = library();
+        let doc = fixture(&library);
+        let text = doc.text(0).expect("hay texto");
+        let start = text.find("Línea 3")[0].0;
+        let info = doc.line_info(0, start + 10).expect("hay línea");
+        assert_eq!(info.text, "Línea 3: texto de ejemplo para seleccionar y copiar.");
+        let edit = Edit::ReplaceLine {
+            page: 0,
+            first: info.first,
+            last: info.last,
+            text: "Línea cambiada con ¿signos?".into(),
+            font: None,
+        };
+        doc.apply(&edit).expect("se aplica");
+        let doc = reopen(&library, &doc);
+        let after = doc.text(0).expect("hay texto");
+        let hit = after.find("Línea cambiada con ¿signos?");
+        assert_eq!(hit.len(), 1, "{}", after.slice(0, 9999));
+        let r = after.rects(hit[0].0, hit[0].1)[0];
+        assert!((r.y0 - info.rect.y0).abs() < 0.01 && (r.x0 - info.rect.x0).abs() < 0.01, "{r:?} {:?}", info.rect);
+        assert!(after.find("Línea 3:").is_empty() && after.find("Línea 4:").len() == 1);
+    }
+
+    #[test]
+    fn manages_pages() {
+        let _guard = TEST_LOCK.lock();
+        let library = library();
+        let doc = fixture(&library);
+        doc.apply(&Edit::InsertBlank { at: 1 }).expect("inserta");
+        doc.apply(&Edit::MovePage { from: 3, to: 0 }).expect("mueve");
+        doc.apply(&Edit::InsertPdf { at: 4, data: doc.to_bytes().expect("se guarda") }).expect("fusiona");
+        assert_eq!(doc.page_count(), 8);
+        doc.apply(&Edit::DeletePages(vec![7, 6, 5, 4])).expect("elimina");
+        let (w, h) = doc.page_size(0).expect("existe");
+        doc.apply(&Edit::RotatePages(vec![0])).expect("gira");
+        doc.apply(&Edit::Watermark { text: "BORRADOR".into(), color: Rgb(200, 0, 0), opacity: 60 }).expect("marca");
+        doc.apply(&Edit::NumberPages).expect("numera");
+        let doc = reopen(&library, &doc);
+        assert_eq!(doc.page_size(0), Some((h, w)));
+        assert!(doc.text(0).expect("texto").slice(0, 999).contains("Tercera"));
+        for i in 0..4 {
+            let t = doc.text(i).expect("texto");
+            assert!(!t.find("BORRADOR").is_empty() && !t.find(&format!("{} / 4", i + 1)).is_empty(), "página {i}");
+        }
+        assert!(doc.apply(&Edit::DeletePages(vec![0, 1, 2, 3])).is_err());
+    }
+
+    #[test]
+    fn fills_forms_flattens_and_adds_ocr_text() {
+        let _guard = TEST_LOCK.lock();
+        let library = library();
+        let doc = fixture(&library);
+        let field = (0.35, 0.239);
+        assert!(!doc.form_click(0, (0.8, 0.9)).expect("se consulta"));
+        assert!(doc.form_click(0, field).expect("se consulta"));
+        for c in "XYZ ".chars() {
+            doc.form_char(0, c as u32).expect("escribe");
+        }
+        doc.form_commit();
+        doc.apply(&Edit::Flatten).expect("aplana");
+        let doc = reopen(&library, &doc);
+        let text = doc.text(0).expect("texto").slice(0, 9999);
+        assert!(text.contains("XYZ"), "{text}");
+
+        let before = draw(&doc, 2);
+        let word = OcrWord { rect: Rect { x0: 0.2, y0: 0.5, x1: 0.4, y1: 0.52 }, text: "Reconocido".into() };
+        doc.add_ocr(2, &[word]).expect("añade");
+        let doc = reopen(&library, &doc);
+        assert_eq!(difference(&before, &draw(&doc, 2), W as usize), None, "la capa debe ser invisible");
+        let text = doc.text(2).expect("texto");
+        let hit = text.find("reconocido")[0];
+        let r = text.rects(hit.0, hit.1)[0];
+        assert!((r.x0 - 0.2).abs() < 0.02 && (r.x1 - 0.4).abs() < 0.03 && (r.y1 - 0.52).abs() < 0.02, "{r:?}");
+    }
+
+    #[test]
+    fn converts_images_and_reads_spans() {
+        let _guard = TEST_LOCK.lock();
+        let library = library();
+        let doc = library.images_to_pdf([red_square(), red_square()]).expect("se crea");
+        let doc = reopen(&library, &doc);
+        assert_eq!(doc.page_count(), 2);
+        assert_eq!(doc.images(0).expect("hay imagen").len(), 1);
+        assert_eq!(draw(&doc, 1)[W as usize * 300 + 300] & 0xFF_FFFF, 0xFF_0000);
+
+        // La transparencia y el tamaño original se conservan.
+        let half =
+            Image::Pixels { data: [[0u8, 0, 255, 255], [0, 0, 0, 0]].concat().repeat(800), width: 40, height: 40 };
+        let doc = library.images_to_pdf([half]).expect("se crea");
+        let doc = reopen(&library, &doc);
+        let Image::Pixels { data, width, .. } = &doc.images(0).expect("hay imagen")[0].1 else {
+            panic!("no son píxeles")
+        };
+        assert!(*width >= 40);
+        let alpha: Vec<u8> = data.as_chunks::<4>().0.iter().map(|p| p[3]).collect();
+        assert!(alpha.contains(&0) && alpha.contains(&255), "se perdió la transparencia");
+
+        let two = [[1u8; 4], [2; 4]].concat();
+        assert_eq!(rotate(&two, 1, 2), [[2u8; 4], [1; 4]].concat());
+
+        let doc = fixture(&library);
+        let spans = doc.spans(0).expect("hay texto");
+        let title = spans.iter().find(|s| s.text.contains("Análisis")).expect("hay título");
+        assert_eq!(title.text, "Análisis clínico");
+        assert!((title.style.size - 22.0).abs() < 0.1, "{title:?}");
+        assert_eq!(spans.iter().find(|s| s.text.contains("Enlace")).map(|s| s.style.color), Some(Rgb(0, 0, 255)));
+    }
+
+    #[test]
+    fn folios_follow_the_order_and_the_place() {
+        assert_eq!(Folio::parse(" Folio 000125 "), Some(("Folio ".into(), 125, 6)));
+        assert_eq!(Folio::parse("7"), Some((String::new(), 7, 1)));
+        assert_eq!(Folio::parse("sin número"), None);
+        assert_eq!(Folio::parse("99999999999"), None);
+        let _guard = TEST_LOCK.lock();
+        let library = Library::load(&test_dll()).expect("pdfium.dll está en vendor");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/basico.pdf");
+        for (place, descending, wanted) in [
+            (Place::TopRight, true, ["000127", "000126", "000125"]),
+            (Place::BottomCenter, false, ["000125", "000126", "000127"]),
+        ] {
+            let doc = library.open(&path, None).expect("el PDF es válido");
+            let folio = Folio { prefix: String::new(), first: 125, digits: 6, place, descending, in_words: true };
+            doc.apply(&Edit::Folio(folio)).expect("folia");
+            // La página 2 está girada: el folio debe quedar igual de derecho y en el mismo sitio.
+            for (page, number) in wanted.iter().enumerate() {
+                let text = doc.text(page).expect("texto");
+                let found = text.find(number);
+                assert_eq!(found.len(), 1, "página {page}");
+                let r = text.rects(found[0].0, found[0].1)[0];
+                assert!(r.x1 - r.x0 > r.y1 - r.y0, "{r:?}");
+                match place {
+                    Place::TopRight => assert!(r.x0 > 0.85 && r.x1 < 1.0 && r.y1 < 0.08, "{r:?}"),
+                    _ => assert!((r.x0 + r.x1 - 1.0).abs() < 0.02 && r.y0 > 0.9 && r.y1 < 1.0, "{r:?}"),
+                }
+            }
+            assert!(!doc.text(0).expect("texto").find("ciento veinti").is_empty(), "falta el número en letras");
+        }
+    }
+
+    /// Las páginas copiadas deben seguir vivas cuando su documento de origen ya se cerró.
+    #[test]
+    fn copied_pages_outlive_their_source() {
+        let _guard = TEST_LOCK.lock();
+        let library = Library::load(&crate::pdfium::test_dll()).expect("PDFium carga");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/basico.pdf");
+        let doc = library.open(&path, None).expect("se abre");
+        let count = doc.page_count();
+        let data = std::fs::read(&path).expect("se lee");
+        doc.apply(&Edit::InsertPdf { at: 0, data }).expect("inserta");
+        doc.apply(&Edit::NumberPages).expect("numera");
+        for page in 0..count * 2 {
+            assert!(!doc.text(page).expect("texto").chars.is_empty());
+            let region = doc.region_at(page, 40.0).expect("hay página");
+            doc.render(region, crate::pdfium::Purpose::Screen).expect("se dibuja");
+        }
+    }
+
+    /// Una página girada debe verse igual al ponerla junto a otra en una hoja.
+    #[test]
+    fn per_sheet_keeps_the_rotation() {
+        let _guard = TEST_LOCK.lock();
+        let library = Library::load(&crate::pdfium::test_dll()).expect("PDFium carga");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/basico.pdf");
+        // Ancho entre alto de la zona con tinta, dentro de las columnas dadas.
+        let shape = |doc: &Document, from: f32, to: f32| {
+            let region = doc.region_at(0, 100.0).expect("hay página");
+            let pixels = doc.render(region, crate::pdfium::Purpose::Print).expect("se dibuja");
+            let (w, columns) = (region.w as usize, (region.w as f32 * from) as usize..(region.w as f32 * to) as usize);
+            let is_ink = |i: &usize| pixels[*i] & 0xFF < 128 && columns.contains(&(i % w));
+            let ink: Vec<usize> = (0..pixels.len()).filter(is_ink).collect();
+            let xs = ink.iter().map(|i| i % w);
+            let (left, right) = (xs.clone().min().expect("hay tinta"), xs.max().expect("hay tinta"));
+            (right - left) as f32 / (ink[ink.len() - 1] / w - ink[0] / w) as f32
+        };
+        for turned in [false, true] {
+            let doc = library.open(&path, None).expect("se abre");
+            doc.apply(&Edit::DeletePages((1..doc.page_count()).collect())).expect("deja una");
+            if turned {
+                doc.apply(&Edit::RotatePages(vec![0])).expect("gira");
+            }
+            let expected = shape(&doc, 0.0, 1.0);
+            let sheet = doc.per_sheet(&library, 4).expect("se crea");
+            let found = shape(&sheet, 0.0, 0.5);
+            assert!((found / expected - 1.0).abs() < 0.1, "girada: {turned}, {found} y {expected}");
+        }
+    }
+}

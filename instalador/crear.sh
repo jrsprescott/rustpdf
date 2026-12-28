@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Compila la entrega en dist\ y crea el MSI. Uso: WIX=<carpeta con candle.exe y light.exe> instalador/crear.sh
+set -euo pipefail
+cd "$(dirname "$0")/.."
+wix=${WIX:?indica en WIX la carpeta de WiX 3.14}
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+# Los binarios ajenos deben ser los revisados; al actualizarlos se renueva esta lista a propósito.
+(cd vendor && sha256sum --check --strict --quiet ../instalador/componentes.sha256)
+exe=$(cargo build --release --locked --workspace --message-format=json-render-diagnostics | python -c '
+import json, sys
+m = [json.loads(l) for l in sys.stdin]
+print([x["executable"] for x in m if x.get("executable")][-1])
+print([f for x in m for f in x.get("filenames", []) if f.endswith("rustpdf_vista.dll")][-1])')
+{ read -r exe; read -r vista; } <<< "${exe//$'\r'/}"
+mkdir -p dist/ocr
+cp "$exe" "$vista" vendor/pdfium/pdfium.dll dist/
+cp vendor/ocr/{tesseract.exe,spa.traineddata,eng.traineddata} dist/ocr/
+python instalador/licencias.py dist/licencias.txt
+obj=$(mktemp -d); trap 'rm -rf "$obj"' EXIT
+raiz=$(cygpath -w "$PWD")
+"$wix/candle.exe" -nologo -arch x64 "-dVersion=$version" "-dRaiz=$raiz" "-dDist=$raiz\\dist" \
+    -out "$(cygpath -w "$obj")\\rustpdf.wixobj" instalador/rustpdf.wxs
+"$wix/light.exe" -nologo -ext WixUIExtension -cultures:es-es -spdb \
+    -out "dist/RustPDF-$version-x64.msi" "$(cygpath -w "$obj")\\rustpdf.wixobj"
+ls -la "dist/RustPDF-$version-x64.msi"

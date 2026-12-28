@@ -1,0 +1,1998 @@
+//! Estado de la ventana. La entrada está en `input` y el dibujo en `paint`.
+
+mod access;
+mod form;
+mod input;
+mod paint;
+
+pub use input::Pointer;
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::ptr;
+use std::rc::Rc;
+
+use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::Graphics::Gdi::{DeleteObject, HFONT, InvalidateRect};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW, KillTimer, MoveWindow, SW_HIDE,
+    SW_SHOWNA, SendMessageW, SetTimer, SetWindowTextW, ShowWindow, WM_SETFONT,
+};
+
+use crate::batch::Task;
+use crate::convert::{Export, Finished};
+use crate::dossier::Dossier;
+use crate::gfx::{self, rect};
+use crate::layout::{Anchor, Fit, Layout, PxRect};
+use crate::lots::Marker;
+use crate::orders::{Ask, Make, Order};
+use crate::pdfium::{AnnotInfo, Edit, LineInfo, Link, PdfError, Region, Rgb, Target};
+use crate::recovery::Orphan;
+use crate::ribbon::{self, Button, COLORS, Cell, Cmd, Kind, SIZES, Tab, Tint, Tool, WIDTHS};
+use crate::settings::Settings;
+use crate::signature::Signature;
+use crate::stamps::{self, Saved, Stamp};
+use crate::text::{PageText, Rect};
+use crate::theme::{DARK, LIGHT, Theme};
+use crate::wide;
+use crate::worker::{Change, Event, FontRequest, Outline, Source, Status, Worker};
+use form::{Form, FormKind};
+
+/// Por encima de este tamaño solo se dibuja la zona visible, para acotar la memoria.
+const MAX_FULL_PAGE_PIXELS: i64 = 5_000_000;
+const ZOOM_STEP: f64 = 1.2;
+const TITLE_H: i32 = 46;
+const RIBBON_H: i32 = 70;
+const BANNER_H: i32 = 34;
+/// Franja de documentos abiertos.
+const DOCS_H: i32 = 34;
+const STATUS_H: i32 = 32;
+const SIDE_W: i32 = 190;
+const THUMB_W: i32 = 116;
+/// Alto de la ficha de cada firma.
+const CARD_H: i32 = 236;
+/// Miniaturas que se conservan en memoria.
+const MAX_THUMBS: usize = 80;
+pub const TIMER_SCROLL: usize = 1;
+pub const TIMER_NOTICE: usize = 2;
+
+/// Acción que abre ventanas de Windows y por eso se ejecuta fuera del préstamo del estado.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    OpenDialog,
+    /// Abrir un archivo concreto, tras preguntar por los cambios sin guardar.
+    OpenPath(PathBuf),
+    Save,
+    SaveAs,
+    PrintDialog,
+    FullScreen,
+    Close,
+    Copy(String),
+    Browse(String),
+    ShowError(String),
+    /// Elegir una imagen para colocarla; si es una firma, se ofrece guardarla.
+    ChooseStamp {
+        is_signature: bool,
+    },
+    ChooseBatch,
+    Scan {
+        with_text: bool,
+    },
+    Compare,
+    /// Confirmar la censura.
+    Redact,
+    ShowLog,
+    /// Mostrar otro documento abierto.
+    Activate(usize),
+    /// Avanzar o retroceder entre los documentos abiertos.
+    NextTab {
+        forward: bool,
+    },
+    /// Cerrar un documento, o el actual.
+    CloseTab(Option<usize>),
+    InsertPdf,
+    Export(Export),
+    Make(Make),
+    SplitLot {
+        marker: Marker,
+        template: String,
+    },
+    Sheets(Vec<String>),
+    Repair,
+    ChooseSearchFolder,
+    /// Abrir un archivo encontrado y buscar en él lo mismo.
+    OpenHit {
+        path: PathBuf,
+        query: String,
+    },
+    /// Elegir una carpeta para vigilar, o dejar de hacerlo.
+    ToggleWatch,
+    Watch(PathBuf, Task),
+    ChooseDossier,
+    Dossier(Vec<PathBuf>, Dossier),
+    ChooseAttachment,
+    SaveAttachment {
+        at: usize,
+        name: String,
+    },
+    FromOffice(Kind),
+    FromImages,
+    Merge,
+    Confirm(&'static str, Box<Edit>),
+    /// Falta la fuente original: se pregunta si descargarla.
+    MissingFont {
+        version: u64,
+        page: usize,
+        chars: (usize, usize),
+        text: String,
+        font: FontRequest,
+    },
+    Launch(PathBuf),
+    Reveal(PathBuf),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Thumbs,
+    Outline,
+    Signatures,
+}
+
+/// Zona sensible al ratón fuera de la página.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Item {
+    Ribbon(&'static Button),
+    Small(&'static Button),
+    Card(&'static Button),
+    OpenBig,
+    Tab(Tab),
+    Color(Rgb),
+    Width(f32),
+    Size(f32),
+    Side(Side),
+    Recent(usize),
+    Banner,
+    /// Documento abierto, y su botón de cerrar.
+    Doc(usize),
+    DocClose(usize),
+    ModalOk,
+    ModalCancel,
+    ModalClear,
+    ModalKeep,
+    /// Campo de texto de un cuadro que ahora no se está escribiendo.
+    Field(usize),
+    /// Fila y opción de un cuadro.
+    Choice(usize, usize),
+    /// Firma guardada, y su botón de borrar.
+    Saved(usize),
+    Forget(usize),
+    ToastOpen,
+    ToastShow,
+    ToastClose,
+}
+
+/// Si dos rutas llevan al mismo archivo; Windows no distingue mayúsculas.
+pub fn is_same_file(a: &Path, b: &Path) -> bool {
+    let lower = |p: &Path| p.to_string_lossy().to_lowercase();
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    // Consultar el disco solo hace falta si el nombre coincide.
+    lower(a) == lower(b)
+        || (name(a) == name(b) && matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b))
+}
+
+impl Item {
+    /// Pertenece a un cuadro de diálogo.
+    fn is_modal(self) -> bool {
+        matches!(
+            self,
+            Self::ModalOk
+                | Self::ModalCancel
+                | Self::ModalClear
+                | Self::ModalKeep
+                | Self::Choice(..)
+                | Self::Field(_)
+                | Self::Saved(_)
+                | Self::Forget(_)
+        )
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Hot {
+    rect: RECT,
+    item: Item,
+}
+
+struct Bitmap {
+    region: Region,
+    pixels: Vec<u32>,
+    /// El contenido cambió: sirve mientras llega el nuevo.
+    is_stale: bool,
+}
+
+struct PageInfo {
+    text: PageText,
+    links: Vec<Link>,
+    annots: Vec<AnnotInfo>,
+}
+
+type TextPos = (usize, usize);
+type Point = (f32, f32);
+
+#[derive(Default)]
+struct Hits {
+    pages: BTreeMap<usize, Vec<Vec<Rect>>>,
+    current: Option<(usize, usize)>,
+    total: usize,
+    searching: bool,
+    /// El documento cambió después: las posiciones pueden no coincidir.
+    is_stale: bool,
+}
+
+enum State {
+    Empty,
+    Loading,
+    Password { wrong: bool },
+    Failed(String),
+    Ready,
+}
+
+/// Arrastre en curso.
+enum Drag {
+    None,
+    Text,
+    Pan { from: (i32, i32), scroll: (f64, f64) },
+    Stroke { page: usize, points: Vec<Point> },
+    Shape { page: usize, from: Point, to: Point },
+    Object { page: usize, target: Target, original: Rect, grip: Grip, from: Point, rect: Rect },
+    ScrollBar { offset: f64 },
+    Signature,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Grip {
+    Body,
+    /// Esquina: derecha, abajo.
+    Corner(bool, bool),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Prompt {
+    Note { page: usize, at: Point },
+    EditNote { page: usize, annot: usize },
+    Watermark,
+}
+
+enum Modal {
+    Text { purpose: Prompt, title: &'static str },
+    Signature { strokes: Vec<Vec<Point>>, keep: bool, saved: Vec<(Saved, Preview)> },
+    Form(Box<Form>),
+}
+
+/// Imagen reducida de una firma guardada; las dibujadas se trazan directamente.
+type Preview = Option<(Vec<u32>, i32, i32)>;
+
+/// Texto que se escribe directamente sobre la página.
+struct Inline {
+    page: usize,
+    /// Esquina superior izquierda.
+    at: Point,
+    size: f32,
+    kind: InlineKind,
+    font: HFONT,
+}
+
+enum InlineKind {
+    New {
+        arrow_to: Option<Point>,
+    },
+    /// Línea existente y versión del documento a la que pertenece.
+    Line(Box<LineInfo>, u64),
+}
+
+struct Toast {
+    text: String,
+    path: PathBuf,
+}
+
+struct Fonts {
+    text: HFONT,
+    small: HFONT,
+    bold: HFONT,
+    title: HFONT,
+    icons: HFONT,
+    ribbon: HFONT,
+    mark: HFONT,
+}
+
+impl Fonts {
+    fn new(px: impl Fn(i32) -> i32) -> Self {
+        Self {
+            text: gfx::font("Segoe UI", px(14), 400),
+            small: gfx::font("Segoe UI", px(12), 400),
+            bold: gfx::font("Segoe UI Semibold", px(14), 600),
+            title: gfx::font("Segoe UI Semibold", px(26), 600),
+            icons: gfx::icon_font(px(16)),
+            ribbon: gfx::icon_font(px(21)),
+            mark: gfx::font("Segoe UI Semibold", px(20), 600),
+        }
+    }
+}
+
+impl Drop for Fonts {
+    fn drop(&mut self) {
+        for f in [self.text, self.small, self.bold, self.title, self.icons, self.ribbon, self.mark] {
+            // SAFETY: fuente propia que ya no está seleccionada en ningún contexto.
+            unsafe { DeleteObject(f) };
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Controls {
+    pub page: HWND,
+    pub search: HWND,
+    pub password: HWND,
+    /// Texto sobre la página y cuadros de diálogo.
+    pub input: HWND,
+}
+
+pub struct App {
+    hwnd: HWND,
+    pub controls: Controls,
+    fonts: Fonts,
+    pub worker: Worker,
+    pub theme: Theme,
+    settings: Rc<RefCell<Settings>>,
+    dpi: i32,
+    /// Es la pestaña que se ve: solo ella puede tocar los campos de texto, compartidos por todas.
+    is_shown: bool,
+    /// Nombres de los documentos abiertos y cuál es este.
+    docs: Vec<String>,
+    doc_at: usize,
+    /// Búsqueda escrita, mientras la pestaña no se ve.
+    query: String,
+    /// Elemento de la ventana con el foco del teclado.
+    focused: Option<Item>,
+    /// Se abrió con contraseña.
+    has_password: bool,
+    orphan: Option<Orphan>,
+    /// Zonas marcadas para censurar, todavía sin aplicar.
+    censor: Vec<(usize, Rect)>,
+    is_redacting: bool,
+    is_saving: bool,
+    state: State,
+    tried_password: bool,
+    path: Option<PathBuf>,
+    status: Status,
+    locked: bool,
+    signatures: Vec<Signature>,
+    /// Ya se avisó de que las copias de un documento firmado pierden la firma.
+    warned_copy: bool,
+    outline: Outline,
+    /// Lo que se buscará en cuanto se abra el documento.
+    pending_search: Option<String>,
+    /// Marcador elegido en el panel.
+    outline_at: Option<usize>,
+    tab: Tab,
+    tool: Tool,
+    color: Rgb,
+    highlight: Rgb,
+    width: f32,
+    text_size: f32,
+    tint: Tint,
+    layout: Layout,
+    fit: Fit,
+    scroll: (f64, f64),
+    bitmaps: HashMap<usize, Bitmap>,
+    pages: HashMap<usize, PageInfo>,
+    requested: HashSet<usize>,
+    selection: Option<(TextPos, TextPos)>,
+    drag: Drag,
+    hits: Hits,
+    hots: Vec<Hot>,
+    hover: Option<Item>,
+    /// Contenido de la nota bajo el ratón y su posición.
+    hover_note: Option<(String, (i32, i32))>,
+    zoom_label: RECT,
+    hits_label: RECT,
+    count_label: RECT,
+    search_box: RECT,
+    side: Side,
+    side_scroll: i32,
+    thumbs: HashMap<usize, (Region, Vec<u32>)>,
+    marked: BTreeSet<usize>,
+    mark_anchor: usize,
+    picked: Option<(usize, Target, Rect)>,
+    stamp: Option<Stamp>,
+    modal: Option<Modal>,
+    inline: Option<Inline>,
+    /// Página con un campo de formulario que recibe el teclado.
+    form: Option<usize>,
+    notice: Option<(String, bool)>,
+    progress: Option<String>,
+    toast: Option<Toast>,
+    /// Lo que se hará cuando termine de guardarse.
+    after_save: Option<Action>,
+    full_screen: bool,
+    auto_scroll: bool,
+    shown_page: usize,
+}
+
+impl App {
+    pub fn new(hwnd: HWND, controls: Controls, worker: Worker, dpi: u32, settings: Rc<RefCell<Settings>>) -> Self {
+        let mut app = Self {
+            hwnd,
+            controls,
+            fonts: Fonts::new(|v| v),
+            worker,
+            theme: if settings.borrow().is_dark { DARK } else { LIGHT },
+            settings,
+            dpi: 96,
+            is_shown: false,
+            docs: Vec::new(),
+            doc_at: 0,
+            query: String::new(),
+            focused: None,
+            has_password: false,
+            orphan: None,
+            censor: Vec::new(),
+            is_redacting: false,
+            is_saving: false,
+            state: State::Empty,
+            tried_password: false,
+            path: None,
+            status: Status::default(),
+            locked: false,
+            signatures: Vec::new(),
+            warned_copy: false,
+            outline: Vec::new(),
+            pending_search: None,
+            outline_at: None,
+            tab: Tab::Home,
+            tool: Tool::Select,
+            color: COLORS[4],
+            highlight: COLORS[0],
+            width: WIDTHS[1],
+            text_size: SIZES[1],
+            tint: Tint::None,
+            layout: Layout::default(),
+            fit: Fit::Width,
+            scroll: (0.0, 0.0),
+            bitmaps: HashMap::new(),
+            pages: HashMap::new(),
+            requested: HashSet::new(),
+            selection: None,
+            drag: Drag::None,
+            hits: Hits::default(),
+            hots: Vec::new(),
+            hover: None,
+            hover_note: None,
+            zoom_label: RECT::default(),
+            hits_label: RECT::default(),
+            count_label: RECT::default(),
+            search_box: RECT::default(),
+            side: Side::Thumbs,
+            side_scroll: 0,
+            thumbs: HashMap::new(),
+            marked: BTreeSet::new(),
+            mark_anchor: 0,
+            picked: None,
+            stamp: None,
+            modal: None,
+            inline: None,
+            form: None,
+            notice: None,
+            progress: None,
+            toast: None,
+            after_save: None,
+            full_screen: false,
+            auto_scroll: false,
+            shown_page: usize::MAX,
+        };
+        app.set_dpi(dpi);
+        app
+    }
+
+    /// Lo que necesita otra pestaña de la misma ventana.
+    pub fn shared(&self) -> (Controls, Rc<RefCell<Settings>>) {
+        (self.controls, Rc::clone(&self.settings))
+    }
+
+    /// Escribe en un campo compartido, solo si esta pestaña es la que se ve.
+    fn put(&self, control: HWND, text: &str) {
+        if self.is_shown {
+            set_text(control, text);
+        }
+    }
+
+    /// Deja de verse: suelta lo que se puede volver a dibujar.
+    pub fn park(&mut self) {
+        self.close_modal(false);
+        self.close_inline();
+        self.remember_page();
+        self.set_auto_scroll(false);
+        self.query = get_text(self.controls.search);
+        self.bitmaps.clear();
+        self.thumbs.clear();
+        self.pages.clear();
+        self.requested.clear();
+        self.selection = None;
+        self.drag = Drag::None;
+        self.hover = None;
+        self.hover_note = None;
+        self.focused = None;
+        self.is_shown = false;
+    }
+
+    pub fn resume(&mut self, dpi: u32, full_screen: bool) {
+        self.is_shown = true;
+        self.full_screen = full_screen;
+        self.theme = if self.settings.borrow().is_dark { DARK } else { LIGHT };
+        self.shown_page = usize::MAX;
+        self.set_dpi(dpi);
+        self.put(self.controls.search, &self.query);
+        self.put(self.controls.password, "");
+        self.resize();
+        match self.state {
+            State::Password { .. } => self.focus(self.controls.password),
+            _ => self.focus_document(),
+        }
+        if let Some((text, is_warning)) = self.notice.take() {
+            self.set_notice(&text, is_warning);
+        }
+    }
+
+    /// Actualiza la franja de documentos abiertos.
+    pub fn set_docs(&mut self, docs: Vec<String>, at: usize) {
+        if self.docs != docs || self.doc_at != at {
+            let resizes = (self.docs.len() > 1) != (docs.len() > 1);
+            (self.docs, self.doc_at) = (docs, at);
+            if resizes {
+                self.resize()
+            } else {
+                self.place()
+            }
+            self.redraw();
+        }
+    }
+
+    /// Nombre corto para la franja, con un asterisco si tiene cambios.
+    pub fn doc_name(&self) -> String {
+        let name = self.file_name();
+        let name = if name.is_empty() { "Inicio".to_owned() } else { name };
+        format!("{}{name}", if self.is_dirty() { "*" } else { "" })
+    }
+
+    /// No tiene ningún documento: se puede abrir otro aquí.
+    pub fn is_free(&self) -> bool {
+        matches!(self.state, State::Empty | State::Failed(_))
+    }
+
+    pub fn is_opening_or_open(&self, path: &Path) -> bool {
+        !self.is_free() && self.path.as_deref().is_some_and(|p| is_same_file(p, path))
+    }
+
+    fn px(&self, v: i32) -> i32 {
+        v * self.dpi / 96
+    }
+
+    pub fn set_dpi(&mut self, dpi: u32) {
+        self.dpi = dpi.max(96) as i32;
+        let dpi = self.dpi;
+        self.fonts = Fonts::new(|v| v * dpi / 96);
+        if self.is_shown {
+            for edit in [self.controls.page, self.controls.search, self.controls.password, self.controls.input] {
+                set_font(edit, self.fonts.text);
+            }
+        }
+        self.thumbs.clear();
+    }
+
+    pub fn redraw(&self) {
+        if self.is_shown {
+            // SAFETY: ventana propia.
+            unsafe { InvalidateRect(self.hwnd, ptr::null(), 0) };
+        }
+    }
+
+    fn client(&self) -> (i32, i32) {
+        let mut r = RECT::default();
+        // SAFETY: ventana propia y estructura local.
+        unsafe { GetClientRect(self.hwnd, &mut r) };
+        (r.right, r.bottom)
+    }
+
+    fn has_side(&self) -> bool {
+        self.is_ready() && self.settings.borrow().shows_side && !self.full_screen
+    }
+
+    /// Zona donde se ven las páginas.
+    fn area(&self) -> RECT {
+        let (w, h) = self.client();
+        if self.full_screen {
+            return rect(0, 0, w, h);
+        }
+        let banner = if self.locked && self.is_ready() { BANNER_H } else { 0 } + self.docs_height();
+        let left = if self.has_side() { self.px(SIDE_W) } else { 0 };
+        let top = self.px(TITLE_H + RIBBON_H + banner);
+        RECT { left, top, right: w.max(left + 1), bottom: (h - self.px(STATUS_H)).max(top + 1) }
+    }
+
+    /// Alto de la franja de documentos, sin escalar: solo aparece si hay más de uno.
+    fn docs_height(&self) -> i32 {
+        if self.docs.len() > 1 { DOCS_H } else { 0 }
+    }
+
+    fn view(&self) -> (f64, f64) {
+        let a = self.area();
+        (f64::from(a.right - a.left), f64::from(a.bottom - a.top))
+    }
+
+    fn is_ready(&self) -> bool {
+        matches!(self.state, State::Ready)
+    }
+
+    pub fn page_count(&self) -> usize {
+        if self.is_ready() { self.layout.len() } else { 0 }
+    }
+
+    pub fn current_page(&self) -> usize {
+        self.layout.current(self.scroll.1)
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    pub fn file_name(&self) -> String {
+        self.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+
+    /// Título de la ventana; el asterisco indica cambios sin guardar.
+    pub fn title(&self) -> String {
+        match self.file_name() {
+            name if name.is_empty() => "RustPDF".into(),
+            name => format!("{}{name} - RustPDF", if self.status.dirty { "*" } else { "" }),
+        }
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.is_ready() && (self.status.dirty || self.worker.has_pending())
+    }
+
+    pub fn set_full_screen(&mut self, on: bool) {
+        self.full_screen = on;
+        self.resize();
+    }
+
+    pub fn is_full_screen(&self) -> bool {
+        self.full_screen
+    }
+
+    // ---- Documento ----
+
+    pub fn open(&mut self, source: Source) {
+        self.remember_page();
+        self.close_inline();
+        self.path = Some(source.path.clone());
+        self.has_password = source.password.is_some();
+        self.orphan = source.orphan.clone();
+        self.censor.clear();
+        self.is_redacting = false;
+        self.is_saving = false;
+        self.after_save = None;
+        self.focused = None;
+        self.query.clear();
+        self.state = State::Loading;
+        self.tried_password = false;
+        self.status = Status::default();
+        self.locked = false;
+        self.signatures.clear();
+        self.warned_copy = false;
+        self.outline.clear();
+        self.outline_at = None;
+        let columns = self.layout.columns();
+        self.layout = Layout::default();
+        self.layout.set_columns(columns);
+        self.bitmaps.clear();
+        self.pages.clear();
+        self.requested.clear();
+        self.thumbs.clear();
+        self.marked.clear();
+        self.selection = None;
+        self.drag = Drag::None;
+        self.picked = None;
+        self.stamp = None;
+        self.modal = None;
+        self.form = None;
+        self.hits = Hits::default();
+        self.notice = None;
+        self.toast = None;
+        self.side = Side::Thumbs;
+        self.side_scroll = 0;
+        self.scroll = (0.0, 0.0);
+        self.shown_page = usize::MAX;
+        self.set_auto_scroll(false);
+        self.set_tool(Tool::Select);
+        self.put(self.controls.search, "");
+        self.put(self.controls.password, "");
+        self.worker.open(source);
+        self.resize();
+    }
+
+    /// Guarda en los ajustes la página en la que va la lectura.
+    pub fn remember_page(&mut self) {
+        if self.is_ready()
+            && let Some(path) = &self.path
+        {
+            self.settings.borrow_mut().remember(path, self.layout.current(self.scroll.1));
+            self.settings.borrow().save();
+        }
+    }
+
+    /// Envía la contraseña escrita por el usuario.
+    pub fn submit_password(&mut self) {
+        let password = get_text(self.controls.password);
+        if let Some(path) = self.path.clone()
+            && !password.is_empty()
+        {
+            let orphan = self.orphan.clone();
+            self.open(Source { path, password: Some(password), orphan });
+            self.tried_password = true;
+        }
+    }
+
+    /// Quien llama confirma antes lo que se esté escribiendo.
+    pub fn save(&mut self, path: Option<PathBuf>, then: Option<Action>) {
+        if let Some(path) = path.or_else(|| self.path.clone()) {
+            self.after_save = then;
+            self.is_saving = true;
+            self.progress = Some("Guardando…".into());
+            self.worker.change(Change::Save(path));
+            self.redraw();
+        }
+    }
+
+    /// Si se está guardando, deja `then` para cuando termine y devuelve `true`.
+    pub fn after_saving(&mut self, then: &Action) -> bool {
+        if self.is_saving {
+            self.after_save = Some(then.clone());
+        }
+        self.is_saving
+    }
+
+    pub fn is_saving(&self) -> bool {
+        self.is_saving
+    }
+
+    /// Zonas marcadas que siguen a la vista porque no se aplicó la censura.
+    pub fn unapplied_marks(&self) -> usize {
+        self.censor.len()
+    }
+
+    /// Procesa los resultados pendientes.
+    pub fn drain_events(&mut self) -> Vec<Action> {
+        let mut actions = Vec::new();
+        while let Ok((doc, event)) = self.worker.events.try_recv() {
+            match event {
+                Event::Printing { done, total } => self.progress = Some(format!("Imprimiendo {done} de {total}…")),
+                Event::Printed(result) => {
+                    self.progress = None;
+                    match result {
+                        Ok(()) => self.tell("Enviado a la impresora"),
+                        Err(e) => actions.push(Action::ShowError(e)),
+                    }
+                }
+                Event::Working { what, total: 0, .. } => self.progress = Some(format!("{what}… · Esc cancela")),
+                Event::Working { what, done, total } => {
+                    self.progress = Some(format!("{what}: {done} de {total}… · Esc cancela"));
+                }
+                Event::Finished(result) => {
+                    self.progress = None;
+                    match result {
+                        Ok(Finished { message, path }) if path.as_os_str().is_empty() => self.tell(&message),
+                        Ok(Finished { message, path }) => self.toast = Some(Toast { text: message, path }),
+                        Err(e) => actions.push(Action::ShowError(e)),
+                    }
+                    self.place();
+                }
+                Event::Notice(text) => self.tell(&text),
+                Event::Found(results) => {
+                    self.progress = None;
+                    self.show_found(results);
+                }
+                _ if doc != self.worker.doc() => {}
+                Event::Settled => {
+                    self.worker.settle();
+                    if std::mem::take(&mut self.is_redacting) {
+                        self.progress = None;
+                    }
+                }
+                event => self.on_event(event, &mut actions),
+            }
+        }
+        self.redraw();
+        actions
+    }
+
+    fn on_event(&mut self, event: Event, actions: &mut Vec<Action>) {
+        match event {
+            Event::Opened { sizes, outline, locked } => {
+                self.worker.set_page_count(sizes.len());
+                self.layout.set_sizes(sizes);
+                self.outline = outline;
+                self.locked = locked;
+                self.state = State::Ready;
+                let page =
+                    self.path.as_ref().map_or(0, |p| self.settings.borrow().last_page(p)).min(self.layout.len() - 1);
+                self.arrange(Some(Anchor { page, fx: 0.0, fy: 0.0 }), (0.0, self.margin()));
+                self.remember_page();
+                self.resize();
+                self.focus_document();
+                if self.orphan.is_some() {
+                    self.tell("Documento recuperado. Guárdalo para conservar los cambios");
+                }
+                if let Some(query) = self.pending_search.take() {
+                    self.search_when_ready(query);
+                }
+            }
+            Event::OpenFailed(PdfError::Password) => {
+                self.state = State::Password { wrong: self.tried_password };
+                self.resize();
+                self.focus(self.controls.password);
+            }
+            Event::OpenFailed(e) => {
+                crate::log::error("abrir", &e.to_string());
+                self.state = State::Failed(e.to_string());
+                self.resize();
+            }
+            Event::Signatures(found) => self.signatures = found,
+            Event::Revocation(i, state) => {
+                if let Some(s) = self.signatures.get_mut(i) {
+                    s.revocation = state;
+                }
+            }
+            Event::Personal(found) => self.on_personal(found),
+            Event::Outline(outline) => {
+                self.outline = outline;
+                self.outline_at = self.outline_at.filter(|&i| i < self.outline.len());
+            }
+            Event::Details(ask, details) => {
+                self.progress = None;
+                self.open_details(ask, details);
+            }
+            Event::Estimates(result) => self.show_estimates(result),
+            Event::Rendered { .. } | Event::Thumb { .. } | Event::Text { .. } if !self.is_shown => {}
+            Event::Rendered { region, mut pixels } => {
+                tint_pixels(&mut pixels, self.tint);
+                self.bitmaps.insert(region.page, Bitmap { region, pixels, is_stale: false });
+                self.trim();
+            }
+            Event::Thumb { region, pixels } => {
+                self.thumbs.insert(region.page, (region, pixels));
+                if self.thumbs.len() > MAX_THUMBS {
+                    let near = self.visible_thumbs();
+                    self.thumbs.retain(|p, _| near.contains(p));
+                }
+            }
+            Event::Text { page, text, links, annots } => {
+                self.pages.insert(page, PageInfo { text, links, annots });
+            }
+            Event::Hits { search, page, hits } if search == self.worker.search_id() => {
+                self.hits.total += hits.len();
+                self.hits.pages.insert(page, hits);
+                if self.hits.current.is_none() {
+                    self.show_hit((page, 0));
+                }
+            }
+            Event::SearchDone { search } if search == self.worker.search_id() => self.hits.searching = false,
+            Event::Changed { page, sizes, status } => self.on_changed(page, sizes, status),
+            Event::ChangeFailed(e) => {
+                crate::log::error("cambio", &e);
+                self.is_redacting = false;
+                self.progress = None;
+                self.warn(&e);
+                self.picked = None;
+                self.stale(None);
+                self.request();
+            }
+            Event::Saved(Ok((path, status))) => {
+                self.is_saving = false;
+                self.progress = None;
+                self.status = status;
+                self.path = Some(path);
+                self.remember_page();
+                self.tell("Guardado");
+                actions.extend(self.after_save.take());
+            }
+            Event::Saved(Err(e)) => {
+                self.is_saving = false;
+                self.progress = None;
+                self.after_save = None;
+                actions.push(Action::ShowError(e));
+            }
+            Event::Picked { page, found } => {
+                self.picked = found.map(|(target, rect)| (page, target, rect));
+            }
+            Event::Line(line, version) if self.is_shown => self.edit_line(line, version),
+            Event::FormFocus(false) => self.form = None,
+            _ => {}
+        }
+    }
+
+    fn on_changed(&mut self, page: Option<usize>, sizes: Vec<(f32, f32)>, status: Status) {
+        self.status = status;
+        if sizes != self.layout.sizes() {
+            let anchor = self.layout.anchor_at(self.scroll.0, self.scroll.1);
+            let count = sizes.len();
+            self.worker.set_page_count(count);
+            self.layout.set_sizes(sizes);
+            self.bitmaps.clear();
+            self.pages.clear();
+            self.marked.retain(|p| *p < count);
+            let anchor = anchor.map(|a| Anchor { page: a.page.min(count.saturating_sub(1)), ..a });
+            self.arrange(anchor, (0.0, 0.0));
+        }
+        if page.is_none() {
+            self.picked = None;
+            // Las páginas pudieron cambiar de sitio: una marca vieja taparía otra cosa.
+            if !self.censor.is_empty() {
+                self.censor.clear();
+                if !self.is_redacting {
+                    self.warn("Se quitaron las marcas de censura porque el documento cambió");
+                }
+            }
+            if self.is_redacting {
+                self.tell("Censura aplicada. Usa «Guardar como» si quieres conservar también el original");
+            }
+        }
+        // En una página girada, movida o borrada, lo encontrado antes ya no señala nada.
+        self.hits.is_stale = true;
+        if page.is_none() {
+            self.hits.pages.clear();
+            (self.hits.current, self.hits.total) = (None, 0);
+        }
+        self.selection = None;
+        self.stale(page);
+        self.request();
+        self.place();
+    }
+
+    /// Marca como anticuado lo dibujado y lo leído de una página, o de todas.
+    fn stale(&mut self, page: Option<usize>) {
+        let affected = |p: usize| page.is_none_or(|only| only == p);
+        for (_, b) in self.bitmaps.iter_mut().filter(|(p, _)| affected(**p)) {
+            b.is_stale = true;
+        }
+        self.requested.retain(|p| !affected(*p));
+        self.thumbs.retain(|p, _| !affected(*p));
+    }
+
+    /// Libera lo que quedó lejos de la vista.
+    fn trim(&mut self) {
+        let near = self.near_pages();
+        self.bitmaps.retain(|p, _| near.contains(p));
+        if self.selection.is_none() && self.pages.len() > 32 {
+            self.pages.retain(|p, _| near.contains(p));
+            self.requested.retain(|p| near.contains(p));
+        }
+    }
+
+    fn visible_pages(&self) -> Range<usize> {
+        self.layout.visible(self.scroll.1, self.scroll.1 + self.view().1)
+    }
+
+    fn near_pages(&self) -> Range<usize> {
+        let v = self.visible_pages();
+        v.start.saturating_sub(1)..(v.end + 1).min(self.layout.len())
+    }
+
+    // ---- Avisos ----
+
+    pub fn tell(&mut self, text: &str) {
+        self.set_notice(text, false);
+    }
+
+    pub fn warn(&mut self, text: &str) {
+        self.set_notice(text, true);
+    }
+
+    fn set_notice(&mut self, text: &str, is_warning: bool) {
+        const SHOWN_MS: u32 = 6000;
+        self.notice = Some((text.to_owned(), is_warning));
+        if self.is_shown {
+            // SAFETY: ventana propia; el temporizador llega como mensaje.
+            unsafe { SetTimer(self.hwnd, TIMER_NOTICE, SHOWN_MS, None) };
+        }
+        self.redraw();
+    }
+
+    pub fn on_timer(&mut self, id: usize) {
+        match id {
+            TIMER_NOTICE => {
+                self.notice = None;
+                // SAFETY: ventana propia.
+                unsafe { KillTimer(self.hwnd, id) };
+                self.redraw();
+            }
+            TIMER_SCROLL => {
+                let before = self.scroll.1;
+                self.scroll_by(0.0, f64::from(self.dpi) / 96.0);
+                if self.scroll.1 <= before {
+                    self.set_auto_scroll(false);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn set_auto_scroll(&mut self, on: bool) {
+        const STEP_MS: u32 = 30;
+        self.auto_scroll = on;
+        // SAFETY: ventana propia.
+        unsafe {
+            if on {
+                SetTimer(self.hwnd, TIMER_SCROLL, STEP_MS, None);
+            } else {
+                KillTimer(self.hwnd, TIMER_SCROLL);
+            }
+        }
+    }
+
+    // ---- Vista ----
+
+    pub fn resize(&mut self) {
+        let anchor = self.layout.anchor_at(self.scroll.0, self.scroll.1);
+        self.arrange(anchor, (0.0, 0.0));
+        self.place();
+        self.redraw();
+    }
+
+    /// Recoloca las páginas y deja `anchor` en el punto `at` de la vista.
+    fn arrange(&mut self, anchor: Option<Anchor>, at: (f64, f64)) {
+        let current = anchor.map_or(0, |a| a.page);
+        self.layout.arrange(self.view(), f64::from(self.dpi), self.fit, current);
+        if let Some((x, y)) = anchor.and_then(|a| self.layout.position(a)) {
+            self.scroll = (x - at.0, y - at.1);
+        }
+        self.after_scroll();
+    }
+
+    fn set_fit(&mut self, fit: Fit) {
+        let page = self.current_page();
+        self.fit = fit;
+        self.arrange(Some(Anchor { page, fx: 0.0, fy: 0.0 }), (0.0, self.margin()));
+    }
+
+    fn margin(&self) -> f64 {
+        f64::from(self.px(10))
+    }
+
+    /// Cambia el zoom manteniendo fijo un punto de la vista.
+    fn zoom_by(&mut self, factor: f64, at: (f64, f64)) {
+        let anchor = self.layout.anchor_at(self.scroll.0 + at.0, self.scroll.1 + at.1);
+        self.fit = Fit::Free((self.layout.zoom() * factor).clamp(crate::layout::MIN_ZOOM, crate::layout::MAX_ZOOM));
+        self.arrange(anchor, at);
+    }
+
+    pub fn scroll_by(&mut self, dx: f64, dy: f64) {
+        self.scroll_to(self.scroll.0 + dx, self.scroll.1 + dy);
+    }
+
+    fn scroll_to(&mut self, x: f64, y: f64) {
+        self.scroll = (x, y);
+        self.after_scroll();
+    }
+
+    pub fn scroll_page(&mut self, screens: f64) {
+        self.scroll_by(0.0, screens * self.view().1 * 0.9);
+    }
+
+    pub fn scroll_ends(&mut self, to_end: bool) {
+        self.scroll_to(self.scroll.0, if to_end { f64::MAX } else { 0.0 });
+    }
+
+    pub fn line(&self) -> f64 {
+        f64::from(self.px(48))
+    }
+
+    fn go_to(&mut self, page: usize) {
+        if let Some(r) = self.layout.rect(page.min(self.layout.len().saturating_sub(1))) {
+            self.scroll_to(self.scroll.0, r.y - self.margin());
+        }
+    }
+
+    fn after_scroll(&mut self) {
+        self.scroll = self.layout.clamp(self.scroll);
+        let page = self.current_page();
+        if self.is_ready() && page != self.shown_page {
+            self.shown_page = page;
+            self.put(self.controls.page, &(page + 1).to_string());
+            self.reveal_thumb(page);
+        }
+        self.place_input();
+        self.request();
+        self.redraw();
+    }
+
+    /// Pide al hilo de trabajo lo que falta para la vista actual.
+    fn request(&mut self) {
+        if !self.is_ready() || !self.is_shown {
+            return;
+        }
+        let visible = self.visible_pages();
+        let around = self.near_pages().filter(|p| !visible.contains(p));
+        let regions = visible.clone().chain(around).filter_map(|p| self.missing_region(p)).collect();
+        self.worker.render(regions);
+        for page in visible {
+            if self.requested.insert(page) {
+                self.worker.text(page);
+            }
+        }
+        self.request_thumbs();
+    }
+
+    fn missing_region(&self, page: usize) -> Option<Region> {
+        let r = self.layout.rect(page)?;
+        let (w, h) = (r.w as i32, r.h as i32);
+        let whole = Region { page, full: (w, h), x: 0, y: 0, w, h, rotation: self.layout.rotation() };
+        let have = self.bitmaps.get(&page).filter(|b| !b.is_stale).map(|b| b.region);
+        if i64::from(w) * i64::from(h) <= MAX_FULL_PAGE_PIXELS {
+            return (have != Some(whole)).then_some(whole);
+        }
+        let (vw, vh) = self.view();
+        let part = |margin: f64| {
+            let x0 = (self.scroll.0 - r.x - vw * margin).clamp(0.0, r.w) as i32;
+            let y0 = (self.scroll.1 - r.y - vh * margin).clamp(0.0, r.h) as i32;
+            let x1 = (self.scroll.0 - r.x + vw * (1.0 + margin)).clamp(0.0, r.w) as i32;
+            let y1 = (self.scroll.1 - r.y + vh * (1.0 + margin)).clamp(0.0, r.h) as i32;
+            Region { x: x0, y: y0, w: x1 - x0, h: y1 - y0, ..whole }
+        };
+        let need = part(0.0);
+        if need.w <= 0 || need.h <= 0 {
+            return None;
+        }
+        let covered = have.is_some_and(|b| {
+            b.full == need.full
+                && b.rotation == need.rotation
+                && b.x <= need.x
+                && b.y <= need.y
+                && b.x + b.w >= need.x + need.w
+                && b.y + b.h >= need.y + need.h
+        });
+        (!covered).then(|| part(0.4))
+    }
+
+    // ---- Panel lateral ----
+
+    fn side_area(&self) -> RECT {
+        let a = self.area();
+        RECT { left: 0, top: a.top + self.px(38), right: a.left, bottom: a.bottom }
+    }
+
+    /// Tamaño en píxeles de una miniatura.
+    fn thumb_size(&self, page: usize) -> (i32, i32) {
+        let (w, h) = self.layout.sizes().get(page).copied().unwrap_or((1.0, 1.0));
+        let scale = self.px(THUMB_W) as f32 / w.max(h * 0.75).max(1.0);
+        (((w * scale) as i32).max(1), ((h * scale) as i32).max(1))
+    }
+
+    /// Posición vertical de cada miniatura dentro de la lista.
+    fn thumb_tops(&self) -> Vec<i32> {
+        let mut y = self.px(10);
+        let mut tops: Vec<i32> = (0..self.layout.len())
+            .map(|p| {
+                let top = y;
+                y += self.thumb_size(p).1 + self.px(30);
+                top
+            })
+            .collect();
+        tops.push(y);
+        tops
+    }
+
+    fn visible_thumbs(&self) -> Range<usize> {
+        let a = self.side_area();
+        let tops = self.thumb_tops();
+        let first = tops.partition_point(|&t| t <= self.side_scroll).saturating_sub(1);
+        let last = tops.partition_point(|&t| t < self.side_scroll + a.bottom - a.top);
+        first..last.min(self.layout.len()).max(first)
+    }
+
+    fn request_thumbs(&self) {
+        if !self.has_side() || !self.is_shown || self.side != Side::Thumbs {
+            return;
+        }
+        let missing = self
+            .visible_thumbs()
+            .filter(|p| !self.thumbs.contains_key(p))
+            .map(|page| {
+                let (w, h) = self.thumb_size(page);
+                Region { page, full: (w, h), x: 0, y: 0, w, h, rotation: 0 }
+            })
+            .collect();
+        self.worker.thumbs(missing);
+    }
+
+    fn side_height(&self) -> i32 {
+        match self.side {
+            Side::Thumbs => self.thumb_tops().last().copied().unwrap_or(0),
+            Side::Outline => self.outline.len() as i32 * self.px(28) + self.px(12),
+            Side::Signatures => self.signatures.len() as i32 * self.px(CARD_H + 8) + self.px(12),
+        }
+    }
+
+    fn scroll_side(&mut self, y: i32) {
+        let a = self.side_area();
+        self.side_scroll = y.clamp(0, (self.side_height() - (a.bottom - a.top)).max(0));
+        self.request_thumbs();
+        self.redraw();
+    }
+
+    /// Mantiene a la vista la miniatura de la página actual.
+    fn reveal_thumb(&mut self, page: usize) {
+        if !self.has_side() || self.side != Side::Thumbs {
+            return;
+        }
+        let (a, tops) = (self.side_area(), self.thumb_tops());
+        let (Some(&top), Some(&next)) = (tops.get(page), tops.get(page + 1)) else { return };
+        if top < self.side_scroll {
+            self.scroll_side(top - self.px(10));
+        } else if next > self.side_scroll + a.bottom - a.top {
+            self.scroll_side(next - (a.bottom - a.top));
+        }
+    }
+
+    /// Páginas marcadas en el panel o, si no hay, la actual.
+    pub fn chosen_pages(&self) -> Vec<usize> {
+        if self.marked.is_empty() { vec![self.current_page()] } else { self.marked.iter().copied().collect() }
+    }
+
+    // ---- Texto sobre la página ----
+
+    /// Escala de puntos a píxeles.
+    fn scale(&self) -> f64 {
+        self.layout.zoom() * f64::from(self.dpi) / 72.0
+    }
+
+    fn start_inline(&mut self, page: usize, at: Point, size: f32, kind: InlineKind, text: &str) {
+        self.close_inline();
+        let height = (f64::from(size) * self.scale()).round().clamp(8.0, 400.0) as i32;
+        let font = gfx::font("Arial", height, 400);
+        self.inline = Some(Inline { page, at, size, kind, font });
+        set_font(self.controls.input, font);
+        self.put(self.controls.input, text);
+        self.place_input();
+        self.focus(self.controls.input);
+        self.redraw();
+    }
+
+    fn close_inline(&mut self) {
+        if let Some(inline) = self.inline.take() {
+            if self.is_shown {
+                set_font(self.controls.input, self.fonts.text);
+            }
+            // SAFETY: fuente propia que el control ya no usa.
+            unsafe { DeleteObject(inline.font) };
+            self.show(self.controls.input, None);
+            self.redraw();
+        }
+    }
+
+    fn edit_line(&mut self, line: LineInfo, version: u64) {
+        let (page, at, size, text) = (line.page, (line.rect.x0, line.rect.y0), line.style.size, line.text.clone());
+        self.start_inline(page, at, size, InlineKind::Line(Box::new(line), version), &text);
+    }
+
+    /// Pasa al documento lo que se estaba escribiendo.
+    pub fn commit_inline(&mut self) -> Option<Action> {
+        let inline = self.inline.as_ref()?;
+        let text = get_text(self.controls.input).replace("\r\n", "\n");
+        let (page, at, size) = (inline.page, inline.at, inline.size);
+        let mut action = None;
+        match &inline.kind {
+            _ if text.trim().is_empty() && matches!(inline.kind, InlineKind::New { .. }) => {}
+            InlineKind::New { arrow_to } => {
+                let style = crate::pdfium::TextStyle {
+                    family: crate::pdfium::Family::Sans,
+                    bold: false,
+                    italic: false,
+                    size,
+                    color: self.color,
+                };
+                let lines = text.lines().map(str::to_owned).collect();
+                let frame = arrow_to.map(|_| Rect { x0: at.0 - 0.006, y0: at.1 - 0.004, x1: at.0, y1: at.1 });
+                let mut edits = vec![Edit::Text { page, at, lines, style, frame }];
+                if let Some(to) = *arrow_to {
+                    let strokes = arrow((at.0 - 0.006, at.1 + 0.008), to, self.aspect(page));
+                    edits.insert(0, Edit::Ink { page, strokes, color: self.color, width: 1.0 });
+                }
+                self.worker.change(Change::Edit(edits));
+            }
+            InlineKind::Line(line, version) if line.text != text => {
+                let version = *version;
+                let text = text.replace('\n', " ");
+                let missing = text.chars().any(|c| c != ' ' && !line.known.contains(&c));
+                let chars = (line.first, line.last);
+                let family = crate::fonts::family_name(&line.font);
+                let (bold, italic) = (line.style.bold, line.style.italic);
+                let installed = missing.then(|| crate::fonts::installed(&family, bold, italic)).flatten();
+                if missing && installed.is_none() && !family.is_empty() && !crate::fonts::is_standard(&family) {
+                    let font = FontRequest { family, bold, italic };
+                    action = Some(Action::MissingFont { version, page, chars, text, font });
+                } else {
+                    let edit = Edit::ReplaceLine { page, first: chars.0, last: chars.1, text, font: installed };
+                    self.worker.change(Change::EditVersion(version, edit));
+                }
+            }
+            InlineKind::Line(..) => {}
+        }
+        self.close_inline();
+        self.focus_document();
+        action
+    }
+
+    /// Ancho dividido entre alto de una página.
+    fn aspect(&self, page: usize) -> f32 {
+        self.layout.sizes().get(page).map_or(1.0, |(w, h)| w / h.max(1.0))
+    }
+
+    /// Coloca el campo de texto compartido: sobre la página o dentro del cuadro de diálogo.
+    fn place_input(&self) {
+        let r = match (&self.modal, &self.inline) {
+            (Some(Modal::Text { .. }), _) => {
+                let m = self.modal_rect();
+                Some(RECT {
+                    left: m.left + self.px(26),
+                    top: m.top + self.px(62),
+                    right: m.right - self.px(26),
+                    bottom: m.bottom - self.px(68),
+                })
+            }
+            (Some(Modal::Form(f)), _) => self.form_layout(f).fields.get(f.active).map(|&(_, r)| RECT {
+                left: r.left + self.px(8),
+                top: r.top + self.px(7),
+                right: r.right - self.px(8),
+                bottom: r.bottom - self.px(4),
+            }),
+            (None, Some(i)) => self.layout.rect(i.page).map(|p| {
+                let (area, r) = (self.area(), self.on_screen(p));
+                let left = (r.x + f64::from(i.at.0) * r.w) as i32;
+                let top = (r.y + f64::from(i.at.1) * r.h) as i32;
+                let line = (f64::from(i.size) * self.scale() * 1.25) as i32;
+                let (w, h) = match &i.kind {
+                    InlineKind::New { .. } => (self.px(280), line * 4),
+                    InlineKind::Line(l, _) => (((l.rect.x1 - l.rect.x0) as f64 * r.w) as i32 + self.px(120), line),
+                };
+                let right = (left + w).min(area.right - self.px(14)).max(left + self.px(60));
+                RECT { left, top, right, bottom: (top + h).min(area.bottom) }
+            }),
+            _ => None,
+        };
+        // Fuera de la zona de páginas taparía la cinta o el panel.
+        let r = r.filter(|r| self.modal.is_some() || (r.top >= self.area().top && r.top < r.bottom));
+        self.show(self.controls.input, r);
+    }
+
+    // ---- Cuadros de diálogo ----
+
+    fn open_prompt(&mut self, purpose: Prompt, title: &'static str, text: &str) {
+        self.close_inline();
+        self.modal = Some(Modal::Text { purpose, title });
+        self.put(self.controls.input, text);
+        self.place();
+        self.focus(self.controls.input);
+    }
+
+    fn modal_rect(&self) -> RECT {
+        let (w, h) = self.client();
+        let (mw, mh) = match &self.modal {
+            Some(Modal::Text { purpose: Prompt::Watermark, .. }) => (self.px(420), self.px(170)),
+            Some(Modal::Text { .. }) => (self.px(440), self.px(280)),
+            Some(Modal::Form(f)) => return self.form_layout(f).all,
+            Some(Modal::Signature { saved, .. }) if !saved.is_empty() => (self.px(620), self.px(476)),
+            _ => (self.px(620), self.px(390)),
+        };
+        rect((w - mw) / 2, (h - mh) / 2, mw, mh)
+    }
+
+    /// Zona donde se dibuja la firma.
+    fn pad(&self) -> RECT {
+        let m = self.modal_rect();
+        RECT {
+            left: m.left + self.px(20),
+            top: m.top + self.px(56),
+            right: m.right - self.px(20),
+            bottom: m.top + self.px(298),
+        }
+    }
+
+    /// Botón que acepta el cuadro abierto.
+    fn accept_label(&self) -> &'static str {
+        match &self.modal {
+            Some(Modal::Signature { .. }) => "Usar firma",
+            Some(Modal::Form(form)) => match form.kind {
+                FormKind::Protect | FormKind::Compress { .. } => "Crear copia",
+                FormKind::Attachments(ref names) if names.is_empty() => "Agregar",
+                FormKind::Scan => "Escanear",
+                FormKind::Batch(_) | FormKind::Dossier(_) | FormKind::Watch(_) => "Empezar",
+                FormKind::Search(_) => "Buscar",
+                FormKind::Found(_) => "Abrir",
+                _ => "Aceptar",
+            },
+            _ => "Aceptar",
+        }
+    }
+
+    fn open_signature(&mut self) {
+        let saved = stamps::folder().map(|f| stamps::load(&f)).unwrap_or_default();
+        let saved = saved.into_iter().map(|s| {
+            let preview = if let Stamp::Image(image) = &s.stamp { stamps::preview(image) } else { None };
+            (s, preview)
+        });
+        self.modal = Some(Modal::Signature { strokes: Vec::new(), keep: false, saved: saved.collect() });
+        self.focused = None;
+        self.place();
+        self.focus_document();
+    }
+
+    /// Guarda una firma para este usuario de Windows.
+    pub fn keep_stamp(&mut self, stamp: &Stamp) {
+        let result = stamps::folder().ok_or_else(|| "No se pudo guardar la firma.".to_owned());
+        if let Err(e) = result.and_then(|f| stamps::save(&f, stamp)) {
+            crate::log::error("firmas", &e);
+            self.warn(&e);
+        }
+    }
+
+    /// Añade a las marcas lo que parece un dato personal. La persona decide antes de censurar.
+    fn on_personal(&mut self, found: Vec<(usize, Rect)>) {
+        self.progress = None;
+        if found.is_empty() {
+            self.warn("No se encontraron DNI, celulares ni correos. Las páginas escaneadas sin texto no se revisan");
+            return;
+        }
+        let count = self.add_marks(found);
+        self.tell(&format!("{count} posibles datos marcados. Revisa todas las páginas antes de aplicar la censura"));
+    }
+
+    /// Marca zonas para censurar y devuelve cuántas eran nuevas.
+    fn add_marks(&mut self, found: impl IntoIterator<Item = (usize, Rect)>) -> usize {
+        let before = self.censor.len();
+        for mark in found {
+            if !self.censor.contains(&mark) {
+                self.censor.push(mark);
+            }
+        }
+        self.place();
+        self.censor.len() - before
+    }
+
+    /// Aplica la censura ya confirmada.
+    ///
+    /// Con algo en marcha las marcas podrían aplicarse a otras páginas, y si cambió el documento ya
+    /// se quitaron: anunciar que se censuró sería peor que no hacerlo.
+    pub fn redact(&mut self) {
+        if self.worker.is_busy() || self.worker.has_pending() {
+            self.warn("No se censuró nada: espera a que termine el trabajo en curso y vuelve a aplicarla");
+            return;
+        }
+        if self.censor.is_empty() {
+            self.warn("No se censuró nada: el documento cambió. Marca de nuevo lo que quieras tapar");
+            return;
+        }
+        self.is_redacting = true;
+        self.progress = Some("Censurando…".into());
+        self.worker.change(Change::Redact(self.censor.clone()));
+        self.set_tool(Tool::Select);
+        self.redraw();
+    }
+
+    pub fn close_modal(&mut self, accept: bool) -> Option<Action> {
+        let pad = self.pad();
+        let modal = self.modal.take()?;
+        self.focused = None;
+        let mut action = None;
+        match modal {
+            Modal::Text { purpose, .. } if accept => {
+                let text = get_text(self.controls.input).trim().replace("\r\n", "\n");
+                match purpose {
+                    Prompt::Note { .. } | Prompt::Watermark if text.is_empty() => {}
+                    Prompt::Note { page, at } => {
+                        self.worker.edit(Edit::Note { page, at, text, color: self.highlight });
+                    }
+                    Prompt::EditNote { page, annot } => self.worker.edit(Edit::SetNote { page, annot, text }),
+                    Prompt::Watermark => {
+                        self.worker.edit(Edit::Watermark { text, color: self.color, opacity: 60 });
+                    }
+                }
+            }
+            // La estimación ya no le interesa a nadie.
+            Modal::Form(form) if !accept && matches!(form.kind, FormKind::Compress { .. }) => self.worker.cancel(),
+            Modal::Form(form) if accept => {
+                action = self.accept_form(form);
+                if self.modal.is_some() {
+                    self.redraw();
+                    return None;
+                }
+            }
+            Modal::Signature { strokes, keep, .. } if accept => {
+                let aspect = (pad.right - pad.left) as f32 / (pad.bottom - pad.top) as f32;
+                match normalize(&strokes, aspect) {
+                    Some((strokes, aspect)) => {
+                        let stamp = Stamp::Ink(strokes, aspect);
+                        self.set_stamp(stamp.clone());
+                        if keep {
+                            self.keep_stamp(&stamp);
+                        }
+                    }
+                    None => self.warn("La firma está vacía"),
+                }
+            }
+            _ => {}
+        }
+        self.place();
+        self.focus_document();
+        self.redraw();
+        action
+    }
+
+    /// Prepara una imagen o una firma para colocarla con un clic.
+    pub fn set_stamp(&mut self, stamp: Stamp) {
+        self.stamp = Some(stamp);
+        self.set_tool(Tool::Place);
+        self.tell("Haz clic en la página donde quieras colocarla");
+    }
+
+    fn set_tool(&mut self, tool: Tool) {
+        self.tool = tool;
+        if tool != Tool::Place {
+            self.stamp = None;
+        }
+        if tool != Tool::EditObject {
+            self.picked = None;
+        }
+    }
+
+    // ---- Distribución ----
+
+    /// Calcula las zonas sensibles y coloca los campos de texto.
+    fn place(&mut self) {
+        let (w, h) = self.client();
+        let mut hots = Vec::new();
+        let ready = self.is_ready();
+        let mut fields = [None; 3];
+        if !self.full_screen {
+            self.place_title(&mut hots, w, &mut fields);
+            self.place_ribbon(&mut hots, w);
+            self.place_status(&mut hots, w, h, &mut fields);
+            self.place_docs(&mut hots, w);
+            if self.locked && ready {
+                let top = self.px(TITLE_H + RIBBON_H + self.docs_height());
+                hots.push(Hot { rect: rect(0, top, w, self.px(BANNER_H)), item: Item::Banner });
+            }
+            if self.has_side() {
+                let mut tabs = vec![Side::Thumbs, Side::Outline];
+                if self.locked {
+                    tabs.push(Side::Signatures);
+                }
+                let (top, width) = (self.area().top + self.px(6), self.px(SIDE_W - 16) / tabs.len() as i32);
+                for (i, side) in tabs.into_iter().enumerate() {
+                    let r = rect(self.px(8) + width * i as i32, top, width, self.px(28));
+                    hots.push(Hot { rect: r, item: Item::Side(side) });
+                }
+            }
+        }
+        if matches!(self.state, State::Empty | State::Failed(_)) {
+            self.place_start(&mut hots);
+        }
+        if let State::Password { .. } = self.state {
+            fields[2] = Some(rect((w - self.px(260)) / 2, h / 2 + self.px(28), self.px(260), self.px(22)));
+        }
+        if self.toast.is_some() {
+            let t = self.toast_rect();
+            let (bw, bh, top) = (self.px(110), self.px(28), t.top + self.px(46));
+            let right = t.right - self.px(14);
+            hots.push(Hot { rect: rect(right - bw, top, bw, bh), item: Item::ToastOpen });
+            hots.push(Hot {
+                rect: rect(right - bw * 2 - self.px(52), top, bw + self.px(44), bh),
+                item: Item::ToastShow,
+            });
+            let close = rect(t.right - self.px(34), t.top + self.px(8), self.px(26), self.px(26));
+            hots.push(Hot { rect: close, item: Item::ToastClose });
+        }
+        if let Some(modal) = &self.modal {
+            let m = self.modal_rect();
+            let (bw, bh, top) = (self.px(104), self.px(32), m.bottom - self.px(48));
+            let right = m.right - self.px(20);
+            hots.push(Hot { rect: rect(right - bw, top, bw, bh), item: Item::ModalOk });
+            hots.push(Hot { rect: rect(right - bw * 2 - self.px(10), top, bw, bh), item: Item::ModalCancel });
+            match modal {
+                Modal::Signature { saved, .. } => {
+                    let (left, pad) = (m.left + self.px(20), self.pad());
+                    hots.push(Hot { rect: rect(left, top, bw, bh), item: Item::ModalClear });
+                    let keep = rect(left, pad.bottom + self.px(8), self.px(300), self.px(26));
+                    hots.push(Hot { rect: keep, item: Item::ModalKeep });
+                    for i in 0..saved.len() {
+                        let r =
+                            rect(left + self.px(146) * i as i32, pad.bottom + self.px(44), self.px(138), self.px(66));
+                        hots.push(Hot { rect: r, item: Item::Saved(i) });
+                        let size = self.px(24);
+                        hots.push(Hot { rect: rect(r.right - size, r.top, size, size), item: Item::Forget(i) });
+                    }
+                }
+                Modal::Form(form) => {
+                    let layout = self.form_layout(form);
+                    for (i, &(_, rect)) in layout.fields.iter().enumerate().filter(|(i, _)| *i != form.active) {
+                        hots.push(Hot { rect, item: Item::Field(i) });
+                    }
+                    for (row, option, rect) in layout.options {
+                        hots.push(Hot { rect, item: Item::Choice(row, option) });
+                    }
+                }
+                Modal::Text { .. } => {}
+            }
+        }
+        self.hots = hots;
+        self.show(self.controls.page, fields[0].filter(|_| self.modal.is_none()));
+        self.show(self.controls.search, fields[1].filter(|_| self.modal.is_none()));
+        self.show(self.controls.password, fields[2].filter(|_| self.modal.is_none()));
+        self.place_input();
+    }
+
+    /// Coloca un campo compartido, solo si esta pestaña es la que se ve.
+    fn show(&self, control: HWND, r: Option<RECT>) {
+        if self.is_shown {
+            show(control, r);
+        }
+    }
+
+    fn place_docs(&self, hots: &mut Vec<Hot>, w: i32) {
+        if self.docs_height() == 0 {
+            return;
+        }
+        let (left, gap, close) = (self.px(8), self.px(4), self.px(24));
+        let width = ((w - left * 2) / self.docs.len() as i32 - gap).min(self.px(220));
+        let (top, height) = (self.px(TITLE_H + RIBBON_H + 4), self.px(DOCS_H - 4));
+        for i in 0..self.docs.len() {
+            let r = rect(left + (width + gap) * i as i32, top, width, height);
+            hots.push(Hot { rect: r, item: Item::Doc(i) });
+            let x = rect(r.right - close - self.px(3), top + (height - close) / 2, close, close);
+            hots.push(Hot { rect: x, item: Item::DocClose(i) });
+        }
+    }
+
+    fn place_title(&mut self, hots: &mut Vec<Hot>, w: i32, fields: &mut [Option<RECT>; 3]) {
+        let (size, top) = (self.px(32), self.px(7));
+        let mut x = self.px(8);
+        for b in &ribbon::QUICK {
+            hots.push(Hot { rect: rect(x, top, size, size), item: Item::Small(b) });
+            x += size + self.px(2);
+        }
+        let tabs =
+            |letter: i32, pad: i32| ribbon::TABS.map(|(_, label)| self.px(label.chars().count() as i32 * letter + pad));
+        // Sitio que piden el buscador más corto y los botones de la derecha.
+        let sides = self.px(264);
+        let widths = tabs(8, 18);
+        let is_narrow = w - x - widths.iter().sum::<i32>() < sides;
+        let widths = if is_narrow { tabs(7, 10) } else { widths };
+        let total: i32 = widths.iter().sum();
+        let mut right = w - self.px(8) - size;
+        hots.push(Hot { rect: rect(right, top, size, size), item: Item::Small(&ribbon::THEME) });
+        if self.is_ready() {
+            // Si falta sitio, para saltar entre coincidencias quedan F3 y Mayús+F3.
+            for b in ribbon::HITS.iter().rev().filter(|_| !is_narrow) {
+                right -= self.px(26);
+                hots.push(Hot { rect: rect(right, top + self.px(3), self.px(24), self.px(26)), item: Item::Small(b) });
+            }
+            right -= self.px(58);
+            self.hits_label = rect(right, top, self.px(56), size);
+            // Al estrechar la ventana se encoge primero el buscador y después las pestañas.
+            let free = right - x - total - self.px(54);
+            let field = free.clamp(self.px(60), self.px(170));
+            right -= field + self.px(34);
+            self.search_box = rect(right, top + self.px(2), field + self.px(32), self.px(28));
+            fields[1] = Some(rect(right + self.px(28), top + self.px(7), field - self.px(4), self.px(19)));
+        }
+        // Las pestañas van centradas en la ventana, sin pisar lo que hay a los lados.
+        let mut x = ((w - total) / 2).min(right - total - self.px(12)).max(x + self.px(8));
+        for ((tab, _), width) in ribbon::TABS.into_iter().zip(widths) {
+            hots.push(Hot { rect: rect(x, top + self.px(1), width, self.px(30)), item: Item::Tab(tab) });
+            x += width;
+        }
+    }
+
+    fn place_ribbon(&self, hots: &mut Vec<Hot>, w: i32) {
+        let cells = ribbon::cells(self.tab);
+        let label_w = |b: &Button| self.px((b.label.chars().count() as i32 * 6 + 18).max(58));
+        let swatch = self.px(24);
+        let width = |c: &Cell, compact: bool| match c {
+            Cell::Button(_) if compact => self.px(42),
+            Cell::Button(b) => label_w(b),
+            Cell::Separator => self.px(13),
+            Cell::Colors => swatch * ribbon::COLORS.len() as i32,
+            Cell::Widths => swatch * WIDTHS.len() as i32,
+            Cell::Sizes => self.px(30) * SIZES.len() as i32,
+        };
+        let total: i32 = cells.iter().map(|c| width(c, false)).sum();
+        // Si no caben, los botones se quedan en su icono y la ayuda muestra el nombre.
+        let compact = total > w - self.px(16);
+        let (mut x, top, height) = (self.px(8), self.px(TITLE_H + 5), self.px(RIBBON_H - 10));
+        let middle = top + (height - swatch) / 2;
+        for c in cells {
+            match c {
+                Cell::Button(b) => {
+                    hots.push(Hot { rect: rect(x, top, width(c, compact), height), item: Item::Ribbon(b) });
+                }
+                Cell::Separator => {}
+                Cell::Colors => {
+                    for (i, &color) in COLORS.iter().enumerate() {
+                        let r = rect(x + swatch * i as i32, middle, swatch, swatch);
+                        hots.push(Hot { rect: r, item: Item::Color(color) });
+                    }
+                }
+                Cell::Widths => {
+                    for (i, &v) in WIDTHS.iter().enumerate() {
+                        let r = rect(x + swatch * i as i32, middle, swatch, swatch);
+                        hots.push(Hot { rect: r, item: Item::Width(v) });
+                    }
+                }
+                Cell::Sizes => {
+                    for (i, &v) in SIZES.iter().enumerate() {
+                        let r = rect(x + self.px(30) * i as i32, middle, self.px(30), swatch);
+                        hots.push(Hot { rect: r, item: Item::Size(v) });
+                    }
+                }
+            }
+            x += width(c, compact);
+        }
+    }
+
+    fn place_status(&mut self, hots: &mut Vec<Hot>, w: i32, h: i32, fields: &mut [Option<RECT>; 3]) {
+        if !self.is_ready() {
+            return;
+        }
+        let (size, top) = (self.px(26), h - self.px(STATUS_H - 3));
+        let mut x = self.px(8);
+        for b in &ribbon::STATUS_LEFT {
+            hots.push(Hot { rect: rect(x, top, size, size), item: Item::Small(b) });
+            x += size + self.px(2);
+        }
+        fields[0] = Some(rect(x + self.px(8), top + self.px(4), self.px(36), self.px(18)));
+        self.count_label = rect(x + self.px(52), top, self.px(80), size);
+        let mut right = w - self.px(8);
+        for (i, b) in ribbon::STATUS_RIGHT.iter().enumerate().rev() {
+            right -= size;
+            hots.push(Hot { rect: rect(right, top, size, size), item: Item::Small(b) });
+            // El porcentaje queda entre los dos botones de zoom.
+            if i == ribbon::STATUS_RIGHT.len() - 1 {
+                right -= self.px(52);
+                self.zoom_label = rect(right, top, self.px(52), size);
+            }
+        }
+    }
+
+    /// Pantalla inicial: abrir, convertir y recientes.
+    fn place_start(&self, hots: &mut Vec<Hot>) {
+        let a = self.area();
+        let width = self.px(760).min(a.right - a.left - self.px(40));
+        let left = (a.left + a.right - width) / 2;
+        let mut y = a.top + self.px(104);
+        hots.push(Hot { rect: rect(left, y, self.px(150), self.px(40)), item: Item::OpenBig });
+        y += self.px(88);
+        let cards: Vec<_> = ribbon::cards().collect();
+        let gap = self.px(10);
+        let card_w = (width - gap * (cards.len() as i32 - 1)) / cards.len() as i32;
+        for (i, b) in cards.into_iter().enumerate() {
+            let r = rect(left + (card_w + gap) * i as i32, y, card_w, self.px(84));
+            hots.push(Hot { rect: r, item: Item::Card(b) });
+        }
+        y += self.px(84 + 48);
+        let recent = self.settings.borrow().recent.len();
+        for i in 0..recent {
+            let r = rect(left, y, width, self.px(40));
+            if r.bottom > a.bottom - self.px(8) {
+                break;
+            }
+            hots.push(Hot { rect: r, item: Item::Recent(i) });
+            y += self.px(42);
+        }
+    }
+
+    fn toast_rect(&self) -> RECT {
+        let a = self.area();
+        let (w, h) = (self.px(430), self.px(86));
+        rect((a.left + a.right - w) / 2, a.bottom - h - self.px(18), w, h)
+    }
+
+    // ---- Foco ----
+
+    pub fn focus_document(&self) {
+        self.focus(self.hwnd);
+    }
+
+    /// Da el foco solo si la ventana ya está activa: `SetFocus` la traería al frente.
+    fn focus(&self, target: HWND) {
+        // SAFETY: ventana propia o control hijo vivo.
+        unsafe {
+            if self.is_shown && GetForegroundWindow() == self.hwnd {
+                SetFocus(target);
+            }
+        }
+    }
+
+    // ---- Geometría ----
+
+    /// Pasa un rectángulo del documento a coordenadas de la ventana.
+    fn on_screen(&self, r: PxRect) -> PxRect {
+        let a = self.area();
+        PxRect { x: r.x - self.scroll.0 + f64::from(a.left), y: r.y - self.scroll.1 + f64::from(a.top), ..r }
+    }
+
+    /// Lleva un rectángulo 0..1 de una página a la ventana.
+    fn rect_on_screen(&self, page: usize, r: Rect) -> Option<RECT> {
+        let p = self.on_screen(self.layout.rect(page)?);
+        Some(to_rect(within(r, p, self.layout.rotation())))
+    }
+
+    /// Barra de desplazamiento: carril y tirador.
+    fn scroll_bar(&self) -> Option<(RECT, RECT)> {
+        let (a, content, view) = (self.area(), self.layout.content().1, self.view().1);
+        if !self.is_ready() || content <= view {
+            return None;
+        }
+        let track = RECT {
+            left: a.right - self.px(12),
+            top: a.top + self.px(3),
+            right: a.right,
+            bottom: a.bottom - self.px(3),
+        };
+        let length = f64::from(track.bottom - track.top);
+        let thumb = (length * view / content).max(f64::from(self.px(36)));
+        let top = f64::from(track.top) + (length - thumb) * self.scroll.1 / (content - view);
+        Some((track, RECT { top: top as i32, bottom: (top + thumb) as i32, ..track }))
+    }
+}
+
+/// Marca con la punta en `to`. Los puntos van en 0..1 de la página, cuya proporción es `aspect`.
+fn arrow(from: Point, to: Point, aspect: f32) -> Vec<Vec<Point>> {
+    const HEAD: f32 = 0.022;
+    let (dx, dy) = ((to.0 - from.0) * aspect, to.1 - from.1);
+    let length = dx.hypot(dy).max(1e-6);
+    let (ux, uy) = (dx / length, dy / length);
+    let head = HEAD.min(length * 0.5);
+    let wing = |side: f32| {
+        let (x, y) = (-ux * 0.87 + uy * 0.5 * side, -uy * 0.87 - ux * 0.5 * side);
+        (to.0 + x * head / aspect, to.1 + y * head)
+    };
+    vec![vec![from, to], vec![wing(1.0), to, wing(-1.0)]]
+}
+
+/// Recorta los trazos a su contorno y los lleva a 0..1. Devuelve también su proporción.
+fn normalize(strokes: &[Vec<Point>], aspect: f32) -> Option<(Vec<Vec<Point>>, f32)> {
+    let points = || strokes.iter().filter(|s| s.len() > 1).flatten();
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for &(x, y) in points() {
+        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+    }
+    let (w, h) = (x1 - x0, y1 - y0);
+    if points().next().is_none() || w.max(h) < 0.02 {
+        return None;
+    }
+    // Un trazo recto no tiene alto o ancho propio.
+    let (w, h) = (w.max(0.01), h.max(0.01));
+    let strokes = strokes
+        .iter()
+        .filter(|s| s.len() > 1)
+        .map(|s| s.iter().map(|p| ((p.0 - x0) / w, (p.1 - y0) / h)).collect())
+        .collect();
+    Some((strokes, w * aspect / h))
+}
+
+/// Colores para leer: cálidos o con fondo oscuro.
+fn tint_pixels(pixels: &mut [u32], tint: Tint) {
+    let map = |f: &dyn Fn(u32) -> [u32; 3]| -> [[u32; 256]; 3] {
+        let mut table = [[0; 256]; 3];
+        for v in 0..256u32 {
+            let c = f(v);
+            for (channel, value) in table.iter_mut().zip(c) {
+                channel[v as usize] = value;
+            }
+        }
+        table
+    };
+    // Azul, verde y rojo, en el orden de los píxeles.
+    let table = match tint {
+        Tint::None => return,
+        Tint::Sepia => map(&|v| [v * 205 / 255, v * 232 / 255, v * 246 / 255]),
+        Tint::Dark => map(&|v| [41 + (255 - v) * 193 / 255, 27 + (255 - v) * 193 / 255, 20 + (255 - v) * 193 / 255]),
+    };
+    for p in pixels {
+        let [b, g, r, _] = p.to_le_bytes().map(usize::from);
+        *p = table[0][b] | table[1][g] << 8 | table[2][r] << 16;
+    }
+}
+
+/// Lleva un rectángulo 0..1 de la página a píxeles.
+fn within(r: Rect, page: PxRect, turns: u8) -> PxRect {
+    let r = r.rotated(turns);
+    PxRect {
+        x: page.x + f64::from(r.x0) * page.w,
+        y: page.y + f64::from(r.y0) * page.h,
+        w: f64::from(r.x1 - r.x0) * page.w,
+        h: f64::from(r.y1 - r.y0) * page.h,
+    }
+}
+
+fn to_rect(r: PxRect) -> RECT {
+    RECT {
+        left: r.x.round() as i32,
+        top: r.y.round() as i32,
+        right: (r.x + r.w).round() as i32,
+        bottom: (r.y + r.h).round() as i32,
+    }
+}
+
+fn set_font(hwnd: HWND, font: HFONT) {
+    // SAFETY: control hijo vivo; quien llama mantiene viva la fuente mientras se usa.
+    unsafe { SendMessageW(hwnd, WM_SETFONT, font as usize, 1) };
+}
+
+/// Muestra un control en una posición, o lo oculta.
+fn show(hwnd: HWND, r: Option<RECT>) {
+    // SAFETY: control hijo vivo; sus avisos no vuelven a tomar prestado el estado.
+    unsafe {
+        if let Some(r) = r {
+            MoveWindow(hwnd, r.left, r.top, r.right - r.left, r.bottom - r.top, 1);
+        }
+        ShowWindow(hwnd, if r.is_some() { SW_SHOWNA } else { SW_HIDE });
+    }
+}
+
+pub fn get_text(hwnd: HWND) -> String {
+    // SAFETY: control hijo vivo; el búfer incluye el NUL final.
+    unsafe {
+        let mut buf = vec![0u16; GetWindowTextLengthW(hwnd).max(0) as usize + 1];
+        let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
+        String::from_utf16_lossy(&buf[..n])
+    }
+}
+
+fn set_text(hwnd: HWND, text: &str) {
+    let text = wide(&text.replace('\n', "\r\n"));
+    // SAFETY: control hijo vivo y cadena terminada en NUL.
+    unsafe { SetWindowTextW(hwnd, text.as_ptr()) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_signatures() {
+        let (s, aspect) = normalize(&[vec![(0.2, 0.4), (0.6, 0.5)], vec![(0.1, 0.1)]], 2.0).expect("hay trazo");
+        assert_eq!(s.len(), 1);
+        assert!((aspect - 8.0).abs() < 0.01 && (s[0][1].0 - 1.0).abs() < 1e-5 && (s[0][1].1 - 1.0).abs() < 1e-4);
+        assert!(normalize(&[vec![(0.5, 0.5)]], 2.0).is_none());
+    }
+
+    #[test]
+    fn arrows_point_at_the_target() {
+        let a = arrow((0.1, 0.5), (0.5, 0.5), 0.7);
+        assert_eq!(a[1][1], (0.5, 0.5));
+        assert!(a[1][0].0 < 0.5 && a[1][2].0 < 0.5 && (a[1][0].1 - 0.5) * (a[1][2].1 - 0.5) < 0.0);
+    }
+
+    #[test]
+    fn tints_keep_contrast() {
+        for tint in [Tint::Sepia, Tint::Dark] {
+            let mut p = [0xFF_FFFF, 0];
+            tint_pixels(&mut p, tint);
+            assert!((p[0] & 0xFF).abs_diff(p[1] & 0xFF) > 150, "{p:06X?}");
+        }
+    }
+}

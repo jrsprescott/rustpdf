@@ -1,0 +1,6 @@
+/target
+/pruebas
+/respaldo
+/docs/*.pdf
+/dist
+__pycache__/

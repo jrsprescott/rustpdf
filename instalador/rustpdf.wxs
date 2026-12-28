@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="RustPDF" Language="3082" Codepage="1252" Version="$(var.Version)" Manufacturer="RustPDF"
+           UpgradeCode="6E0C2A6B-0B0D-4C7E-9B7F-6C1D9A3F5E21">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64" Languages="3082"
+             Description="Lector y editor de PDF" />
+    <MajorUpgrade DowngradeErrorMessage="Ya hay una versión más reciente de RustPDF instalada." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Condition Message="RustPDF necesita Windows 10 o posterior de 64 bits."><![CDATA[Installed OR (VersionNT64 >= 603)]]></Condition>
+
+    <Icon Id="rustpdf.exe" SourceFile="$(var.Raiz)\recursos\rustpdf.ico" />
+    <Property Id="ARPPRODUCTICON" Value="rustpdf.exe" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="Carpeta" Name="RustPDF">
+          <Component Id="Programa" Guid="*" Win64="yes">
+            <File Id="Exe" Source="$(var.Dist)\rustpdf.exe" KeyPath="yes">
+              <Shortcut Id="MenuInicio" Directory="ProgramMenuFolder" Name="RustPDF" Icon="rustpdf.exe" Advertise="yes" />
+            </File>
+            <!-- Se ofrece como lector de PDF; Windows deja que el usuario o una directiva elija el predeterminado. -->
+            <RegistryKey Root="HKLM" Key="SOFTWARE\Classes\RustPDF.Documento">
+              <RegistryValue Type="string" Value="Documento PDF" />
+              <RegistryValue Key="DefaultIcon" Type="string" Value="[#Exe],0" />
+              <RegistryValue Key="shell\open\command" Type="string" Value="&quot;[#Exe]&quot; &quot;%1&quot;" />
+            </RegistryKey>
+            <RegistryValue Root="HKLM" Key="SOFTWARE\Classes\.pdf\OpenWithProgids" Name="RustPDF.Documento" Type="string" Value="" />
+            <RegistryKey Root="HKLM" Key="SOFTWARE\RustPDF\Capabilities">
+              <RegistryValue Name="ApplicationName" Type="string" Value="RustPDF" />
+              <RegistryValue Name="ApplicationDescription" Type="string" Value="Lector y editor de PDF" />
+              <RegistryValue Key="FileAssociations" Name=".pdf" Type="string" Value="RustPDF.Documento" />
+            </RegistryKey>
+            <RegistryValue Root="HKLM" Key="SOFTWARE\RegisteredApplications" Name="RustPDF" Type="string" Value="SOFTWARE\RustPDF\Capabilities" />
+          </Component>
+          <!-- Vista previa del Explorador. Windows la ejecuta en prevhost.exe, aparte y con pocos permisos.
+               Va en el tipo de documento de RustPDF: solo actúa si es el programa predeterminado para PDF. -->
+          <Component Id="Vista" Guid="*" Win64="yes">
+            <File Id="VistaDll" Source="$(var.Dist)\rustpdf_vista.dll" KeyPath="yes" />
+            <RegistryKey Root="HKLM" Key="SOFTWARE\Classes\CLSID\{3F1C7A52-8D0E-4B6A-9C41-5E2D7B90A6F3}">
+              <RegistryValue Type="string" Value="Vista previa de RustPDF" />
+              <RegistryValue Name="AppID" Type="string" Value="{6d2b5079-2f0b-48dd-ab7f-97cec514d30b}" />
+              <RegistryValue Key="InprocServer32" Type="string" Value="[#VistaDll]" />
+              <RegistryValue Key="InprocServer32" Name="ThreadingModel" Type="string" Value="Apartment" />
+            </RegistryKey>
+            <RegistryValue Root="HKLM" Key="SOFTWARE\Classes\RustPDF.Documento\shellex\{8895b1c6-b41f-4c1c-a562-0d564250836f}" Type="string" Value="{3F1C7A52-8D0E-4B6A-9C41-5E2D7B90A6F3}" />
+            <RegistryValue Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\PreviewHandlers" Name="{3F1C7A52-8D0E-4B6A-9C41-5E2D7B90A6F3}" Type="string" Value="Vista previa de RustPDF" />
+          </Component>
+          <Component Id="Pdfium" Guid="*" Win64="yes"><File Source="$(var.Dist)\pdfium.dll" KeyPath="yes" /></Component>
+          <Component Id="Licencias" Guid="*" Win64="yes"><File Source="$(var.Dist)\licencias.txt" KeyPath="yes" /></Component>
+          <Directory Id="Ocr" Name="ocr">
+            <Component Id="Tesseract" Guid="*" Win64="yes"><File Source="$(var.Dist)\ocr\tesseract.exe" KeyPath="yes" /></Component>
+            <Component Id="Espanol" Guid="*" Win64="yes"><File Source="$(var.Dist)\ocr\spa.traineddata" KeyPath="yes" /></Component>
+            <Component Id="Ingles" Guid="*" Win64="yes"><File Source="$(var.Dist)\ocr\eng.traineddata" KeyPath="yes" /></Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+    </Directory>
+
+    <Feature Id="Todo" Level="1">
+      <ComponentRef Id="Programa" />
+      <ComponentRef Id="Vista" />
+      <ComponentRef Id="Pdfium" />
+      <ComponentRef Id="Licencias" />
+      <ComponentRef Id="Tesseract" />
+      <ComponentRef Id="Espanol" />
+      <ComponentRef Id="Ingles" />
+    </Feature>
+
+    <UIRef Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.Raiz)\instalador\aviso.rtf" />
+  </Product>
+</Wix>

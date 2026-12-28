@@ -1,0 +1,175 @@
+//! Encargos sobre una copia del documento abierto. Se hacen en su propio hilo, sin bloquear el visor.
+//!
+//! El resultado es un archivo nuevo o una versión cambiada del documento, que se puede deshacer.
+
+use std::path::{Path, PathBuf};
+
+use crate::archive;
+use crate::audit;
+use crate::batch::{Tools, load};
+use crate::cleanup::{self, Clean};
+use crate::compress::{self, LEVELS, Level};
+use crate::convert::{Finished, megabytes, write_file};
+use crate::crypt;
+use crate::details::{self, Details, Hidden, Properties};
+use crate::dossier::{self, Bookmark};
+use crate::lots::{self, Marker};
+use crate::pdfium::background_turn;
+use crate::resize::{self, Resize};
+
+/// Archivo nuevo que se crea a partir del documento.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Make {
+    Compressed(Level),
+    /// Dos o cuatro páginas en cada hoja.
+    PerSheet(usize),
+    /// Copia PDF/A para archivo.
+    Archive,
+    /// Informe de accesibilidad; lleva el nombre del documento.
+    Audit(String),
+}
+
+/// Cuadro que necesita conocer los datos del documento.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    Properties,
+    Attachments,
+    Hidden,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Order {
+    Details(Ask),
+    SetProperties(Properties),
+    Hide(Vec<Hidden>),
+    Attach(PathBuf),
+    Detach(usize),
+    Extract {
+        at: usize,
+        path: PathBuf,
+    },
+    Bookmark(Bookmark),
+    Resize(Resize),
+    SplitLot {
+        marker: Marker,
+        template: String,
+        source: String,
+        folder: PathBuf,
+    },
+    /// Cuánto ocuparía el documento con cada nivel de compresión.
+    Estimate,
+    Make(Make, PathBuf),
+    Clean(Clean),
+}
+
+/// Copia del documento, ya sin contraseña.
+pub struct Copy {
+    pub data: Vec<u8>,
+    /// La que hay que volver a poner en los archivos nuevos.
+    pub password: Option<String>,
+    /// Tiene firma digital.
+    pub is_signed: bool,
+    /// Tamaño del archivo en el disco.
+    pub size: u64,
+}
+
+#[derive(Debug)]
+pub enum Outcome {
+    Finished(Finished),
+    /// Contenido nuevo para el documento abierto, sin contraseña, y qué se hizo.
+    Replace(Vec<u8>, String),
+    Estimates([u64; LEVELS.len()]),
+    Details(Ask, Details),
+}
+
+/// Vuelve a cifrar un archivo nuevo si el original tenía contraseña.
+pub fn sealed(data: Vec<u8>, password: Option<&str>) -> Result<Vec<u8>, String> {
+    match password {
+        Some(p) => crypt::protect(&data, p),
+        None => Ok(data),
+    }
+}
+
+/// Cumple el encargo.
+///
+/// # Errors
+///
+/// Si se cancela o el documento no lo permite.
+pub fn run(tools: &Tools<'_>, copy: Copy, order: Order) -> Result<Outcome, String> {
+    match order {
+        Order::Estimate => compress::estimate(&copy.data, &|_, _| tools.is_active()).map(Outcome::Estimates),
+        Order::Details(ask) => details::read(&copy.data).map(|d| Outcome::Details(ask, d)),
+        Order::SetProperties(new) => details::set_properties(&copy.data, &new).map(replaced("Propiedades cambiadas")),
+        Order::Hide(what) => details::clean(&copy.data, &what).map(replaced("Datos ocultos quitados")),
+        Order::Attach(path) => details::attach(&copy.data, &path).map(replaced("Archivo adjuntado")),
+        Order::Detach(at) => details::detach(&copy.data, at).map(replaced("Adjunto quitado")),
+        Order::Extract { at, path } => details::extract(&copy.data, at, &path).map(|()| {
+            // Sin botón para abrirlo: un adjunto puede ser cualquier cosa.
+            Outcome::Finished(Finished { message: "Adjunto guardado".into(), path: PathBuf::new() })
+        }),
+        Order::Bookmark(change) => {
+            dossier::change(&copy.data, &change).map(|(data, message)| Outcome::Replace(data, message))
+        }
+        Order::Resize(how) => resize::resize(tools, copy.data, how),
+        Order::SplitLot { marker, template, source, folder } => {
+            let how = (marker, template.as_str(), source.as_str());
+            lots::split(tools, copy.data, copy.password.as_deref(), how, &folder).map(Outcome::Finished)
+        }
+        Order::Clean(clean) => cleanup::clean(tools, copy.data, clean),
+        Order::Make(kind, output) => make(tools, copy, &kind, &output).map(Outcome::Finished),
+    }
+}
+
+fn replaced(message: &'static str) -> impl FnOnce(Vec<u8>) -> Outcome {
+    move |data| Outcome::Replace(data, message.to_owned())
+}
+
+fn make(tools: &Tools<'_>, copy: Copy, kind: &Make, output: &Path) -> Result<Finished, String> {
+    let Copy { data, password, is_signed, size } = copy;
+    let (data, message) = match kind {
+        Make::Compressed(level) => {
+            let data = compress_with_report(tools, data, *level)?;
+            let after = data.len() as u64;
+            let message = if after < size {
+                format!("De {} a {} ({} % menos)", megabytes(size), megabytes(after), saved(size, after))
+            } else {
+                "El archivo ya estaba optimizado; se guardó una copia".to_owned()
+            };
+            (data, message)
+        }
+        Make::Archive if is_signed => return Err(archive::SIGNED.into()),
+        Make::Archive if password.is_some() => {
+            return Err("PDF/A no admite contraseña. Crea antes una copia con «Quitar contraseña».".into());
+        }
+        Make::Archive => (archive::convert(tools, data)?, "Copia PDF/A-2b guardada".to_owned()),
+        Make::Audit(name) => {
+            let items = audit::check(tools, data)?;
+            write_file(output, audit::page(name, &items).as_bytes())?;
+            let message = "Informe de accesibilidad guardado".to_owned();
+            return Ok(Finished { message, path: output.to_owned() });
+        }
+        Make::PerSheet(count) => {
+            let library = load(tools)?;
+            let _turn = background_turn();
+            let error = |e: crate::pdfium::PdfError| e.to_string();
+            let doc = library.open_bytes(data, None).map_err(error)?;
+            let sheets = doc.per_sheet(&library, *count).map_err(error)?;
+            (sheets.to_bytes().map_err(error)?, format!("{} hojas creadas", sheets.page_count()))
+        }
+    };
+    write_file(output, &sealed(data, password.as_deref())?)?;
+    Ok(Finished { message, path: output.to_owned() })
+}
+
+/// Comprime informando del avance.
+pub fn compress_with_report(tools: &Tools<'_>, data: Vec<u8>, level: Level) -> Result<Vec<u8>, String> {
+    compress::compress(data, level, &|done, total| {
+        (tools.report)("Comprimiendo", done, total);
+        tools.is_active()
+    })
+}
+
+/// Porcentaje que se ahorra al pasar de `before` a `after`.
+pub fn saved(before: u64, after: u64) -> u64 {
+    100 - (after.min(before) * 100).div_ceil(before.max(1)).min(100)
+}
