@@ -44,6 +44,7 @@ mod tables;
 mod text;
 mod theme;
 mod threats;
+mod update;
 mod watch;
 mod worker;
 
@@ -330,6 +331,7 @@ fn main() {
         ShowWindow(hwnd, if debug.is_some() { SW_SHOWNOACTIVATE } else { SW_SHOWNORMAL });
         with(|a| a.resume(GetDpiForWindow(hwnd), false));
         refresh(hwnd);
+        with(App::start_updates);
         recover(hwnd);
         if let Some(path) = path {
             open(hwnd, path);
@@ -658,7 +660,14 @@ fn run(hwnd: HWND, action: Action) {
                 remove_tab(hwnd);
             }
         }
-        Action::Close => close_all(hwnd),
+        Action::Close => close_all(hwnd, &Action::Close),
+        Action::OfferInstall(installer) => {
+            let question = "La versión nueva está lista. RustPDF se cerrará para instalarla.\n\n¿Continuar?";
+            if ask(hwnd, question, MB_YESNO) == IDYES {
+                close_all(hwnd, &Action::Install(installer));
+            }
+        }
+        Action::Install(_) => close_all(hwnd, &action),
         Action::Save => {
             commit(hwnd);
             if accepts_marks(hwnd) {
@@ -918,19 +927,27 @@ fn is_open(path: &Path) -> bool {
 }
 
 /// Cierra el programa, preguntando por cada documento con cambios.
-fn close_all(hwnd: HWND) {
+/// Cierra todos los documentos y termina. Si `then` es una instalación, la inicia justo antes de salir.
+fn close_all(hwnd: HWND, then: &Action) {
     commit(hwnd);
     loop {
         let waiting = |a: &App| a.is_dirty() || a.is_saving() || a.worker.is_busy() || a.worker.is_printing();
         let Some(index) = DESK.with_borrow(|d| d.tabs.iter().position(|t| waiting(&t.1))) else { break };
         activate(hwnd, index);
-        if !can_leave(hwnd, &Action::Close) {
+        if !can_leave(hwnd, then) {
             return;
         }
         // Ya se decidió descartarlo: no se vuelve a preguntar por él.
         remove_tab(hwnd);
     }
     with(App::remember_page);
+    if let Action::Install(installer) = then
+        && let Err(e) = installer.run(&windows_folder())
+    {
+        log::error("actualización", &e);
+        show_error(hwnd, &e);
+        return;
+    }
     // SAFETY: ventana propia, desde su hilo.
     unsafe { DestroyWindow(hwnd) };
 }

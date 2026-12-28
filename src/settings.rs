@@ -26,11 +26,24 @@ pub struct Settings {
     pub ocr: Vec<String>,
     /// Último sello usado, para no volver a escribirlo.
     pub seal: Option<Draft>,
+    /// Preguntar al abrir si hay una versión nueva.
+    pub checks_updates: bool,
+    /// Última versión nueva que ya se anunció con un cuadro.
+    pub announced: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { is_dark: false, shows_side: true, recent: Vec::new(), language: 0, ocr: default_ocr(), seal: None }
+        Self {
+            is_dark: false,
+            shows_side: true,
+            recent: Vec::new(),
+            language: 0,
+            ocr: default_ocr(),
+            seal: None,
+            checks_updates: true,
+            announced: String::new(),
+        }
     }
 }
 
@@ -79,6 +92,8 @@ impl Settings {
                         s.ocr = codes;
                     }
                 }
+                "actualizaciones" => s.checks_updates = value != "no",
+                "anunciada" => s.announced = value.to_owned(),
                 "sello_texto" => seal(&mut s).title = value.to_owned(),
                 "sello_oficina" => seal(&mut s).office = value.to_owned(),
                 "sello_responsable" => seal(&mut s).person = value.to_owned(),
@@ -100,6 +115,8 @@ impl Settings {
         );
         let language = i18n::LANGUAGES[self.language.min(i18n::LANGUAGES.len() - 1)].0;
         out.push_str(&format!("idioma={language}\nocr={}\n", self.ocr.join("+")));
+        let checks = if self.checks_updates { "si" } else { "no" };
+        out.push_str(&format!("actualizaciones={checks}\nanunciada={}\n", self.announced));
         for (key, value) in self.seal.iter().flat_map(|s| {
             [
                 ("sello_texto", s.title.clone()),
@@ -140,6 +157,7 @@ mod tests {
     fn round_trips_and_limits_recent_files() {
         let mut s = Settings { is_dark: true, shows_side: false, language: 1, ..Settings::default() };
         s.ocr = vec!["spa".into(), "que".into()];
+        (s.checks_updates, s.announced) = (false, "1.5.0".into());
         s.seal = Some(Draft { office: "Mesa de Partes = Ñ".into(), number: "0099".into(), ..Draft::default() });
         for i in 0..20 {
             s.remember(Path::new(&format!("C:\\año | {i}.pdf")), i);

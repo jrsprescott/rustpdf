@@ -131,6 +131,7 @@ impl App {
             Cmd::Seal => self.open_form(FormKind::Seal),
             Cmd::Assistant => self.toggle_chat(),
             Cmd::Language => self.open_form(FormKind::Language),
+            Cmd::Updates => self.ask_update(),
             Cmd::RedactHits => self.mark_hits(),
             Cmd::RedactPersonal => {
                 self.progress = Some("Buscando datos personales…".into());
@@ -606,6 +607,12 @@ impl App {
             Item::Danger => self.worker.order(Order::Review),
             Item::DangerClose => {
                 self.threats.clear();
+                self.resize();
+            }
+            Item::Update => self.download_update(),
+            Item::UpdateNotes => return update::found().map(|r| Action::Browse(r.page())),
+            Item::UpdateClose => {
+                update::hide();
                 self.resize();
             }
             Item::Saved(i) => {

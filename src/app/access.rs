@@ -59,7 +59,9 @@ impl App {
             Item::ModalCancel => self.cancel_label().unwrap_or_default().into(),
             Item::ModalClose => "Cerrar el cuadro".into(),
             Item::Danger => crate::threats::summary(&self.threats),
-            Item::DangerClose => "Ocultar el aviso".into(),
+            Item::DangerClose | Item::UpdateClose => "Ocultar el aviso".into(),
+            Item::Update => "Actualizar".into(),
+            Item::UpdateNotes => "Ver novedades".into(),
             Item::ModalClear => "Limpiar".into(),
             Item::ModalKeep => "Guardar esta firma para reutilizarla".into(),
             Item::Choice(row, option) => match &self.modal {

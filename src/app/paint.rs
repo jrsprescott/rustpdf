@@ -37,6 +37,9 @@ impl App {
         }
         if !self.full_screen {
             self.paint_bars(&c, w, h);
+            if let Some(release) = update::shown() {
+                self.paint_update(&c, &release);
+            }
             if self.has_side() {
                 self.paint_side(&c);
             }
@@ -61,7 +64,9 @@ impl App {
             let (dx, dy) = if is_switch { (self.px(8), 0) } else { (-self.px(1), -self.px(1)) };
             let r = hot.rect;
             let r = RECT { left: r.left - dx, top: r.top - dy, right: r.right + dx, bottom: r.bottom + dy };
-            c.ring(r, self.px(8), self.theme.text, 2.0 * self.dpi as f32 / 96.0);
+            let on_strip = matches!(hot.item, Item::UpdateNotes | Item::UpdateClose);
+            let color = if on_strip { self.theme.on_accent } else { self.theme.text };
+            c.ring(r, self.px(8), color, 2.0 * self.dpi as f32 / 96.0);
         }
         c.present();
     }
@@ -231,6 +236,20 @@ impl App {
             Item::Recent(i) => self.paint_recent(c, i, r, hovered),
             Item::Banner => self.paint_banner(c, r),
             Item::Danger => self.paint_danger(c, r),
+            Item::Update => {
+                let fill = if hovered { mix(t.on_accent, t.accent, 40) } else { t.on_accent };
+                c.round(r, self.px(8), Some(fill), None);
+                c.text(self.fonts.bold, "Actualizar", r, t.accent, Align::Center);
+            }
+            Item::UpdateNotes | Item::UpdateClose => {
+                let line = (hovered || hot.item == Item::UpdateNotes).then_some(t.on_accent);
+                c.round(r, self.px(8), None, line);
+                let (font, text) = match hot.item {
+                    Item::UpdateNotes => (self.fonts.bold, "Ver novedades"),
+                    _ => (self.fonts.icons, "\u{E711}"),
+                };
+                c.text(font, text, r, t.on_accent, Align::Center);
+            }
             Item::ToastOpen | Item::ToastShow | Item::ToastClose => {}
             Item::Doc(i) => {
                 let is_current = self.doc_at == i;
@@ -391,6 +410,18 @@ impl App {
             Align::Left,
         );
         c.text(self.fonts.bold, note, RECT { left: r.right - end, ..r }, color, Align::Center);
+    }
+
+    /// Franja de versión nueva. Va en el color de acento entero para que no pase desapercibida.
+    fn paint_update(&self, c: &Canvas, release: &Release) {
+        let (t, r) = (&self.theme, self.update_rect());
+        c.fill(r, t.accent);
+        let icon = RECT { left: r.left + self.px(12), right: r.left + self.px(40), ..r };
+        c.text(self.fonts.icons, "\u{E896}", icon, t.on_accent, Align::Center);
+        let first = self.hots.iter().find(|h| h.item == Item::UpdateNotes);
+        let right = first.map_or(r.right, |h| h.rect.left) - self.px(12);
+        let text = RECT { left: icon.right + self.px(6), right, ..r };
+        c.text(self.fonts.bold, &update::headline(release), text, t.on_accent, Align::Left);
     }
 
     /// Aviso de contenido peligroso.

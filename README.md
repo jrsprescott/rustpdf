@@ -13,9 +13,15 @@ documento firmado (envía solo el número del certificado).
 |---|---|
 | Una PC | Descargar `RustPDF-1.4.0-x64.msi` de [Releases](https://github.com/jrsprescott/rustpdf/releases) y abrirlo (pide administrador e instala para todos los usuarios) |
 | Muchas PC, sin ventanas | `msiexec /i RustPDF-1.4.0-x64.msi /qn` |
-| Actualizar | Instalar el MSI nuevo encima; reemplaza la versión anterior |
+| Actualizar | Pulsar «Actualizar» en el aviso, o instalar el MSI nuevo encima; reemplaza la versión anterior |
+| Sin avisos de versiones nuevas | `msiexec /i RustPDF-1.4.0-x64.msi /qn ACTUALIZAR=0` (se recuerda en las siguientes; `ACTUALIZAR=1` los devuelve) |
 | Desinstalar | *Configuración → Aplicaciones*, o `msiexec /x RustPDF-1.4.0-x64.msi /qn` |
 | Sin instalar | Copiar `rustpdf.exe`, `pdfium.dll` y las carpetas `ocr` e `ia` juntos (sin vista previa en el Explorador) |
+
+Al abrirse, y como mucho una vez al día, RustPDF pregunta a GitHub si hay una versión nueva y lo muestra en una franja
+azul. **Nada se descarga ni se instala sin pulsar «Actualizar»**, y Windows pide permiso de administrador. No se envía
+ningún dato del usuario ni de sus documentos. Cada persona puede quitar el aviso en *Vista → Actualizar*. Solo se
+aceptan versiones firmadas con la clave del proyecto, que no está en GitHub.
 
 Windows no permite que un instalador se ponga como lector predeterminado. El usuario lo elige en *Abrir con → Siempre*.
 En una red con dominio se puede fijar con la directiva «Establecer un archivo de configuración de asociaciones
@@ -104,6 +110,7 @@ tests/probar.sh                                  # todas las pruebas, en unos se
 cargo build --profile rapido                     # para ver cambios de la interfaz
 vendor/ia/descargar.sh                          # una vez: trae el motor del asistente
 WIX=<carpeta de WiX 3.14> instalador/crear.sh    # deja la entrega y el MSI en dist
+python instalador/firmar.py                      # firma dist/actualizacion.txt; se publica junto al MSI
 ```
 
 Las pruebas que necesitan Office, Internet o una impresora están marcadas `ignored` y dicen qué requieren.

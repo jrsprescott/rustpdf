@@ -27,7 +27,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::batch::Task;
 use crate::convert::{Export, Finished};
 use crate::dossier::Dossier;
-use crate::gfx::{self, rect};
+use crate::gfx::{self, rect, text_width};
 use crate::layout::{Anchor, Fit, Layout, PxRect};
 use crate::lots::Marker;
 use crate::orders::{Ask, Make, Order};
@@ -41,6 +41,7 @@ use crate::stamps::{self, Saved, Stamp};
 use crate::text::{PageText, Rect};
 use crate::theme::{DARK, LIGHT, Theme};
 use crate::threats::Threat;
+use crate::update::{self, Installer, Release};
 use crate::wide;
 use crate::worker::{Change, Event, FontRequest, Outline, Source, Status, Worker};
 use chat::Chat;
@@ -52,6 +53,8 @@ const ZOOM_STEP: f64 = 1.2;
 const TITLE_H: i32 = 46;
 const RIBBON_H: i32 = 70;
 const BANNER_H: i32 = 34;
+/// Franja de versión nueva: más alta para que se note.
+const UPDATE_H: i32 = 46;
 /// Franja de documentos abiertos.
 const DOCS_H: i32 = 34;
 const STATUS_H: i32 = 32;
@@ -77,6 +80,10 @@ pub enum Action {
     PrintDialog,
     FullScreen,
     Slides,
+    /// Preguntar si se instala la versión descargada.
+    OfferInstall(Installer),
+    /// Cerrar todo e instalarla.
+    Install(Installer),
     Close,
     Copy(String),
     Browse(String),
@@ -168,6 +175,10 @@ enum Item {
     /// Aviso de contenido peligroso, y su botón de cerrar.
     Danger,
     DangerClose,
+    /// Botones de la franja de versión nueva.
+    Update,
+    UpdateNotes,
+    UpdateClose,
     /// Documento abierto, y su botón de cerrar.
     Doc(usize),
     DocClose(usize),
@@ -678,16 +689,25 @@ impl App {
         if self.full_screen {
             return rect(0, 0, w, h);
         }
-        let banner = self.banners() * BANNER_H + self.docs_height();
+        let banner = self.banners() + self.docs_height();
         let left = if self.has_side() { self.px(SIDE_W) } else { 0 };
         let top = self.px(TITLE_H + RIBBON_H + banner);
         let right = if self.has_chat() { w - self.px(chat::CHAT_W) } else { w };
         RECT { left, top, right: right.max(left + 1), bottom: (h - self.px(STATUS_H)).max(top + 1) }
     }
 
-    /// Franjas de aviso que se ven: firma digital y contenido peligroso.
+    /// Alto de las franjas de aviso, sin escalar: versión nueva, firma digital y contenido peligroso.
     fn banners(&self) -> i32 {
-        if self.is_ready() { i32::from(self.locked) + i32::from(!self.threats.is_empty()) } else { 0 }
+        let document = if self.is_ready() { i32::from(self.locked) + i32::from(!self.threats.is_empty()) } else { 0 };
+        self.update_height() + document * BANNER_H
+    }
+
+    fn update_height(&self) -> i32 {
+        if update::shown().is_some() { UPDATE_H } else { 0 }
+    }
+
+    fn update_rect(&self) -> RECT {
+        rect(0, self.px(TITLE_H + RIBBON_H + self.docs_height()), self.client().0, self.px(UPDATE_H))
     }
 
     /// Alto de la franja de documentos, sin escalar: solo aparece si hay más de uno.
@@ -947,6 +967,25 @@ impl App {
                         Err(e) => self.warn(&e),
                     }
                 }
+                Event::Update(result, is_asked) => {
+                    if is_asked {
+                        self.progress = None;
+                    }
+                    match result {
+                        Ok(true) => self.announce_update(is_asked),
+                        Ok(false) if is_asked => self.tell("Ya tienes la última versión"),
+                        Err(e) if is_asked => self.warn(&e),
+                        // Sin Internet no hace falta molestar: se intentará la próxima vez.
+                        Ok(false) | Err(_) => {}
+                    }
+                }
+                Event::Installer(result) => {
+                    self.progress = None;
+                    match result {
+                        Ok(installer) => actions.push(Action::OfferInstall(installer)),
+                        Err(e) => self.warn(&e),
+                    }
+                }
                 Event::Found(results) => {
                     self.progress = None;
                     self.show_found(results);
@@ -963,6 +1002,42 @@ impl App {
         }
         self.redraw();
         actions
+    }
+
+    /// Al abrir el programa: pregunta por una versión nueva, salvo que se haya pedido no hacerlo.
+    pub fn start_updates(&mut self) {
+        if self.settings.borrow().checks_updates && update::is_allowed() {
+            self.worker.check_update(false);
+        }
+    }
+
+    fn ask_update(&mut self) {
+        if update::is_allowed() {
+            self.open_form(FormKind::Updates(update::found()));
+        } else {
+            self.warn("Las actualizaciones las gestiona quien administra este equipo");
+        }
+    }
+
+    fn download_update(&mut self) {
+        if self.worker.is_busy() {
+            self.warn("Espera a que termine el trabajo en curso");
+        } else if let Some(release) = update::found() {
+            self.progress = Some("Conectando…".into());
+            self.worker.download_update(release);
+        }
+    }
+
+    /// Muestra la franja. El cuadro solo aparece una vez por versión, y nunca encima de otra cosa.
+    fn announce_update(&mut self, is_asked: bool) {
+        self.resize();
+        let Some(release) = update::found() else { return };
+        let is_free = self.is_shown && self.modal.is_none() && self.inline.is_none() && !self.is_presenting();
+        if is_free && (is_asked || self.settings.borrow().announced != release.name()) {
+            self.settings.borrow_mut().announced = release.name();
+            self.settings.borrow().save();
+            self.open_form(FormKind::Updates(Some(release)));
+        }
     }
 
     fn on_event(&mut self, event: Event, actions: &mut Vec<Action>) {
@@ -1577,6 +1652,8 @@ impl App {
                 FormKind::Search(_) => "Buscar",
                 FormKind::Found(_) => "Abrir",
                 FormKind::Seal => "Colocar",
+                FormKind::Updates(Some(_)) => "Actualizar",
+                FormKind::Updates(None) => "Buscar ahora",
                 FormKind::Threats { can_remove: true, .. } => "Quitarlo",
                 FormKind::Threats { .. } => "Entendido",
                 _ => "Aceptar",
@@ -1589,9 +1666,9 @@ impl App {
     fn cancel_label(&self) -> Option<&'static str> {
         match &self.modal {
             Some(Modal::Form(form)) => match form.kind {
-                FormKind::Threats { can_remove: true, .. } => Some("Ahora no"),
+                FormKind::Threats { can_remove: true, .. } | FormKind::Updates(Some(_)) => Some("Ahora no"),
                 FormKind::Threats { .. } => None,
-                FormKind::Found(_) => Some("Cerrar"),
+                FormKind::Found(_) | FormKind::Updates(None) => Some("Cerrar"),
                 _ => Some("Cancelar"),
             },
             _ => Some("Cancelar"),
@@ -1742,12 +1819,24 @@ impl App {
             self.place_ribbon(&mut hots, w);
             self.place_status(&mut hots, w, h, &mut fields);
             self.place_docs(&mut hots, w);
+            if update::shown().is_some() {
+                let strip = self.update_rect();
+                let (h, gap) = (self.px(30), self.px(8));
+                let top = strip.top + (strip.bottom - strip.top - h) / 2;
+                let mut right = strip.right - gap;
+                let notes = text_width(self.fonts.bold, "Ver novedades") + self.px(28);
+                let update = text_width(self.fonts.bold, "Actualizar") + self.px(36);
+                for (item, width) in [(Item::UpdateClose, h), (Item::Update, update), (Item::UpdateNotes, notes)] {
+                    hots.push(Hot { rect: rect(right - width, top, width, h), item });
+                    right -= width + gap;
+                }
+            }
             if self.locked && ready {
-                let top = self.px(TITLE_H + RIBBON_H + self.docs_height());
+                let top = self.px(TITLE_H + RIBBON_H + self.docs_height() + self.update_height());
                 hots.push(Hot { rect: rect(0, top, w, self.px(BANNER_H)), item: Item::Banner });
             }
             if ready && !self.threats.is_empty() {
-                let below = self.docs_height() + if self.locked { BANNER_H } else { 0 };
+                let below = self.docs_height() + self.update_height() + if self.locked { BANNER_H } else { 0 };
                 let r = rect(0, self.px(TITLE_H + RIBBON_H + below), w, self.px(BANNER_H));
                 hots.push(Hot { rect: r, item: Item::Danger });
                 let size = self.px(26);

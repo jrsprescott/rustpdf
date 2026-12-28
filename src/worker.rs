@@ -26,6 +26,7 @@ use crate::recovery::{self, Backup, Orphan};
 use crate::signature::{self, Revocation, Signature};
 use crate::text::{PageText, Personal, Rect};
 use crate::threats::{self, Threat};
+use crate::update::{Installer, Release};
 
 /// Tope de coincidencias que se conservan.
 const MAX_HITS: usize = 20_000;
@@ -130,6 +131,10 @@ pub enum Event {
     Model(Result<(), String>),
     /// Idiomas del reconocimiento de texto ya instalados.
     Languages(Result<Vec<String>, String>),
+    /// Si hay una versión nueva del programa, y si alguien lo preguntó y espera la respuesta.
+    Update(Result<bool, String>, bool),
+    /// Instalador de la versión nueva ya descargado.
+    Installer(Result<Installer, String>),
     /// Marcadores del documento, tras un cambio que pudo tocarlos.
     Outline(Outline),
     /// Zonas que podrían tener datos personales.
@@ -433,6 +438,19 @@ impl Worker {
         self.aside_with(move |tools| {
             let report = in_megabytes(tools, "Descargando idiomas (MB)");
             Event::Languages(crate::languages::install(&codes, &report).map(|()| codes))
+        });
+    }
+
+    /// Mira si hay una versión nueva. No cuenta como trabajo en curso: nadie tiene que esperarlo.
+    pub fn check_update(&self, is_asked: bool) {
+        let (publish, doc) = (Arc::clone(&self.publish), self.doc);
+        thread::spawn(move || publish(doc, Event::Update(crate::update::check(is_asked), is_asked)));
+    }
+
+    pub fn download_update(&self, release: Release) {
+        self.aside_with(move |tools| {
+            let report = in_megabytes(tools, "Descargando la actualización (MB)");
+            Event::Installer(release.download(&report))
         });
     }
 

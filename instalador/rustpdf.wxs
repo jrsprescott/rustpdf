@@ -11,6 +11,13 @@
     <Icon Id="rustpdf.exe" SourceFile="$(var.Raiz)\recursos\rustpdf.ico" />
     <Property Id="ARPPRODUCTICON" Value="rustpdf.exe" />
 
+    <!-- Con ACTUALIZAR=0 el programa no busca versiones nuevas. Se recuerda al instalar las siguientes. -->
+    <Property Id="ACTUALIZAR" Secure="yes" />
+    <Property Id="ACTUALIZAR_ANTES" Secure="yes">
+      <RegistrySearch Id="ActualizarAntes" Root="HKLM" Key="SOFTWARE\RustPDF" Name="Actualizar" Type="raw" Win64="yes" />
+    </Property>
+    <SetProperty Id="ACTUALIZAR" Value="[ACTUALIZAR_ANTES]" After="AppSearch" Sequence="first"><![CDATA[ACTUALIZAR_ANTES AND NOT ACTUALIZAR]]></SetProperty>
+
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
         <Directory Id="Carpeta" Name="RustPDF">
@@ -30,6 +37,7 @@
               <RegistryValue Name="ApplicationDescription" Type="string" Value="Lector y editor de PDF" />
               <RegistryValue Key="FileAssociations" Name=".pdf" Type="string" Value="RustPDF.Documento" />
             </RegistryKey>
+            <RegistryValue Root="HKLM" Key="SOFTWARE\RustPDF" Name="Actualizar" Type="string" Value="[ACTUALIZAR]" />
             <RegistryValue Root="HKLM" Key="SOFTWARE\RegisteredApplications" Name="RustPDF" Type="string" Value="SOFTWARE\RustPDF\Capabilities" />
           </Component>
           <!-- Vista previa del Explorador. Windows la ejecuta en prevhost.exe, aparte y con pocos permisos.

@@ -125,6 +125,8 @@ pub enum Cmd {
     AutoScroll,
     FullScreen,
     Slides,
+    /// Buscar una versión nueva del programa.
+    Updates,
     PrevHit,
     NextHit,
     Find,
@@ -152,6 +154,7 @@ impl Cmd {
                 | Self::Batch
                 | Self::OcrLanguages
                 | Self::Language
+                | Self::Updates
                 | Self::ShowLog
                 | Self::CloseTab
                 | Self::NextTab
@@ -470,7 +473,7 @@ static PROTECT: [Cell; 10] = [
     glyph(Cmd::Review, "\u{EA18}", "Revisar seguridad", "Buscar programas, enlaces engañosos y otros peligros"),
 ];
 
-static VIEW: [Cell; 18] = [
+static VIEW: [Cell; 19] = [
     glyph(Cmd::FitWidth, "\u{E8AB}", "Ancho", "Ajustar al ancho (Ctrl+2)"),
     glyph(Cmd::FitPage, "\u{E9A6}", "Página", "Página completa (Ctrl+0)"),
     glyph(Cmd::ActualSize, "\u{E8A3}", "Tamaño real", "Ver al 100 % (Ctrl+1)"),
@@ -488,6 +491,7 @@ static VIEW: [Cell; 18] = [
     glyph(Cmd::FullScreen, "\u{E740}", "Modo lectura", "Pantalla completa (F11)"),
     Cell::Separator,
     glyph(Cmd::Language, "\u{E774}", "Idioma", "Elegir el idioma del programa"),
+    glyph(Cmd::Updates, "\u{E895}", "Actualizar", "Buscar una versión nueva de RustPDF"),
     glyph(Cmd::ShowLog, "\u{E7BA}", "Registro", "Ver los errores anotados en este equipo"),
 ];
 

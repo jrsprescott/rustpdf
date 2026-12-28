@@ -3,10 +3,11 @@
 use std::ptr;
 
 use windows_sys::Win32::Security::Cryptography::{
-    BCRYPT_AES_CBC_ALG_HANDLE, BCRYPT_AES_ECB_ALG_HANDLE, BCRYPT_ALG_HANDLE, BCRYPT_HASH_HANDLE, BCRYPT_KEY_HANDLE,
+    BCRYPT_AES_CBC_ALG_HANDLE, BCRYPT_AES_ECB_ALG_HANDLE, BCRYPT_ALG_HANDLE, BCRYPT_ECCPUBLIC_BLOB,
+    BCRYPT_ECDSA_P256_ALG_HANDLE, BCRYPT_ECDSA_PUBLIC_P256_MAGIC, BCRYPT_HASH_HANDLE, BCRYPT_KEY_HANDLE,
     BCRYPT_SHA256_ALG_HANDLE, BCRYPT_SHA384_ALG_HANDLE, BCRYPT_SHA512_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
     BCryptCreateHash, BCryptDestroyHash, BCryptDestroyKey, BCryptEncrypt, BCryptFinishHash, BCryptGenRandom,
-    BCryptGenerateSymmetricKey, BCryptHash, BCryptHashData,
+    BCryptGenerateSymmetricKey, BCryptHash, BCryptHashData, BCryptImportKeyPair, BCryptVerifySignature,
 };
 
 const BLOCK: usize = 16;
@@ -36,6 +37,34 @@ fn digest(algorithm: BCRYPT_ALG_HANDLE, size: usize, data: &[u8]) -> Result<Vec<
     // SAFETY: algoritmo predefinido de Windows 10 y búferes con su tamaño real; solo se lee `data`.
     check(unsafe { BCryptHash(algorithm, ptr::null(), 0, data.as_ptr(), len, out.as_mut_ptr(), size as u32) })?;
     Ok(out)
+}
+
+/// Si `signature` (R y S) firma `data` con la clave pública `key` (X e Y), en la curva P-256 y con SHA-256.
+pub fn is_signed(data: &[u8], signature: &Bytes<64>, key: &Bytes<64>) -> bool {
+    let Ok(hash) = digest(BCRYPT_SHA256_ALG_HANDLE, 32, data) else { return false };
+    let mut blob = Vec::with_capacity(72);
+    blob.extend(BCRYPT_ECDSA_PUBLIC_P256_MAGIC.to_le_bytes());
+    blob.extend(32u32.to_le_bytes());
+    blob.extend(key);
+    let mut handle = ptr::null_mut();
+    // SAFETY: algoritmo predefinido de Windows 10; `blob` tiene la cabecera y el tamaño de una clave P-256.
+    let imported = unsafe {
+        BCryptImportKeyPair(
+            BCRYPT_ECDSA_P256_ALG_HANDLE,
+            ptr::null_mut(),
+            BCRYPT_ECCPUBLIC_BLOB,
+            &mut handle,
+            blob.as_ptr(),
+            blob.len() as u32,
+            0,
+        )
+    };
+    if imported < 0 {
+        return false;
+    }
+    let key = Key(handle);
+    // SAFETY: clave recién creada y búferes con su tamaño real; solo se leen.
+    unsafe { BCryptVerifySignature(key.0, ptr::null(), hash.as_ptr(), 32, signature.as_ptr(), 64, 0) == 0 }
 }
 
 /// Texto al azar en hexadecimal, de 64 cifras.

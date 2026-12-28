@@ -55,6 +55,8 @@ pub(super) enum FormKind {
         missing: Vec<u64>,
     },
     Language,
+    /// Versión nueva, si se conoce alguna.
+    Updates(Option<Release>),
 }
 
 /// Campo de texto. Solo uno a la vez se escribe de verdad; los demás se dibujan.
@@ -155,6 +157,7 @@ impl Form {
                     size => format!("Se descargarán {} de la página oficial de Tesseract.", megabytes(size)),
                 }
             }
+            (None, FormKind::Updates(release)) => update::explanation(release.as_ref()),
             _ => self.note.to_owned(),
         }
     }
@@ -184,6 +187,7 @@ impl Form {
             FormKind::Threats { .. } => "\u{E7BA}",
             FormKind::OcrLanguages { .. } => "\u{F2B7}",
             FormKind::Language => "\u{E774}",
+            FormKind::Updates(_) => "\u{E895}",
         }
     }
 
@@ -471,10 +475,18 @@ impl App {
                 let row = Row { options, chosen: i18n::current(), ..row("", &[]) };
                 ("Idioma del programa", "Cambia los menús y los mensajes, no tus documentos.", Vec::new(), vec![row])
             }
+            FormKind::Updates(release) => (
+                if release.is_some() { "Hay una versión nueva" } else { "Actualizaciones" },
+                "",
+                Vec::new(),
+                vec![switch("Avisarme cuando haya una versión nueva", self.settings.borrow().checks_updates)],
+            ),
         };
         let has_field = !fields.is_empty();
         // El foco empieza en lo que ya está elegido.
         let first = rows.first().filter(|r| r.look != Look::Facts).map(|r| Item::Choice(0, r.chosen));
+        // Este cuadro puede salir solo: una tecla pulsada sin querer no debe cambiar ni instalar nada.
+        let first = if matches!(kind, FormKind::Updates(_)) { Some(Item::ModalCancel) } else { first };
         let text = fields.first().map(|f| f.text.clone()).unwrap_or_default();
         self.modal =
             Some(Modal::Form(Box::new(Form { kind, title, note, fields, active: 0, rows, error: None, scroll: 0 })));
@@ -668,6 +680,15 @@ impl App {
                 self.settings.borrow().save();
                 return None;
             }
+            FormKind::Updates(Some(_)) => {
+                self.download_update();
+                return None;
+            }
+            FormKind::Updates(None) => {
+                self.progress = Some("Buscando una versión nueva…".into());
+                self.worker.check_update(true);
+                return None;
+            }
         };
         form.error = Some(error);
         self.modal = Some(Modal::Form(form));
@@ -719,6 +740,11 @@ impl App {
             Look::Checks if row.is_marked(option) => row.marks.retain(|m| *m != option),
             Look::Checks => row.marks.push(option),
             _ => row.chosen = option,
+        }
+        if matches!(form.kind, FormKind::Updates(_)) {
+            // Es una preferencia: vale aunque el cuadro se cierre sin actualizar.
+            self.settings.borrow_mut().checks_updates = row.chosen == 0;
+            self.settings.borrow().save();
         }
         // El modelo de sello propone su texto, que después se puede cambiar.
         if at == 0
