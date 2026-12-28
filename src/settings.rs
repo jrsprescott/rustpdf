@@ -8,6 +8,7 @@ use crate::measure::{Scale, UNITS};
 use crate::seals::{COLORS, Draft};
 
 const MAX_RECENT: usize = 12;
+pub const MAX_QUESTIONS: usize = 30;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recent {
@@ -31,6 +32,8 @@ pub struct Settings {
     pub checks_updates: bool,
     /// Escala de las medidas, si ya se eligió.
     pub scale: Option<Scale>,
+    /// Preguntas guardadas para el asistente; `None` si nunca se cambiaron las que propone el programa.
+    pub questions: Option<Vec<String>>,
     /// Última versión nueva que ya se anunció con un cuadro.
     pub announced: String,
 }
@@ -46,6 +49,7 @@ impl Default for Settings {
             seal: None,
             checks_updates: true,
             scale: None,
+            questions: None,
             announced: String::new(),
         }
     }
@@ -97,6 +101,13 @@ impl Settings {
                     }
                 }
                 "actualizaciones" => s.checks_updates = value != "no",
+                "pregunta" => {
+                    // Una línea vacía recuerda que se quitaron todas.
+                    let list = s.questions.get_or_insert_default();
+                    if !value.is_empty() && list.len() < MAX_QUESTIONS {
+                        list.push(value.to_owned());
+                    }
+                }
                 "anunciada" => s.announced = value.to_owned(),
                 "medida" => {
                     s.scale = value.split_once('|').and_then(|(ratio, unit)| {
@@ -129,6 +140,12 @@ impl Settings {
         out.push_str(&format!("actualizaciones={checks}\nanunciada={}\n", self.announced));
         if let Some(scale) = self.scale {
             out.push_str(&format!("medida={}|{}\n", scale.ratio, UNITS[scale.unit.min(UNITS.len() - 1)].0));
+        }
+        if let Some(questions) = &self.questions {
+            let empty = [String::new()];
+            for q in if questions.is_empty() { &empty } else { questions.as_slice() } {
+                out.push_str(&format!("pregunta={}\n", q.replace(['\r', '\n'], " ")));
+            }
         }
         for (key, value) in self.seal.iter().flat_map(|s| {
             [
@@ -178,6 +195,9 @@ mod tests {
         s.remember(Path::new("C:\\año | 15.pdf"), 7);
         assert_eq!(s.recent.len(), MAX_RECENT);
         assert_eq!(s.last_page(Path::new("C:\\año | 15.pdf")), 7);
+        s.questions = Some(vec!["¿Quién firma = y cuándo?".into(), "Resume".into()]);
+        assert_eq!(Settings::parse(&s.format()), s);
+        s.questions = Some(Vec::new());
         assert_eq!(Settings::parse(&s.format()), s);
         assert_eq!(Settings::parse("basura\ntema\nocr=../x+--y"), Settings::default());
     }

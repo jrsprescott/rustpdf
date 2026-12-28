@@ -22,7 +22,7 @@ pub enum Pointer {
     Resize { rising: bool },
 }
 
-const LOCKED: &str = "Documento con firma digital: solo lectura. Puedes imprimirlo, extraer páginas o convertirlo.";
+const LOCKED: &str = "Documento con firma digital: solo lectura. Puedes imprimirlo, convertirlo o añadir otra firma.";
 
 fn is_down(key: u16) -> bool {
     // SAFETY: consulta sin punteros.
@@ -213,6 +213,9 @@ impl App {
                         | Cmd::Comments
                         | Cmd::Translate
                         | Cmd::SignDigital
+                        | Cmd::SignMany
+                        | Cmd::AutoBookmarks
+                        | Cmd::CheckNumbers
                         | Cmd::OcrLanguages
                         | Cmd::FromOffice(_)
                         | Cmd::FromImages
@@ -257,11 +260,14 @@ impl App {
             Cmd::Review => self.worker.order(Order::Review),
             Cmd::Comments => self.worker.order(Order::Comments),
             Cmd::Translate => self.ask_translation(),
-            Cmd::SignDigital if self.locked => self.warn("Este documento ya tiene una firma digital"),
             Cmd::SignDigital if self.has_password => {
                 self.warn("Quita antes la contraseña con «Quitar contraseña»: cifrar el archivo rompería la firma");
             }
             Cmd::SignDigital => return Some(Action::ChooseCertificate),
+            Cmd::SignMany => return Some(Action::ChooseToSign),
+            Cmd::AutoBookmarks => self.open_form(FormKind::AutoBookmarks),
+            Cmd::CheckNumbers => self.worker.order(Order::Numbering),
+            Cmd::Functions => self.open_form(FormKind::Functions(Vec::new())),
             Cmd::OcrLanguages => {
                 let missing = LANGUAGES.iter().map(|l| if languages::is_installed(l.code) { 0 } else { l.size });
                 self.open_form(FormKind::OcrLanguages { missing: missing.collect() });
@@ -635,7 +641,13 @@ impl App {
                 }
             }
             Item::Field(i) => self.activate_field(i),
-            Item::Choice(row, option) => self.choose(row, option),
+            Item::Choice(row, option) => {
+                self.choose(row, option);
+                // En el buscador de funciones, elegir ya es usarla.
+                if matches!(&self.modal, Some(Modal::Form(f)) if f.is_finder()) {
+                    return self.close_modal(true);
+                }
+            }
             Item::Danger if self.worker.is_busy() => self.warn("Espera a que termine el trabajo en curso"),
             // Se revisa otra vez: el documento pudo cambiar desde que se abrió.
             Item::Danger => self.worker.order(Order::Review),

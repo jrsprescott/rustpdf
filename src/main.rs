@@ -20,6 +20,7 @@ mod emblem;
 mod finder;
 mod fonts;
 mod gfx;
+mod headings;
 mod i18n;
 mod languages;
 mod layout;
@@ -27,6 +28,7 @@ mod links;
 mod log;
 mod lots;
 mod measure;
+mod numbering;
 mod objects;
 mod ocr;
 mod office;
@@ -574,6 +576,13 @@ fn on_key(hwnd: HWND, focus: HWND, key: u16) -> bool {
         return true;
     }
 
+    if modal
+        && field == Some(Field::Input)
+        && matches!(key, VK_UP | VK_DOWN)
+        && with(|a| a.step_function(key == VK_DOWN)).unwrap_or(false)
+    {
+        return true;
+    }
     if field == Some(Field::Input) || modal {
         let accepts = key == VK_RETURN && (ctrl || !with(|a| a.input_is_multiline()).unwrap_or(true));
         if key == VK_ESCAPE {
@@ -599,6 +608,7 @@ fn on_key(hwnd: HWND, focus: HWND, key: u16) -> bool {
         (true, _) if letter(b'P') => Some(Cmd::Print),
         (true, _) if letter(b'F') => Some(if shift { Cmd::FindInFolder } else { Cmd::Find }),
         (true, _) if letter(b'H') => Some(Cmd::Replace),
+        (true, _) if letter(b'K') => Some(Cmd::Functions),
         (true, _) if letter(b'R') => Some(Cmd::RotateView),
         (true, _) if letter(b'0') => Some(Cmd::FitPage),
         (true, _) if letter(b'1') => Some(Cmd::ActualSize),
@@ -778,17 +788,34 @@ fn run(hwnd: HWND, action: Action) {
         Action::Make(kind) => make(hwnd, kind),
         Action::ChooseCertificate => match sign::choose(hwnd) {
             Ok(Some(certificate)) => {
-                with(|a| a.ask_signing(certificate));
+                with(|a| a.ask_signing(certificate, Vec::new()));
             }
             Ok(None) => {}
             Err(e) => show_error(hwnd, &e),
         },
-        Action::ChooseEmblem(mut signing) => {
+        Action::ChooseToSign => {
+            let files = choose_files(hwnd, PDF, true);
+            if files.is_empty() {
+                return;
+            }
+            match sign::choose(hwnd) {
+                Ok(Some(certificate)) => {
+                    with(|a| a.ask_signing(certificate, files));
+                }
+                Ok(None) => {}
+                Err(e) => show_error(hwnd, &e),
+            }
+        }
+        Action::Sign(signing, files) if files.is_empty() => make(hwnd, orders::Make::Signed(signing)),
+        Action::Sign(signing, files) => {
+            with(|a| a.worker.sign_all(files, signing));
+        }
+        Action::ChooseEmblem(mut signing, files) => {
             if let Some(path) = choose_files(hwnd, ("Imágenes", &images), false).pop() {
                 match emblem::Emblem::choose(&path) {
                     Ok(logo) => {
                         signing.emblem = Some(logo);
-                        make(hwnd, orders::Make::Signed(signing));
+                        run(hwnd, Action::Sign(signing, files));
                     }
                     Err(e) => show_error(hwnd, &e),
                 }

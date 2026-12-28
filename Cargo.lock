@@ -773,7 +773,7 @@ dependencies = [
 
 [[package]]
 name = "rustpdf"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -795,7 +795,7 @@ dependencies = [
 
 [[package]]
 name = "rustpdf-vista"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "windows",
  "windows-core",

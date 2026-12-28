@@ -212,7 +212,10 @@ impl App {
                 let facts = f.rows.iter().filter(|r| r.look == Look::Facts).flat_map(|r| &r.options);
                 let facts: String = facts.map(|o| format!("{}: {}. ", tr(&o.title), tr(&o.detail))).collect();
                 let label = field.map_or("", |f| f.label);
-                format!("{}. {}. {facts}{}", tr(f.title), tr(&f.message()), tr(label))
+                // Al recorrer los resultados con las flechas el foco sigue en el campo: se dice cuál es.
+                let found = f.rows.first().filter(|_| f.is_finder()).and_then(|r| r.options.get(r.chosen));
+                let found = found.map_or_else(String::new, |o| format!(". {}: {}", tr(&o.title), tr(&o.detail)));
+                format!("{}. {}. {facts}{}{found}", tr(f.title), tr(&f.message()), tr(label))
             }
             Some(Modal::Text { title, .. }) => tr(title).into_owned(),
             Some(Modal::Signature { .. }) => tr("Dibuja tu firma con el ratón").into_owned(),

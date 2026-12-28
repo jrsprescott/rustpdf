@@ -4,6 +4,7 @@ mod access;
 mod chat;
 mod dialog;
 mod form;
+mod functions;
 mod input;
 mod narration;
 mod paint;
@@ -114,10 +115,14 @@ pub enum Action {
     InsertPdf,
     Export(Export),
     Make(Make),
-    /// Elegir el certificado con que se firmará.
+    /// Elegir el certificado con que se firmará este documento.
     ChooseCertificate,
+    /// Elegir varios archivos y el certificado con que se firmarán.
+    ChooseToSign,
+    /// Firmar esos archivos o, si no hay ninguno, este documento.
+    Sign(Box<Signing>, Vec<PathBuf>),
     /// Elegir el logo que acompañará a la firma, y firmar.
-    ChooseEmblem(Box<Signing>),
+    ChooseEmblem(Box<Signing>, Vec<PathBuf>),
     SplitLot {
         marker: Marker,
         template: String,
@@ -210,6 +215,9 @@ enum Item {
     ChatSend,
     ChatStop,
     ChatSummary,
+    /// Abrir las preguntas guardadas, o hacer una de ellas.
+    ChatQuestions,
+    ChatSaved(usize),
     /// Copiar la respuesta de ese número.
     ChatCopy(usize),
     /// Mensaje que cita una página, y cuál.
@@ -307,9 +315,17 @@ enum Grip {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Prompt {
-    Note { page: usize, at: Point },
-    EditNote { page: usize, annot: usize },
+    Note {
+        page: usize,
+        at: Point,
+    },
+    EditNote {
+        page: usize,
+        annot: usize,
+    },
     Watermark,
+    /// Muestra una traducción para copiarla.
+    Translation,
 }
 
 enum Modal {
@@ -430,6 +446,8 @@ pub struct App {
     outline: Outline,
     /// Lo que se buscará en cuanto se abra el documento.
     pending_search: Option<String>,
+    /// Selección que se traducirá cuando terminen de bajar los idiomas.
+    pending_translation: Option<String>,
     /// Marcador elegido en el panel.
     outline_at: Option<usize>,
     tab: Tab,
@@ -528,6 +546,7 @@ impl App {
             warned_copy: false,
             outline: Vec::new(),
             pending_search: None,
+            pending_translation: None,
             outline_at: None,
             tab: Tab::Home,
             tool: Tool::Select,
@@ -972,8 +991,26 @@ impl App {
                 Event::Spoken(id, result) => self.on_spoken(id, result),
                 Event::Translation(result) => {
                     self.progress = None;
+                    let selection = self.pending_translation.take();
                     match result {
+                        Ok((from, to)) if selection.is_some() => {
+                            self.worker.translate(selection.unwrap_or_default(), from, to);
+                        }
                         Ok((from, to)) => actions.push(Action::Make(Make::Translated(from, to))),
+                        Err(e) => self.warn(&e),
+                    }
+                }
+                Event::Translated(result) => {
+                    self.progress = None;
+                    match result {
+                        Ok(text) if self.modal.is_none() => {
+                            self.open_prompt(Prompt::Translation, "Traducción", &text);
+                        }
+                        // Hay otro cuadro abierto: no se le quita de delante.
+                        Ok(text) => {
+                            actions.push(Action::Copy(text));
+                            self.tell("Traducción copiada");
+                        }
                         Err(e) => self.warn(&e),
                     }
                 }
@@ -1130,6 +1167,17 @@ impl App {
                     self.tell("Este documento no tiene comentarios");
                 } else if self.modal.is_none() {
                     self.open_form(FormKind::Comments(found));
+                }
+            }
+            Event::Numbering(report) => {
+                self.progress = None;
+                if report.findings.is_empty() {
+                    self.tell(&format!(
+                        "La numeración está completa y en orden: {} de {} páginas llevan número",
+                        report.numbered, report.total
+                    ));
+                } else if self.modal.is_none() {
+                    self.open_form(FormKind::Numbering(report));
                 }
             }
             Event::Replaced(seen, done) => {
@@ -1695,7 +1743,10 @@ impl App {
                 FormKind::Search(_) => "Buscar",
                 FormKind::Replace => "Reemplazar todo",
                 FormKind::Translate { .. } => "Traducir",
-                FormKind::SignDigital(_) => "Firmar",
+                FormKind::SignDigital { .. } => "Firmar",
+                FormKind::AutoBookmarks => "Crear",
+                FormKind::Numbering(_) => "Ir a la página",
+                FormKind::Functions(_) => "Usar",
                 FormKind::Found(_) => "Abrir",
                 FormKind::Seal => "Colocar",
                 FormKind::Updates(Some(_)) => "Actualizar",
@@ -1704,6 +1755,7 @@ impl App {
                 FormKind::Threats { .. } => "Entendido",
                 _ => "Aceptar",
             },
+            Some(Modal::Text { purpose: Prompt::Translation, .. }) => "Copiar",
             _ => "Aceptar",
         }
     }
@@ -1714,9 +1766,14 @@ impl App {
             Some(Modal::Form(form)) => match form.kind {
                 FormKind::Threats { can_remove: true, .. } | FormKind::Updates(Some(_)) => Some("Ahora no"),
                 FormKind::Threats { .. } => None,
-                FormKind::Found(_) | FormKind::Comments(_) | FormKind::Updates(None) => Some("Cerrar"),
+                FormKind::Found(_)
+                | FormKind::Comments(_)
+                | FormKind::Numbering(_)
+                | FormKind::Questions
+                | FormKind::Updates(None) => Some("Cerrar"),
                 _ => Some("Cancelar"),
             },
+            Some(Modal::Text { purpose: Prompt::Translation, .. }) => Some("Cerrar"),
             _ => Some("Cancelar"),
         }
     }
@@ -1797,6 +1854,10 @@ impl App {
                     Prompt::Note { .. } | Prompt::Watermark if text.is_empty() => {}
                     Prompt::Note { page, at } => {
                         self.worker.edit(Edit::Note { page, at, text, color: self.highlight });
+                    }
+                    Prompt::Translation => {
+                        self.tell("Traducción copiada");
+                        action = Some(Action::Copy(text.replace('\n', "\r\n")));
                     }
                     Prompt::EditNote { page, annot } => self.worker.edit(Edit::SetNote { page, annot, text }),
                     Prompt::Watermark => {
@@ -1962,10 +2023,10 @@ impl App {
         let tabs = |pad: i32| ribbon::TABS.map(|(_, label)| gfx::text_width(self.fonts.bold, label) + self.px(pad));
         // Sitio que piden el buscador más corto y los botones de la derecha.
         let widths = tabs(24);
-        let is_narrow = w - x - widths.iter().sum::<i32>() < self.px(330);
+        let is_narrow = w - x - widths.iter().sum::<i32>() < self.px(364);
         let mut widths = if is_narrow { tabs(10) } else { widths };
         // En una ventana mínima y con palabras largas, todas ceden por igual.
-        let room = w - x - self.px(if self.is_ready() { 252 } else { 60 });
+        let room = w - x - self.px(if self.is_ready() { 286 } else { 94 });
         let total: i32 = widths.iter().sum();
         if total > room {
             widths.iter_mut().for_each(|width| *width = *width * room / total);
@@ -1973,6 +2034,8 @@ impl App {
         let total: i32 = widths.iter().sum();
         let mut right = w - self.px(8) - size;
         hots.push(Hot { rect: rect(right, top, size, size), item: Item::Small(&ribbon::THEME) });
+        right -= size + self.px(2);
+        hots.push(Hot { rect: rect(right, top, size, size), item: Item::Small(&ribbon::FUNCTIONS) });
         if !is_narrow {
             right -= size + self.px(2);
             hots.push(Hot { rect: rect(right, top, size, size), item: Item::Small(&ribbon::LANGUAGE) });

@@ -1,5 +1,6 @@
 //! Cuadro de diálogo con un campo de texto y filas de opciones.
 
+use super::functions::{self, Function};
 use super::*;
 use crate::batch::{TASKS, Task};
 use crate::cleanup::{Backs, Clean};
@@ -15,11 +16,13 @@ use crate::languages::{self, LANGUAGES};
 use crate::links;
 use crate::lots::MAX_SHEETS;
 use crate::measure::{self, Scale, UNITS};
+use crate::numbering::Report;
 use crate::orders::saved;
 use crate::pdfium::{Align as BandAlign, Band, Folio, LinkTarget, Place};
 use crate::resize::Resize;
 use crate::seals::{self, Draft};
-use crate::sign::{Certificate, Corner, Signing};
+use crate::settings::MAX_QUESTIONS;
+use crate::sign::{Certificate, Corner, Sheet, Signing};
 use crate::threats::Threat;
 use crate::translate;
 
@@ -72,11 +75,23 @@ pub(super) enum FormKind {
     },
     /// Escala de las medidas.
     Scale,
-    /// Bytes que falta descargar de cada idioma.
+    /// Bytes que falta descargar de cada idioma, y el texto seleccionado.
     Translate {
         missing: Vec<u64>,
+        selection: Option<String>,
     },
-    SignDigital(Certificate),
+    /// Firmar esos archivos o, si no hay ninguno, el documento abierto.
+    SignDigital {
+        certificate: Certificate,
+        files: Vec<PathBuf>,
+    },
+    AutoBookmarks,
+    /// Lo que está mal en la numeración.
+    Numbering(Report),
+    /// Preguntas guardadas del asistente.
+    Questions,
+    /// Buscador de funciones, con lo encontrado.
+    Functions(Vec<Function>),
     /// Versión nueva, si se conoce alguna.
     Updates(Option<Release>),
 }
@@ -179,7 +194,7 @@ impl Form {
                     size => format!("Se descargarán {} de la página oficial de Tesseract.", megabytes(size)),
                 }
             }
-            (None, FormKind::Translate { missing }) => {
+            (None, FormKind::Translate { missing, .. }) => {
                 // Con el inglés no hay nada que descargar aparte: cada idioma trae la ida y la vuelta.
                 let (from, to) = (self.chosen(0), self.chosen(1));
                 match if from == to { 0 } else { missing[from] + missing[to] } {
@@ -191,8 +206,20 @@ impl Form {
                     }
                 }
             }
-            (None, FormKind::SignDigital(certificate)) => {
-                format!("Firmarás como «{}». Se crea una copia que ya no se podrá modificar.", certificate.name())
+            (None, FormKind::SignDigital { certificate, files }) => {
+                let who = match files.len() {
+                    0 => format!("Firmarás como «{}».", certificate.name()),
+                    n => format!("Firmarás {n} archivos como «{}».", certificate.name()),
+                };
+                format!("{} {}", i18n::tr(&who), i18n::tr(self.note))
+            }
+            (None, FormKind::Numbering(report)) => {
+                let all = report.findings.len();
+                let shown = if all > MAX_COMMENTS { MAX_COMMENTS } else { all };
+                format!("Problemas encontrados: {all}. Se muestran {shown}. Elige uno para ir a su página.")
+            }
+            (None, FormKind::Functions(found)) if found.is_empty() => {
+                "No se encontró nada parecido. Prueba con otra palabra.".to_owned()
             }
             (None, FormKind::Comments(all)) if all.len() > MAX_COMMENTS => {
                 format!("Se muestran los primeros {MAX_COMMENTS} de {}. Guarda la lista para verlos todos.", all.len())
@@ -233,13 +260,22 @@ impl Form {
             FormKind::Link { .. } => "\u{E71B}",
             FormKind::Scale => "\u{E799}",
             FormKind::Translate { .. } => "\u{F2B7}",
-            FormKind::SignDigital(_) => "\u{EB95}",
+            FormKind::SignDigital { .. } => "\u{EB95}",
+            FormKind::AutoBookmarks => "\u{E8FD}",
+            FormKind::Numbering(_) => "\u{E9D9}",
+            FormKind::Questions => "\u{E734}",
+            FormKind::Functions(_) => "\u{EA80}",
             FormKind::Updates(_) => "\u{E895}",
         }
     }
 
     pub fn is_warning(&self) -> bool {
         matches!(self.kind, FormKind::Threats { .. })
+    }
+
+    /// Es el buscador de funciones: se escribe y la lista cambia.
+    pub fn is_finder(&self) -> bool {
+        matches!(self.kind, FormKind::Functions(_))
     }
 
     /// Muestra cómo quedará el sello.
@@ -580,33 +616,103 @@ impl App {
                     vec![Row { chosen: scale.unit, ..row("Unidad", &UNITS.map(|u| u.0)) }],
                 )
             }
-            FormKind::Translate { .. } => {
+            FormKind::Translate { selection, .. } => {
                 let names = translate::LANGUAGES.map(|l| l.1);
                 let at = |code: &str| translate::LANGUAGES.iter().position(|l| l.0 == code).unwrap_or(0);
                 let page = self.pages.get(&self.current_page());
-                let text = page.map(|p| p.text.slice(0, p.text.chars.len())).unwrap_or_default();
+                let whole = || page.map(|p| p.text.slice(0, p.text.chars.len())).unwrap_or_default();
+                let text = selection.clone().unwrap_or_else(whole);
                 let from = at(crate::text::guess_language(&text).unwrap_or("es"));
                 let own = at(i18n::LANGUAGES[i18n::current()].0);
                 let to = if own != from { own } else { usize::from(from == 0) };
-                (
-                    "Traducir el documento",
-                    "Crea un documento de Word. Es una traducción automática: revísala antes de usarla. Nada sale de esta PC.",
-                    Vec::new(),
-                    vec![Row { chosen: from, ..row("Del", &names) }, Row { chosen: to, ..row("Al", &names) }],
-                )
+                let mut rows =
+                    vec![Row { chosen: from, ..row("Del", &names) }, Row { chosen: to, ..row("Al", &names) }];
+                if selection.is_some() {
+                    rows.push(row("Qué traducir", &["La selección", "Todo el documento"]));
+                    (
+                        "Traducir",
+                        "La selección se muestra aquí; el documento entero se guarda en Word. Es automática: revísala. \
+                         Nada sale de esta PC.",
+                        Vec::new(),
+                        rows,
+                    )
+                } else {
+                    (
+                        "Traducir el documento",
+                        "Crea un documento de Word. Es una traducción automática: revísala antes de usarla. Nada sale de esta PC.",
+                        Vec::new(),
+                        rows,
+                    )
+                }
             }
-            FormKind::SignDigital(_) => (
-                "Firmar con certificado",
-                "",
+            FormKind::SignDigital { files, .. } => (
+                if files.is_empty() { "Firmar con certificado" } else { "Firmar varios documentos" },
+                if !files.is_empty() {
+                    "Las copias firmadas van a una carpeta nueva junto a los archivos; los originales no se tocan."
+                } else if self.locked {
+                    "Se añade a las firmas que ya tiene, que siguen siendo válidas."
+                } else {
+                    "Se crea una copia que ya no se podrá modificar, solo firmar otra vez."
+                },
                 vec![Field::new("Motivo", ""), Field::new("Lugar", "")],
                 vec![
                     row("Firma visible", &CORNERS.map(|c| c.1)),
-                    row("En la página", &["Actual", "Primera", "Última"]),
+                    if files.is_empty() {
+                        row("En la página", &["Actual", "Primera", "Última"])
+                    } else {
+                        row("En la página", &["Última", "Primera"])
+                    },
                     match Emblem::saved() {
                         Some(_) => Row { chosen: 1, ..row("Logo", &["Sin logo", "El guardado", "Elegir otro"]) },
                         None => row("Logo", &["Sin logo", "Elegir una imagen"]),
                     },
                 ],
+            ),
+            FormKind::AutoBookmarks => (
+                "Crear el índice",
+                if self.outline.is_empty() {
+                    "Reconoce los títulos por su letra y su numeración. Puedes deshacerlo con Ctrl+Z."
+                } else {
+                    "Reconoce los títulos por su letra y su numeración. Sustituye los marcadores actuales; se deshace con Ctrl+Z."
+                },
+                Vec::new(),
+                vec![Row {
+                    chosen: 1,
+                    ..row("Incluir", &["Solo títulos", "Títulos y subtítulos", "Todos los niveles"])
+                }],
+            ),
+            FormKind::Numbering(report) => {
+                let options = report.findings.iter().take(MAX_COMMENTS).map(|f| Choice {
+                    tag: i18n::tr(&format!("pág. {}", f.page + 1)).into_owned(),
+                    ..literal(&f.text())
+                });
+                let row = Row { options: options.collect(), look: Look::List, ..row("", &[]) };
+                ("Revisión de la numeración", "", Vec::new(), vec![row])
+            }
+            FormKind::Questions => {
+                let saved = self.questions();
+                let draft = self.draft_question();
+                let mut rows = Vec::new();
+                if !saved.is_empty() {
+                    rows.push(Row {
+                        chosen: usize::from(!draft.is_empty()),
+                        ..row("Acción", &["Preguntar", "Guardar la nueva", "Quitar"])
+                    });
+                    let options = saved.iter().map(|q| literal(q)).collect();
+                    rows.push(Row { options, look: Look::List, ..row("", &[]) });
+                }
+                (
+                    "Preguntas guardadas",
+                    "Elige una para hacérsela al asistente, o escribe otra y guárdala para la próxima vez.",
+                    vec![Field::new("Pregunta nueva", &draft)],
+                    rows,
+                )
+            }
+            FormKind::Functions(_) => (
+                "¿Qué quieres hacer?",
+                "Escribe una palabra, como «foliar». Elige con las flechas y pulsa Intro.",
+                vec![Field::new("Buscar", "")],
+                vec![Row { look: Look::Cards, ..row("", &[]) }],
             ),
             FormKind::Updates(release) => (
                 if release.is_some() { "Hay una versión nueva" } else { "Actualizaciones" },
@@ -625,6 +731,7 @@ impl App {
             Some(Modal::Form(Box::new(Form { kind, title, note, fields, active: 0, rows, error: None, scroll: 0 })));
         self.focused = None;
         self.put(self.controls.input, &text);
+        self.refresh_functions("");
         self.place();
         if has_field {
             self.focus(self.controls.input);
@@ -856,19 +963,27 @@ impl App {
                 None => "Escribe la escala como en el plano, por ejemplo 1:100.",
             },
             FormKind::Translate { .. } if chosen(0) == chosen(1) => "Elige dos idiomas distintos.",
-            FormKind::Translate { missing } => {
+            FormKind::Translate { missing, selection } => {
                 let code = |i: usize| translate::LANGUAGES[i.min(translate::LANGUAGES.len() - 1)].0;
                 let (from, to) = (code(chosen(0)), code(chosen(1)));
+                let selection = selection.clone().filter(|_| chosen(2) == 0);
                 if missing[chosen(0)] + missing[chosen(1)] == 0 {
-                    return Some(Action::Make(Make::Translated(from, to)));
+                    let Some(text) = selection else { return Some(Action::Make(Make::Translated(from, to))) };
+                    self.progress = Some("Traduciendo…".into());
+                    self.worker.translate(text, from, to);
+                    return None;
                 }
+                self.pending_translation = selection;
                 self.progress = Some("Conectando…".into());
                 self.worker.install_translation(from, to);
                 return None;
             }
-            FormKind::SignDigital(certificate) => {
-                let last = self.layout.len().saturating_sub(1);
-                let page = [self.current_page(), 0, last][chosen(1).min(2)];
+            FormKind::SignDigital { certificate, files } => {
+                let page = match (chosen(1), files.is_empty()) {
+                    (0, true) => Sheet::At(self.current_page()),
+                    (1, _) => Sheet::At(0),
+                    _ => Sheet::Last,
+                };
                 let saved = Emblem::saved();
                 let mark = CORNERS[chosen(0).min(CORNERS.len() - 1)].0.map(|corner| (page, corner));
                 let picks = mark.is_some() && chosen(2) == if saved.is_some() { 2 } else { 1 };
@@ -880,8 +995,57 @@ impl App {
                     emblem: saved.filter(|_| chosen(2) == 1),
                     owner: self.hwnd as isize,
                 });
-                return Some(if picks { Action::ChooseEmblem(signing) } else { Action::Make(Make::Signed(signing)) });
+                let files = files.clone();
+                return Some(if picks { Action::ChooseEmblem(signing, files) } else { Action::Sign(signing, files) });
             }
+            FormKind::AutoBookmarks => {
+                self.side = Side::Outline;
+                self.worker.order(Order::Headings([1, 2, usize::MAX][chosen(0).min(2)]));
+                return None;
+            }
+            FormKind::Numbering(report) => {
+                let page = report.findings.get(chosen(0))?.page;
+                self.go_to(page);
+                return None;
+            }
+            FormKind::Questions => {
+                let mut saved = self.questions();
+                let (action, at) = if saved.is_empty() { (1, 0) } else { (chosen(0), chosen(1)) };
+                if action == 0 {
+                    self.ask_saved(at);
+                    return None;
+                }
+                if action == 1 && value(0).is_empty() {
+                    "Escribe la pregunta que quieres guardar."
+                } else if action == 1 && saved.len() >= MAX_QUESTIONS {
+                    "Ya hay demasiadas preguntas guardadas: quita alguna."
+                } else {
+                    let message = if action == 1 {
+                        saved.retain(|q| *q != value(0));
+                        saved.insert(0, value(0));
+                        "Pregunta guardada"
+                    } else {
+                        saved.remove(at.min(saved.len() - 1));
+                        "Pregunta quitada"
+                    };
+                    self.settings.borrow_mut().questions = Some(saved);
+                    self.settings.borrow().save();
+                    self.tell(message);
+                    return None;
+                }
+            }
+            FormKind::Functions(found) => match found.get(chosen(0)) {
+                Some(&(tab, button)) => {
+                    // Se abre su pestaña: la próxima vez ya se sabe dónde está.
+                    self.tab = tab.unwrap_or(self.tab);
+                    if !self.is_ready() && !button.cmd.works_empty() {
+                        self.warn("Abre primero un documento para usar esa función");
+                        return None;
+                    }
+                    return self.command(button.cmd);
+                }
+                None => "No se encontró nada parecido. Prueba con otra palabra.",
+            },
             FormKind::Updates(Some(_)) => {
                 self.download_update();
                 return None;
@@ -927,10 +1091,57 @@ impl App {
     }
 
     /// Lo escrito en el cuadro cambió.
-    pub fn input_changed(&self) {
+    pub fn input_changed(&mut self) {
+        let now = get_text(self.controls.input);
+        if matches!(&self.modal, Some(Modal::Form(f)) if f.is_finder()) {
+            self.refresh_functions(&now);
+        }
+        if let Some(Modal::Form(form)) = &mut self.modal
+            && matches!(form.kind, FormKind::Questions)
+            && !now.trim().is_empty()
+            && let Some(action) = form.rows.first_mut().filter(|r| r.chosen == 0)
+        {
+            // Quien escribe una pregunta nueva quiere guardarla.
+            action.chosen = 1;
+            self.redraw();
+        }
         if matches!(&self.modal, Some(Modal::Form(f)) if f.has_preview()) {
             self.redraw();
         }
+    }
+
+    /// Pone en la lista lo que encaja con lo escrito.
+    fn refresh_functions(&mut self, query: &str) {
+        let Some(Modal::Form(form)) = &mut self.modal else { return };
+        let FormKind::Functions(found) = &mut form.kind else { return };
+        *found = functions::find(query);
+        let tab_name = |tab: Option<Tab>| ribbon::TABS.iter().find(|t| Some(t.0) == tab).map_or("", |t| t.1);
+        let options = found.iter().map(|(tab, b)| Choice {
+            detail: if b.label.is_empty() { String::new() } else { b.hint.to_owned() },
+            tag: i18n::tr(tab_name(*tab)).into_owned(),
+            ..named(functions::name(b))
+        });
+        if let Some(row) = form.rows.first_mut() {
+            (row.options, row.chosen) = (options.collect(), 0);
+        }
+        form.error = None;
+        self.place();
+        self.redraw();
+    }
+
+    /// Pasa al resultado siguiente o al anterior del buscador de funciones. Devuelve si está abierto.
+    pub fn step_function(&mut self, forward: bool) -> bool {
+        let Some(Modal::Form(form)) = &mut self.modal else { return false };
+        if !form.is_finder() {
+            return false;
+        }
+        let Some(row) = form.rows.first_mut() else { return true };
+        let last = row.options.len().saturating_sub(1);
+        row.chosen = if forward { (row.chosen + 1).min(last) } else { row.chosen.saturating_sub(1) };
+        let chosen = row.chosen;
+        self.reveal_in_form(Item::Choice(0, chosen));
+        self.redraw();
+        true
     }
 
     /// Elige o desmarca una opción de un cuadro.
@@ -1043,15 +1254,16 @@ impl App {
         }
     }
 
-    pub fn ask_signing(&mut self, certificate: Certificate) {
-        self.open_form(FormKind::SignDigital(certificate));
+    pub fn ask_signing(&mut self, certificate: Certificate, files: Vec<PathBuf>) {
+        self.open_form(FormKind::SignDigital { certificate, files });
         self.redraw();
     }
 
     pub(super) fn ask_translation(&mut self) {
         // Con el inglés de pareja se sabe lo que falta de cada uno.
         let missing = translate::LANGUAGES.iter().map(|l| translate::missing_size(l.0, "en")).collect();
-        self.open_form(FormKind::Translate { missing });
+        let selection = self.selected_text().filter(|t| !t.trim().is_empty());
+        self.open_form(FormKind::Translate { missing, selection });
     }
 
     /// Pregunta adónde lleva un enlace. `target` es el que tiene, si ya existe.

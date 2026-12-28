@@ -15,8 +15,10 @@ use crate::convert::{Finished, megabytes, write_file};
 use crate::crypt;
 use crate::details::{self, Details, Hidden, Properties};
 use crate::dossier::{self, Bookmark};
+use crate::headings;
 use crate::links;
 use crate::lots::{self, Marker};
+use crate::numbering::{self, Report};
 use crate::pdfium::background_turn;
 use crate::resize::{self, Resize};
 use crate::sign::{self, Signing};
@@ -61,6 +63,10 @@ pub enum Order {
         path: PathBuf,
     },
     Bookmark(Bookmark),
+    /// Crear los marcadores a partir de los títulos, con ese número de niveles.
+    Headings(usize),
+    /// Revisar la numeración de las páginas.
+    Numbering,
     Link(links::Change),
     /// Reunir los comentarios.
     Comments,
@@ -103,6 +109,7 @@ pub enum Outcome {
     Details(Ask, Details),
     Threats(Vec<Threat>),
     Comments(Vec<Comment>),
+    Numbering(Report),
 }
 
 /// Vuelve a cifrar un archivo nuevo si el original tenía contraseña.
@@ -133,6 +140,10 @@ pub fn run(tools: &Tools<'_>, copy: Copy, order: Order) -> Result<Outcome, Strin
         Order::Bookmark(change) => {
             dossier::change(&copy.data, &change).map(|(data, message)| Outcome::Replace(data, message))
         }
+        Order::Headings(levels) => {
+            headings::mark(tools, copy.data, levels).map(|(data, message)| Outcome::Replace(data, message))
+        }
+        Order::Numbering => numbering::check(tools, copy.data).map(Outcome::Numbering),
         Order::Link(change) => {
             let message = match (&change.target, change.replaces) {
                 (None, _) => "Enlace quitado",
@@ -200,7 +211,6 @@ fn make(tools: &Tools<'_>, copy: Copy, kind: &Make, output: &Path) -> Result<Fin
             let message = "Traducción creada. Revísala antes de usarla".to_owned();
             return Ok(Finished { message, path: output.to_owned() });
         }
-        Make::Signed(_) if is_signed => return Err("El documento ya tiene una firma digital.".into()),
         Make::Signed(_) if password.is_some() => {
             return Err(
                 "Quita antes la contraseña con «Quitar contraseña»: cifrar el archivo rompería la firma.".into()
@@ -208,8 +218,10 @@ fn make(tools: &Tools<'_>, copy: Copy, kind: &Make, output: &Path) -> Result<Fin
         }
         Make::Signed(how) => {
             (tools.report)("Firmando", 0, 0);
-            write_file(output, &sign::sign(&data, how)?)?;
-            return Ok(Finished { message: "Copia firmada digitalmente".into(), path: output.to_owned() });
+            write_file(output, &sign::sign(&data, how).map_err(|e| e.to_string())?)?;
+            let message =
+                if is_signed { "Firma añadida; las anteriores se conservan" } else { "Copia firmada digitalmente" };
+            return Ok(Finished { message: message.into(), path: output.to_owned() });
         }
         Make::PerSheet(count) => {
             let library = load(tools)?;

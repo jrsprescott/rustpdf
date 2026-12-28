@@ -1,6 +1,7 @@
 //! Distribución y dibujo de los cuadros de diálogo: cabecera con icono, contenido y pie con botones.
 
 use super::form::{Look, Row};
+use super::functions::MAX_FUNCTIONS;
 use super::input::SIGNATURE_INK;
 use super::paint::{PAPER, rgb};
 use super::*;
@@ -151,6 +152,10 @@ impl App {
             l.rows.push(row);
             y = end;
         }
+        if form.is_finder() {
+            // Siempre el mismo alto: el cuadro no debe saltar mientras se escribe.
+            y = self.px(LINE + 14 + 66 * MAX_FUNCTIONS as i32);
+        }
         l.content = y;
         let room = (h - self.px(24) - header - self.px(FOOTER)).max(self.px(60));
         let body_h = y.min(room);
@@ -205,6 +210,7 @@ impl App {
         let (mw, mh) = match &self.modal {
             Some(Modal::Form(f)) => return self.form_layout(f).all,
             Some(Modal::Text { purpose: Prompt::Watermark, .. }) => (480, HEADER + LINE + 20 + FOOTER),
+            Some(Modal::Text { purpose: Prompt::Translation, .. }) => (620, 440),
             Some(Modal::Text { .. }) => (480, 340),
             Some(Modal::Signature { saved, .. }) if !saved.is_empty() => (640, 512),
             _ => (640, 428),
@@ -308,6 +314,7 @@ impl App {
 
         let (icon, name) = match &self.modal {
             Some(Modal::Text { title, purpose: Prompt::Watermark }) => ("\u{EB42}", *title),
+            Some(Modal::Text { title, purpose: Prompt::Translation }) => ("\u{F2B7}", *title),
             Some(Modal::Text { title, .. }) => ("\u{E70B}", *title),
             Some(Modal::Form(form)) => (form.icon(), form.title),
             _ => ("\u{EE56}", "Dibuja tu firma"),

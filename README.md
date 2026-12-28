@@ -11,11 +11,11 @@ documento firmado (envía solo el número del certificado).
 
 | Caso | Cómo |
 |---|---|
-| Una PC | Descargar `RustPDF-1.5.0-x64.msi` de [Releases](https://github.com/jrsprescott/rustpdf/releases) y abrirlo (pide administrador e instala para todos los usuarios) |
-| Muchas PC, sin ventanas | `msiexec /i RustPDF-1.5.0-x64.msi /qn` |
+| Una PC | Descargar `RustPDF-1.6.0-x64.msi` de [Releases](https://github.com/jrsprescott/rustpdf/releases) y abrirlo (pide administrador e instala para todos los usuarios) |
+| Muchas PC, sin ventanas | `msiexec /i RustPDF-1.6.0-x64.msi /qn` |
 | Actualizar | Pulsar «Actualizar» en el aviso, o instalar el MSI nuevo encima; reemplaza la versión anterior |
-| Sin avisos de versiones nuevas | `msiexec /i RustPDF-1.5.0-x64.msi /qn ACTUALIZAR=0` (se recuerda en las siguientes; `ACTUALIZAR=1` los devuelve) |
-| Desinstalar | *Configuración → Aplicaciones*, o `msiexec /x RustPDF-1.5.0-x64.msi /qn` |
+| Sin avisos de versiones nuevas | `msiexec /i RustPDF-1.6.0-x64.msi /qn ACTUALIZAR=0` (se recuerda en las siguientes; `ACTUALIZAR=1` los devuelve) |
+| Desinstalar | *Configuración → Aplicaciones*, o `msiexec /x RustPDF-1.6.0-x64.msi /qn` |
 | Sin instalar | Copiar `rustpdf.exe`, `pdfium.dll` y las carpetas `ocr` e `ia` juntos (sin vista previa en el Explorador) |
 
 Al abrirse, y como mucho una vez al día, RustPDF pregunta a GitHub si hay una versión nueva y lo muestra en una franja
@@ -43,8 +43,8 @@ El MSI no lleva firma de código, así que Windows puede mostrar «Editor descon
 | Páginas | Insertar, eliminar, extraer, girar, mover, fusionar, dividir, ajustar a A4, recortar márgenes, 2 o 4 por hoja, comparar versiones, reparar |
 | Convertir | PDF a Word, Excel, PowerPoint, JPG y texto; traducir a Word; Office e imágenes a PDF; escanear, trabajo por lotes, comprimir |
 | Escaneos | Escanear, elegir los idiomas que se reconocen, limpiar (hojas en blanco, torcidas o giradas, intercalar reversos), separar lotes con hojas QR, vigilar una carpeta |
-| Expediente | Armar expediente con carátula, índice y folios; marcadores, propiedades, adjuntos, datos ocultos, PDF/A, informe de accesibilidad |
-| Proteger | Censurar zonas, búsquedas o datos personales; poner y quitar contraseña; firmar con certificado o DNI electrónico; revisar si trae contenido peligroso |
+| Expediente | Armar expediente con carátula, índice y folios; revisar la numeración; marcadores a mano o automáticos, propiedades, adjuntos, datos ocultos, PDF/A, informe de accesibilidad |
+| Proteger | Censurar zonas, búsquedas o datos personales; poner y quitar contraseña; firmar uno o varios documentos con certificado o DNI electrónico; revisar si trae contenido peligroso |
 | Vista | Una o dos páginas, sepia, nocturno, medir distancias y áreas, leer en voz alta, desplazamiento automático, presentación a pantalla completa, modo lectura, idioma del programa, registro de errores |
 
 - **Documentos con firma digital:** se comprueba la firma y se abren en solo lectura. Se pueden imprimir, convertir y
@@ -53,15 +53,23 @@ El MSI no lleva firma de código, así que Windows puede mostrar «Editor descon
 - **Firma digital:** usa los certificados instalados en Windows, también el del DNI electrónico si su lector y su programa
   están instalados. Windows pide el PIN; RustPDF nunca ve la clave. Crea una copia firmada (PAdES básico, SHA-256) y la
   comprueba antes de guardarla. La firma visible puede llevar un logo propio: un PNG o JPG de 64 píxeles por lado como
-  mínimo, que se ajusta a su recuadro. **No añade sello de tiempo ni datos de validación a largo plazo**, y firma una sola
-  vez cada documento: confirma si la entidad o el trámite exigen algo más.
-- **Traducir:** crea un documento de Word en español, inglés, portugués, francés, alemán o italiano, en el propio equipo. Usa
+  mínimo, que se ajusta a su recuadro. **No añade sello de tiempo ni datos de validación a largo plazo**: confirma
+  si la entidad o el trámite exigen algo más.
+- **Varias firmas:** un documento ya firmado admite otra firma y las anteriores siguen siendo válidas; lo demás sigue en
+  solo lectura. No se firma si una firma anterior no es válida o si quien lo certificó lo prohíbe. «Firmar varios» firma
+  de una vez muchos archivos con el PIN escrito una sola vez, y se detiene si el PIN o la tarjeta fallan.
+- **Índice automático:** crea los marcadores a partir de los títulos, según su letra y su numeración. En un documento
+  escaneado depende de la calidad del texto reconocido: revísalo.
+- **Revisar folios:** señala los números que faltan, se repiten o están fuera de su sitio. Solo conoce los números que
+  puede leer como texto: no reemplaza a la revisión del fedatario ni ve un folio escrito a mano.
+- **Buscar una función (Ctrl+K):** se escribe lo que se quiere hacer, como «foliar» o «reducir peso», y lleva al botón.
+- **Traducir:** muestra la traducción del texto seleccionado, o crea un documento de Word completo, en español, inglés, portugués, francés, alemán o italiano, en el propio equipo. Usa
   los modelos libres de Firefox, que se descargan la primera vez. Es una traducción automática: revísala siempre.
 - **Buscar y reemplazar:** cambia el texto dentro de cada línea. No cambia lo que está partido entre dos líneas ni lo que es
   imagen, y avisa de cuántos casos quedaron sin cambiar.
 - **Medir:** elige primero la escala del plano en «Vista → Escala». El resultado depende de que el PDF conserve su tamaño real.
 - **Leer en voz alta:** usa las voces instaladas en Windows, sin Internet.
-- **Asistente:** resume el documento y responde preguntas citando la página. Funciona en el propio equipo, con llama.cpp;
+- **Asistente:** resume el documento y responde preguntas citando la página. Las preguntas habituales se pueden guardar. Funciona en el propio equipo, con llama.cpp;
   el documento no sale de él. La primera vez hay que descargar un modelo: «Ligero» (1,2 GB, para PC con 8 GB de memoria)
   o «Preciso» (2,6 GB, para PC con 16 GB). Sin Internet se puede copiar el archivo `.gguf` en una memoria USB y elegir «Usar
   un modelo ya descargado», o dejarlo en la carpeta `ia` del programa para todos los usuarios. Puede equivocarse.
@@ -141,6 +149,7 @@ Para depurar sin robar el foco: `RUSTPDF_POS=x,y`, en píxeles físicos.
 | `src/cleanup.rs`, `lots.rs`, `watch.rs`, `finder.rs` | Limpieza de escaneos, lotes con QR, carpeta vigilada, búsqueda en carpetas |
 | `src/dossier.rs`, `details.rs`, `archive.rs`, `sfnt.rs`, `audit.rs`, `repair.rs` | Expedientes, propiedades y adjuntos, PDF/A, accesibilidad, reparación |
 | `src/assistant.rs`, `languages.rs`, `download.rs` | Asistente local, idiomas del OCR, descargas con huella comprobada |
+| `src/headings.rs`, `numbering.rs` | Índice automático y revisión de folios |
 | `src/sign.rs`, `emblem.rs` | Firmar con un certificado de Windows y su logo |
 | `src/comments.rs`, `links.rs`, `measure.rs`, `voice.rs`, `translate.rs` | Comentarios, enlaces, medidas, voz y traducción |
 | `src/seals.rs`, `threats.rs`, `i18n.rs` | Sellos, contenido peligroso, idioma de la interfaz (`recursos/idiomas.tsv`) |

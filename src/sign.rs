@@ -5,7 +5,7 @@
 use std::ffi::c_void;
 use std::{fmt, ptr};
 
-use lopdf::{Dictionary, Object, ObjectId, StringFormat, dictionary, text_string};
+use lopdf::{Dictionary, IncrementalDocument, Object, ObjectId, StringFormat, dictionary, text_string};
 use windows_sys::Win32::Foundation::{ERROR_CANCELLED, FILETIME, GetLastError, HWND};
 use windows_sys::Win32::Security::Cryptography::UI::CryptUIDlgSelectCertificateFromStore;
 use windows_sys::Win32::Security::Cryptography::{
@@ -22,6 +22,7 @@ use crate::dossier::wrap;
 use crate::emblem::Emblem;
 use crate::i18n::tr;
 use crate::objects::{self, dict_entry, entry, follow};
+use crate::pdfium::RawSignature;
 use crate::signature::{self, Integrity};
 use crate::{log, wide};
 
@@ -156,6 +157,41 @@ pub enum Corner {
     BottomRight,
 }
 
+/// Hoja donde va la firma visible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sheet {
+    At(usize),
+    Last,
+}
+
+/// Por qué no se pudo firmar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignError {
+    /// El problema es de este documento: con otro puede ir bien.
+    Document(String),
+    /// Falló el certificado o su PIN. Insistir podría bloquear la tarjeta.
+    Key(String),
+}
+
+impl From<String> for SignError {
+    fn from(text: String) -> Self {
+        Self::Document(text)
+    }
+}
+
+impl From<&str> for SignError {
+    fn from(text: &str) -> Self {
+        Self::Document(text.to_owned())
+    }
+}
+
+impl fmt::Display for SignError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (Self::Document(text) | Self::Key(text)) = self;
+        f.write_str(text)
+    }
+}
+
 /// Cómo se firma.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Signing {
@@ -163,7 +199,7 @@ pub struct Signing {
     pub reason: String,
     pub place: String,
     /// Página y esquina de la firma visible, si la lleva.
-    pub mark: Option<(usize, Corner)>,
+    pub mark: Option<(Sheet, Corner)>,
     /// Logo de la firma visible.
     pub emblem: Option<Emblem>,
     /// Ventana sobre la que Windows pide el PIN.
@@ -179,14 +215,28 @@ const MARK: (f64, f64) = (190.0, 64.0);
 
 /// Firma el documento y devuelve la copia firmada, ya comprobada.
 ///
+/// Si ya tenía firmas, `data` debe ser el archivo tal cual: lo nuevo se escribe al final y no se toca nada de lo
+/// anterior, que es lo que las mantiene válidas.
+///
 /// # Errors
 ///
 /// Si el PDF no lo admite, se cancela el PIN o la clave no responde.
-pub fn sign(data: &[u8], how: &Signing) -> Result<Vec<u8>, String> {
+pub fn sign(data: &[u8], how: &Signing) -> Result<Vec<u8>, SignError> {
     let error = |e: lopdf::Error| e.to_string();
     let mut pdf = objects::load(data)?;
+    let is_signed = pdf.objects.values().any(|o| o.as_dict().is_ok_and(|d| d.has(b"ByteRange")));
+    let before = if is_signed { signature::embedded(data) } else { Vec::new() };
+    if is_signed {
+        check_earlier(&pdf, data, &before)?;
+    }
+    // Lo que ya existía y cambia; lo nuevo se reconoce por su número.
+    let (known, mut changed) = (pdf.max_id, Vec::new());
     let pages = objects::pages(&pdf);
-    let (page_at, corner) = how.mark.map_or((0, None), |(p, c)| (p, Some(c)));
+    let (page_at, corner) = match how.mark {
+        None => (0, None),
+        Some((Sheet::At(at), corner)) => (at, Some(corner)),
+        Some((Sheet::Last, corner)) => (pages.len().saturating_sub(1), Some(corner)),
+    };
     let page = *pages.get(page_at).ok_or("La página no existe.")?;
     let name = how.certificate.name();
 
@@ -228,22 +278,56 @@ pub fn sign(data: &[u8], how: &Signing) -> Result<Vec<u8>, String> {
     let dict = pdf.get_dictionary(page).map_err(error)?;
     let mut annots = entry(&pdf, dict, b"Annots").and_then(|o| o.as_array().ok()).cloned().unwrap_or_default();
     annots.push(field.into());
-    pdf.get_dictionary_mut(page).map_err(error)?.set("Annots", annots);
+    // Una lista guardada aparte se cambia en su sitio: así lo demás no se toca.
+    if let Some(id) = own_id(&pdf, dict, b"Annots") {
+        pdf.objects.insert(id, annots.into());
+        changed.push(id);
+    } else {
+        pdf.get_dictionary_mut(page).map_err(error)?.set("Annots", annots);
+        changed.push(page);
+    }
 
-    let mut form = dict_entry(&pdf, pdf.catalog().map_err(error)?, b"AcroForm").cloned().unwrap_or_default();
+    let root = pdf.trailer.get(b"Root").and_then(Object::as_reference).map_err(error)?;
+    let catalog = pdf.get_dictionary(root).map_err(error)?;
+    let form_id = own_id(&pdf, catalog, b"AcroForm");
+    let mut form = dict_entry(&pdf, catalog, b"AcroForm").cloned().unwrap_or_default();
     let mut fields = entry(&pdf, &form, b"Fields").and_then(|o| o.as_array().ok()).cloned().unwrap_or_default();
     fields.push(field.into());
-    form.set("Fields", fields);
+    if let Some(id) = own_id(&pdf, &form, b"Fields") {
+        pdf.objects.insert(id, fields.into());
+        changed.push(id);
+    } else {
+        form.set("Fields", fields);
+    }
     // Hay firmas, y el archivo solo debe crecer por el final.
     form.set("SigFlags", 3);
-    // Pediría rehacer los campos, y con ello cambiar lo firmado.
-    form.remove(b"NeedAppearances");
-    pdf.catalog_mut().map_err(error)?.set("AcroForm", form);
+    if !is_signed {
+        // Pediría rehacer los campos, y con ello cambiar lo firmado.
+        form.remove(b"NeedAppearances");
+    }
+    if let Some(id) = form_id {
+        pdf.objects.insert(id, form.into());
+        changed.push(id);
+    } else {
+        pdf.catalog_mut().map_err(error)?.set("AcroForm", form);
+        changed.push(root);
+    }
 
+    let unwritten = |e: String| format!("No se pudo escribir el PDF: {e}");
     let mut file = Vec::new();
-    // Sin agrupar objetos: la firma tiene que quedar a la vista en el archivo.
-    pdf.save_to(&mut file).map_err(|e| format!("No se pudo escribir el PDF: {e}"))?;
-    let (start, end) = seal_range(&mut file)?;
+    if is_signed {
+        changed.extend(pdf.objects.keys().filter(|id| id.0 > known));
+        let mut update = IncrementalDocument::create_from(data.to_vec(), pdf);
+        for id in changed {
+            update.opt_clone_object_to_new_document(id).map_err(error)?;
+        }
+        update.save_to(&mut file).map_err(|e| unwritten(e.to_string()))?;
+    } else {
+        // Sin agrupar objetos: la firma tiene que quedar a la vista en el archivo.
+        pdf.save_to(&mut file).map_err(|e| unwritten(e.to_string()))?;
+    }
+    let added = if is_signed { data.len() } else { 0 };
+    let (start, end) = seal_range(&mut file, added)?;
     let message = message(how, &[&file[..start], &file[end..]])?;
     if message.len() > ROOM {
         return Err("El certificado es demasiado grande para guardarlo en el PDF.".into());
@@ -254,26 +338,67 @@ pub fn sign(data: &[u8], how: &Signing) -> Result<Vec<u8>, String> {
     }
     // Se comprueba como lo haría quien lo reciba, antes de escribir nada.
     let found = signature::embedded(&file);
-    let is_good = |s: &crate::pdfium::RawSignature| {
-        let checked = signature::verify(s, &file);
-        checked.integrity == Integrity::Intact && !checked.extended_later
-    };
-    if found.len() != 1 || !is_good(&found[0]) {
+    let checked: Vec<_> = found.iter().map(|s| signature::verify(s, &file)).collect();
+    let is_good = file.starts_with(&data[..added])
+        && found.len() == before.len() + 1
+        && checked.iter().all(|s| s.integrity == Integrity::Intact)
+        // Solo la nueva llega hasta el final del archivo.
+        && checked.iter().filter(|s| !s.extended_later).count() == 1;
+    if !is_good {
         return Err("La firma no superó la comprobación; no se creó ningún archivo.".into());
     }
     Ok(file)
+}
+
+/// Mira si un documento con firmas admite otra.
+fn check_earlier(pdf: &lopdf::Document, data: &[u8], earlier: &[RawSignature]) -> Result<(), SignError> {
+    if earlier.is_empty() || earlier.iter().any(|s| signature::verify(s, data).integrity != Integrity::Intact) {
+        return Err("Una firma anterior no es válida; no conviene firmar encima.".into());
+    }
+    if certified_level(pdf) == Some(1) {
+        return Err("Quien certificó el documento no permite añadir más firmas.".into());
+    }
+    // Sin saber dónde está el índice anterior no se puede escribir a continuación.
+    if pdf.xref_start == 0 {
+        return Err("El documento está dañado y no se le puede añadir otra firma.".into());
+    }
+    Ok(())
+}
+
+/// Qué cambios permite quien certificó el documento, si alguien lo hizo: 1 es ninguno.
+fn certified_level(pdf: &lopdf::Document) -> Option<i64> {
+    let permits = dict_entry(pdf, pdf.catalog().ok()?, b"Perms")?;
+    let value = dict_entry(pdf, permits, b"DocMDP")?;
+    let list = entry(pdf, value, b"Reference")?.as_array().ok()?;
+    list.iter().find_map(|o| {
+        let rule = follow(pdf, o)?.as_dict().ok()?;
+        if rule.get(b"TransformMethod").and_then(Object::as_name).ok()? != b"DocMDP" {
+            return None;
+        }
+        // Sin nivel escrito vale el 2, que admite firmas.
+        let level = dict_entry(pdf, rule, b"TransformParams").and_then(|p| entry(pdf, p, b"P")?.as_i64().ok());
+        Some(level.unwrap_or(2))
+    })
+}
+
+/// Objeto propio de una entrada, si no está escrita dentro del diccionario.
+fn own_id(pdf: &lopdf::Document, dict: &Dictionary, key: &[u8]) -> Option<ObjectId> {
+    pdf.dereference(dict.get(key).ok()?).ok()?.0
 }
 
 /// Ocupa el sitio de los números del tramo firmado hasta conocerlos.
 const HOLE: i64 = 9_999_999_999;
 
 /// Rellena el tramo firmado. Devuelve dónde empieza y acaba el hueco de la firma, con sus `<` y `>`.
-fn seal_range(file: &mut [u8]) -> Result<(usize, usize), String> {
+///
+/// Busca a partir de `added`: las firmas anteriores también tienen huecos sin usar.
+fn seal_range(file: &mut [u8], added: usize) -> Result<(usize, usize), String> {
     const LOST: &str = "No se encontró el sitio de la firma en el archivo.";
     let mark = HOLE.to_string();
     let first = memchr::memmem::rfind(file, format!("{mark} {mark} {mark}").as_bytes()).ok_or(LOST)?;
     let zeros = vec![b'0'; ROOM * 2];
-    let start = memchr::memmem::find(file, &zeros).filter(|&i| i > 0 && file[i - 1] == b'<').ok_or(LOST)? - 1;
+    let start = memchr::memmem::find(&file[added..], &zeros).map(|i| i + added);
+    let start = start.filter(|&i| i > 0 && file[i - 1] == b'<').ok_or(LOST)? - 1;
     let end = start + ROOM * 2 + 2;
     if file.get(end - 1) != Some(&b'>') {
         return Err(LOST.into());
@@ -295,6 +420,20 @@ fn free_name(pdf: &lopdf::Document) -> String {
     (1..).map(|n| format!("Firma{n}")).find(|n| !used.contains(n)).unwrap_or_default()
 }
 
+/// Zonas de la página que ya tienen un campo, como otra firma.
+fn occupied(pdf: &lopdf::Document, page: ObjectId) -> Vec<[f64; 4]> {
+    let annots = pdf.get_dictionary(page).ok().and_then(|d| entry(pdf, d, b"Annots")?.as_array().ok());
+    annots
+        .into_iter()
+        .flatten()
+        .filter_map(|o| follow(pdf, o)?.as_dict().ok())
+        .filter(|d| d.get(b"Subtype").and_then(Object::as_name).is_ok_and(|n| n == b"Widget"))
+        .filter_map(|d| <[f64; 4]>::try_from(objects::numbers(pdf, entry(pdf, d, b"Rect")?)).ok())
+        .map(|[a, b, c, d]| [a.min(c), b.min(d), a.max(c), b.max(d)])
+        .filter(|r| r[2] > r[0] && r[3] > r[1])
+        .collect()
+}
+
 /// Dibuja la firma visible. Devuelve su sitio en la página y el dibujo.
 fn appearance(
     pdf: &mut lopdf::Document,
@@ -305,6 +444,10 @@ fn appearance(
 ) -> Result<([f64; 4], ObjectId), String> {
     /// Distancia al borde de la hoja.
     const GAP: f64 = 28.0;
+    /// Separación entre dos firmas.
+    const SPACE: f64 = 6.0;
+    const COLUMNS: usize = 8;
+    const ROWS: usize = 40;
     const SIZE: f64 = 7.5;
     let logo = how.emblem.as_ref().map(|e| e.embed(pdf));
     // El texto empieza a la derecha del logo.
@@ -320,10 +463,20 @@ fn appearance(
     let k = ((w - GAP) / mark.0).min((h - GAP) / mark.1).clamp(0.05, 1.0);
     let (mw, mh) = (mark.0 * k, mark.1 * k);
     let gap = GAP.min((w - mw) / 2.0).min((h - mh) / 2.0).max(0.0);
-    let x = if matches!(corner, Corner::TopLeft | Corner::BottomLeft) { gap } else { w - gap - mw };
-    let y = if matches!(corner, Corner::TopLeft | Corner::TopRight) { gap } else { h - gap - mh };
-    let area = objects::from_view(pdf, page, [x / w, y / h, (x + mw) / w, (y + mh) / h])
-        .ok_or("Una página no tiene tamaño.")?;
+    let is_left = matches!(corner, Corner::TopLeft | Corner::BottomLeft);
+    let is_top = matches!(corner, Corner::TopLeft | Corner::TopRight);
+    let place = |column: usize, row: usize| {
+        let (dx, dy) = (gap + column as f64 * (mw + SPACE), gap + row as f64 * (mh + SPACE));
+        let x = if is_left { dx } else { w - dx - mw };
+        let y = if is_top { dy } else { h - dy - mh };
+        let fits = x >= 0.0 && y >= 0.0 && x + mw <= w && y + mh <= h;
+        fits.then(|| objects::from_view(pdf, page, [x / w, y / h, (x + mw) / w, (y + mh) / h])).flatten()
+    };
+    // Si ya hay algo firmado ahí, se apila junto a ello hacia el centro de la hoja.
+    let taken = occupied(pdf, page);
+    let is_free = |a: &[f64; 4]| taken.iter().all(|b| a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1]);
+    let free = (0..COLUMNS).flat_map(|c| (0..ROWS).map(move |r| (c, r))).filter_map(|(c, r)| place(c, r)).find(is_free);
+    let area = free.or_else(|| place(0, 0)).ok_or("Una página no tiene tamaño.")?;
 
     let mut lines = vec![(false, tr("Firmado digitalmente por:").into_owned())];
     let limit = 42;
@@ -410,7 +563,7 @@ fn certificate_id(cert: &Certificate) -> Result<Vec<u8>, String> {
 }
 
 /// Pide a Windows que firme los trozos. Es cuando se escribe el PIN.
-fn message(how: &Signing, parts: &[&[u8]]) -> Result<Vec<u8>, String> {
+fn message(how: &Signing, parts: &[&[u8]]) -> Result<Vec<u8>, SignError> {
     let cert = &how.certificate;
     let mut id = certificate_id(cert)?;
     let mut value = CRYPT_INTEGER_BLOB { cbData: id.len() as u32, pbData: id.as_mut_ptr() };
@@ -461,7 +614,7 @@ fn message(how: &Signing, parts: &[&[u8]]) -> Result<Vec<u8>, String> {
     };
     if !ok {
         // SAFETY: lee el error del hilo.
-        return Err(explained(unsafe { GetLastError() }));
+        return Err(SignError::Key(explained(unsafe { GetLastError() })));
     }
     out.truncate(len as usize);
     Ok(out)
@@ -488,6 +641,9 @@ fn explained(code: u32) -> String {
 }
 
 #[cfg(test)]
+pub use tests::named as test_certificate;
+
+#[cfg(test)]
 mod tests {
     use std::path::Path;
 
@@ -500,8 +656,8 @@ mod tests {
     use crate::signature::{Trust, verify};
     use crate::text::Rect;
 
-    /// Certificado de una entidad de prueba. Se abre solo en memoria: no toca los certificados de este equipo.
-    fn certificate() -> Certificate {
+    /// Certificado de prueba. Se abre solo en memoria: no toca los certificados de este equipo.
+    pub fn named(name: &str) -> Certificate {
         let mut data = include_bytes!("../tests/fixtures/firma-prueba.pfx").to_vec();
         let blob = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_mut_ptr() };
         // SAFETY: datos y contraseña vivos durante la llamada.
@@ -509,7 +665,13 @@ mod tests {
             PFXImportCertStore(&blob, wide("prueba").as_ptr(), PKCS12_NO_PERSIST_KEY | PKCS12_ALWAYS_CNG_KSP)
         });
         assert!(!store.0.is_null(), "se importa");
-        certificates(&store).into_iter().find(|c| c.name().contains("Persona")).expect("está")
+        let all = certificates(&store);
+        let names: Vec<_> = all.iter().map(Certificate::name).collect();
+        all.into_iter().find(|c| c.name().contains(name)).unwrap_or_else(|| panic!("está entre {names:?}"))
+    }
+
+    fn certificate() -> Certificate {
+        named("Persona")
     }
 
     /// Cuarto de la página donde debe quedar.
@@ -532,7 +694,7 @@ mod tests {
                 certificate: certificate(),
                 reason: "Visto bueno (año)".into(),
                 place: "Trujillo".into(),
-                mark: Some((page, corner)),
+                mark: Some((Sheet::At(page), corner)),
                 emblem: (page == 1).then(|| Emblem::plain(80, 64, [220, 0, 0, 255])),
                 owner: 0,
             };
@@ -571,5 +733,68 @@ mod tests {
         };
         let file = sign(&data, &hidden).expect("firma sin marca");
         assert_eq!(signature::embedded(&file).len(), 1);
+    }
+
+    #[test]
+    fn a_second_signature_keeps_the_first() {
+        let _guard = TEST_LOCK.lock();
+        let library = Library::load(&test_dll()).expect("PDFium carga");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/basico.pdf");
+        let plain = std::fs::read(path).expect("se lee");
+        // También con los objetos agrupados y el índice comprimido, como los guardan otros programas.
+        let mut grouped = objects::load(&plain).expect("se lee");
+        let grouped = objects::save(&mut grouped).expect("se guarda");
+        for (round, data) in [plain, grouped].into_iter().enumerate() {
+            let how = |reason: &str, sheet| Signing {
+                certificate: certificate(),
+                reason: reason.into(),
+                place: String::new(),
+                mark: Some((sheet, Corner::BottomRight)),
+                emblem: None,
+                owner: 0,
+            };
+            let first = sign(&data, &how("Primera", Sheet::Last)).expect("firma");
+            let second = sign(&first, &how("Segunda", Sheet::Last)).expect("vuelve a firmar");
+            let third = sign(&second, &how("Tercera", Sheet::At(0))).expect("firma por tercera vez");
+            assert!(third.starts_with(&second) && second.starts_with(&first), "nada de lo anterior cambia");
+            let doc = library.open_bytes(third.clone(), None).expect("se abre");
+            let mut raw = doc.signatures();
+            raw.sort_by_key(|s| s.range[1]);
+            let seen: Vec<_> = raw.iter().map(|s| verify(s, &third)).collect();
+            assert!(seen.iter().all(|s| s.integrity == Integrity::Intact), "{round}: {seen:?}");
+            assert_eq!(seen.iter().map(|s| s.extended_later).filter(|e| *e).count(), 2);
+            // Las dos de la última página no se pisan.
+            let pdf = objects::load(&third).expect("se lee");
+            let pages = objects::pages(&pdf);
+            let areas = occupied(&pdf, *pages.last().expect("hay páginas"));
+            assert_eq!(areas.len(), 2);
+            assert!(
+                areas[0][3] <= areas[1][1] || areas[1][3] <= areas[0][1] || areas[0][2] <= areas[1][0],
+                "{areas:?}"
+            );
+
+            let mut altered = second.clone();
+            let at = memchr::memmem::find(&altered, b"stream").expect("hay contenido");
+            altered[at + 20] ^= 1;
+            assert!(sign(&altered, &how("Otra", Sheet::Last)).is_err(), "no se firma sobre algo alterado");
+        }
+    }
+
+    #[test]
+    fn a_closed_document_takes_no_more_signatures() {
+        let build = |level: Option<i64>| {
+            let mut pdf = lopdf::Document::with_version("1.7");
+            let mut params = dictionary! { "Type" => "TransformParams" };
+            if let Some(level) = level {
+                params.set("P", level);
+            }
+            let rule = dictionary! { "TransformMethod" => "DocMDP", "TransformParams" => params };
+            let value = pdf.add_object(dictionary! { "Reference" => vec![rule.into()] });
+            let root = pdf.add_object(dictionary! { "Perms" => dictionary! { "DocMDP" => value } });
+            pdf.trailer.set("Root", root);
+            certified_level(&pdf)
+        };
+        assert_eq!([build(Some(1)), build(Some(3)), build(None)], [Some(1), Some(3), Some(2)]);
+        assert_eq!(certified_level(&lopdf::Document::new()), None);
     }
 }

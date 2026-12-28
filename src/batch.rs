@@ -12,6 +12,7 @@ use crate::convert::{self, Export, Finished, IMAGE_EXTENSIONS, Job, Progress, ex
 use crate::i18n::tr;
 use crate::office::{self, OFFICE_EXTENSIONS};
 use crate::pdfium::{Document, Library, Purpose, background_turn};
+use crate::sign::{self, SignError, Signing};
 use crate::{ocr, orders, signature};
 
 /// Con menos letras se considera que la página es una imagen.
@@ -132,18 +133,42 @@ pub fn run(tools: &Tools<'_>, folder: &Path, task: Task) -> Result<Finished, Str
         return Err("La carpeta no tiene archivos para esta tarea.".into());
     }
     let label = TASKS.iter().find(|t| discriminant(&t.0) == discriminant(&task)).map_or("", |t| t.1);
+    let library = load(tools)?;
+    each(tools, &files, folder, label, |file, output| one(tools, &library, file, task, output).map_err(Stop::Never))
+}
+
+/// Error de un archivo, y si también impide seguir con los demás.
+enum Stop {
+    Never(String),
+    Here(String),
+}
+
+/// Hace lo mismo con cada archivo. Los resultados van a una carpeta nueva dentro de `folder`, con un resumen.
+fn each(
+    tools: &Tools<'_>,
+    files: &[PathBuf],
+    folder: &Path,
+    label: &str,
+    mut work: impl FnMut(&Path, &Path) -> Result<(), Stop>,
+) -> Result<Finished, String> {
     let label = tr(label);
     let output = free_path(folder, &format!("RustPDF - {label}"), "");
     fs::create_dir(&output).map_err(|e| format!("No se pudo crear la carpeta de resultados: {e}"))?;
-    let library = load(tools)?;
     let (mut summary, mut good, mut tried) = (format!("{label}\r\n\r\n"), 0, 0);
-    for file in &files {
-        if tools.check().is_err() {
+    let mut is_stopped = false;
+    for file in files {
+        if is_stopped || tools.check().is_err() {
             break;
         }
         (tools.report)("Por lotes", tried, files.len());
         tried += 1;
-        let result = one(tools, &library, file, task, &output);
+        let result = work(file, &output).map_err(|e| match e {
+            Stop::Never(text) => text,
+            Stop::Here(text) => {
+                is_stopped = true;
+                text
+            }
+        });
         good += usize::from(result.is_ok());
         let name = file.file_name().unwrap_or_default().to_string_lossy();
         let state = result.map_or_else(|e| format!("ERROR: {}", tr(&e)), |()| tr("Correcto").into_owned());
@@ -155,12 +180,44 @@ pub fn run(tools: &Tools<'_>, folder: &Path, task: Task) -> Result<Finished, Str
         message.push_str(&tr(&format!(", {failed} con error (mira resumen.txt)")));
     }
     if tried < files.len() {
-        message.push_str(&tr(". Cancelado"));
+        message.push_str(&tr(if is_stopped { ". Se detuvo antes de terminar" } else { ". Cancelado" }));
     }
     summary.push_str(&format!("\r\n{message}\r\n"));
     // La marca inicial hace que cualquier editor lea bien las tildes.
     write_file(&output.join("resumen.txt"), format!("\u{FEFF}{summary}").as_bytes())?;
     Ok(Finished { message, path: output })
+}
+
+/// Firma cada archivo con el mismo certificado; el PIN se pide una sola vez. Los originales no se tocan.
+///
+/// # Errors
+///
+/// Si no hay archivos o no se puede crear la carpeta.
+pub fn sign(tools: &Tools<'_>, files: &[PathBuf], how: &Signing) -> Result<Finished, String> {
+    let folder = files.first().and_then(|f| f.parent()).ok_or("No hay archivos que firmar.")?;
+    let library = load(tools)?;
+    each(tools, files, folder, "Firmados", |file, output| {
+        let failed = |e: SignError| match e {
+            SignError::Document(text) => Stop::Never(text),
+            // Un PIN equivocado repetido en cada archivo bloquearía la tarjeta.
+            SignError::Key(text) => Stop::Here(text),
+        };
+        let data = ready_to_sign(&library, file).map_err(Stop::Never)?;
+        let signed = sign::sign(&data, how).map_err(failed)?;
+        let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+        write_file(&free_path(output, &stem, "pdf"), &signed).map_err(Stop::Never)
+    })
+}
+
+/// Contenido que se firma: tal cual si ya tenía firmas, o reescrito por PDFium para que no arrastre daños.
+fn ready_to_sign(library: &Library, file: &Path) -> Result<Vec<u8>, String> {
+    let data = fs::read(file).map_err(|e| format!("No se pudo leer: {e}"))?;
+    let error = |e: crate::pdfium::PdfError| e.to_string();
+    let mut doc = Held::new(|| library.open(file, None).map_err(error))?;
+    if is_signed(&data) || doc.with(|d| !d.signatures().is_empty()) {
+        return Ok(data);
+    }
+    doc.with(|d| d.to_bytes_unlocked()).map_err(error)
 }
 
 pub fn load(tools: &Tools<'_>) -> Result<Library, String> {
@@ -323,6 +380,42 @@ mod tests {
         assert!(run(&tools, &folder, Task::ToPdf).is_err(), "no hay archivos de Office");
         cancel.store(true, Ordering::Relaxed);
         assert!(run(&tools, &folder, Task::Compress(Level::Medium)).expect("termina").message.contains("Cancelado"));
+        fs::remove_dir_all(&folder).expect("se limpia");
+    }
+
+    #[test]
+    fn signs_many_and_stops_when_the_key_fails() {
+        let _guard = TEST_LOCK.lock();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let folder = std::env::temp_dir().join(format!("rustpdf-firmas-{}", std::process::id()));
+        fs::create_dir_all(&folder).expect("se crea");
+        let (dll, cancel) = (test_dll(), AtomicBool::new(false));
+        let tools = Tools { dll: &dll, ocr: Path::new(""), cancel: &cancel, report: &|_, _, _| {} };
+        let how = |certificate| Signing {
+            certificate,
+            reason: "Lote".into(),
+            place: String::new(),
+            mark: Some((sign::Sheet::Last, sign::Corner::BottomLeft)),
+            emblem: None,
+            owner: 0,
+        };
+        let names = ["basico.pdf", "clave.pdf", "firmado.pdf"];
+        for name in &names[..2] {
+            fs::copy(root.join("tests/fixtures").join(name), folder.join(name)).expect("se copia");
+        }
+        let good = how(sign::test_certificate("Persona"));
+        let data = ready_to_sign(&load(&tools).expect("carga"), &folder.join("basico.pdf")).expect("se lee");
+        fs::write(folder.join("firmado.pdf"), sign::sign(&data, &good).expect("firma")).expect("se escribe");
+        let files: Vec<PathBuf> = names.iter().map(|n| folder.join(n)).collect();
+        let done = sign(&tools, &files, &good).expect("termina");
+        assert!(done.message.starts_with("2 de 3 archivos listos, 1 con error"), "{}", done.message);
+        let count = |name: &str| signature::embedded(&fs::read(done.path.join(name)).expect("existe")).len();
+        assert_eq!((count("basico.pdf"), count("firmado.pdf")), (1, 2));
+        // El de la entidad no trae su clave: no se insiste con los demás archivos.
+        let done = sign(&tools, &files, &how(sign::test_certificate("Entidad"))).expect("termina");
+        assert!(done.message.contains("Se detuvo"), "{}", done.message);
+        let summary = fs::read_to_string(done.path.join("resumen.txt")).expect("existe");
+        assert_eq!(summary.matches("ERROR").count(), 1, "{summary}");
         fs::remove_dir_all(&folder).expect("se limpia");
     }
 }

@@ -10,6 +10,17 @@ pub(super) const CHAT_W: i32 = 348;
 const HEAD: i32 = 48;
 /// Botón de resumir, campo de texto y advertencia.
 const FOOT: i32 = 146;
+/// Preguntas que se proponen al empezar.
+const PROPOSED: [&str; 5] = [
+    "Resume este oficio en cinco líneas",
+    "¿Quién lo envía y a quién va dirigido?",
+    "¿Qué se solicita o se ordena?",
+    "¿Qué plazos y fechas menciona?",
+    "¿Qué montos menciona y por qué conceptos?",
+];
+/// Preguntas guardadas que se muestran en un chat vacío; las demás están en su cuadro.
+const MAX_SHOWN: usize = 6;
+const HINT: &str = "Pregunta algo sobre el documento, por ejemplo «¿Cuál es el plazo de entrega?», o pide un resumen.";
 /// Páginas citadas que se muestran como botones.
 const MAX_CITED: usize = 5;
 
@@ -127,6 +138,17 @@ impl App {
             hots.push(Hot { rect: rect(left, y + self.px(4), width, self.px(36)), item: Item::ChatImport });
             return None;
         }
+        if self.chat.messages.is_empty() {
+            let (left, width) = (list.left + self.px(16), list.right - list.left - self.px(32));
+            let mut y = list.top + self.px(34) + text_height(self.fonts.text, HINT, width - self.px(8));
+            for i in 0..self.questions().len().min(MAX_SHOWN) {
+                let r = rect(left, y, width, self.px(32));
+                if r.bottom <= list.bottom {
+                    hots.push(Hot { rect: r, item: Item::ChatSaved(i) });
+                }
+                y += self.px(38);
+            }
+        }
         for (i, (m, r)) in self.chat.messages.iter().zip(self.bubbles(list).0).enumerate() {
             if m.is_mine || m.is_error || m.text.is_empty() {
                 continue;
@@ -153,6 +175,11 @@ impl App {
             if self.chat.is_asking { ("Detener", Item::ChatStop) } else { ("Resumir el documento", Item::ChatSummary) };
         let width = text_width(self.fonts.text, label) + self.px(46);
         hots.push(Hot { rect: rect(left, foot.top + self.px(6), width, self.px(30)), item });
+        if !self.chat.is_asking {
+            let x = left + width + self.px(6);
+            let width = (text_width(self.fonts.text, "Preguntas") + self.px(46)).min(right - x);
+            hots.push(Hot { rect: rect(x, foot.top + self.px(6), width, self.px(30)), item: Item::ChatQuestions });
+        }
         let field = self.ask_box();
         if !self.chat.is_asking {
             let size = self.px(34);
@@ -181,6 +208,24 @@ impl App {
         if !text.is_empty() && self.consult(Some(text)) {
             self.put(self.controls.ask, "");
         }
+    }
+
+    /// Preguntas guardadas o, si nunca se cambiaron, las que propone el programa.
+    pub(super) fn questions(&self) -> Vec<String> {
+        let own = self.settings.borrow().questions.clone();
+        own.unwrap_or_else(|| PROPOSED.iter().map(|q| crate::i18n::tr(q).into_owned()).collect())
+    }
+
+    /// Hace una pregunta guardada.
+    pub(super) fn ask_saved(&mut self, at: usize) {
+        if let Some(text) = self.questions().get(at) {
+            self.consult(Some(text.clone()));
+        }
+    }
+
+    /// Lo escrito en el campo del asistente, para poder guardarlo.
+    pub(super) fn draft_question(&self) -> String {
+        if self.is_shown { get_text(self.controls.ask).trim().replace("\r\n", " ") } else { String::new() }
     }
 
     /// Pregunta algo o, sin texto, pide un resumen. Devuelve si se envió.
@@ -257,6 +302,8 @@ impl App {
             Item::ChatSummary => {
                 self.consult(None);
             }
+            Item::ChatSaved(i) => self.ask_saved(i),
+            Item::ChatQuestions => self.open_form(FormKind::Questions),
             Item::ChatCopy(i) => {
                 self.tell("Respuesta copiada");
                 return self.chat.messages.get(i).map(|m| Action::Copy(m.text.replace('\n', "\r\n")));
@@ -284,6 +331,8 @@ impl App {
             Item::ChatSend => "Enviar la pregunta".into(),
             Item::ChatStop => "Detener".into(),
             Item::ChatSummary => "Resumir el documento".into(),
+            Item::ChatQuestions => "Preguntas guardadas".into(),
+            Item::ChatSaved(i) => self.questions().get(i).cloned().unwrap_or_default(),
             Item::ChatCopy(_) => "Copiar la respuesta".into(),
             Item::ChatPage(_, page) => format!("Ir a la página {}", page + 1),
             Item::ChatModel(i) => MODELS
@@ -347,9 +396,7 @@ impl App {
         let t = &self.theme;
         if self.chat.messages.is_empty() {
             let r = inset(list, self.px(20));
-            let text =
-                "Pregunta algo sobre el documento, por ejemplo «¿Cuál es el plazo de entrega?», o pide un resumen.";
-            c.text(self.fonts.text, text, r, t.muted, Align::Wrap);
+            c.text(self.fonts.text, HINT, r, t.muted, Align::Wrap);
         }
         for (m, r) in self.chat.messages.iter().zip(self.bubbles(list).0) {
             if r.bottom < list.top || r.top > list.bottom {
@@ -389,6 +436,14 @@ impl App {
             Item::ChatCopy(_) => icon("\u{E8C8}"),
             Item::ChatStop => chip("\u{E71A}", "Detener"),
             Item::ChatSummary => chip("\u{E8FD}", "Resumir el documento"),
+            Item::ChatQuestions => chip("\u{E734}", "Preguntas"),
+            Item::ChatSaved(i) => {
+                c.round(r, self.px(10), Some(if hovered { t.hover } else { t.raised }), Some(t.border));
+                if let Some(text) = self.questions().get(i) {
+                    let inner = RECT { left: r.left + self.px(10), right: r.right - self.px(10), ..r };
+                    c.plain(self.fonts.text, text, inner, t.text, Align::Left);
+                }
+            }
             Item::ChatSend => {
                 c.round(r, self.px(10), Some(if hovered { mix(t.accent, t.text, 40) } else { t.accent }), None);
                 c.text(self.fonts.icons, "\u{E724}", r, t.on_accent, Align::Center);

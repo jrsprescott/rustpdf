@@ -29,7 +29,7 @@ const fn file(language: &'static str, name: &'static str, size: u64, sha256: &'s
     File { language, name, size, sha256 }
 }
 
-/// Copia propia de los modelos: Mozilla pide que otros programas no usen sus servidores.
+/// Copia propia de los modelos, para no depender de los servidores de Mozilla ni cargarlos.
 const SOURCE: &str = "https://github.com/jrsprescott/rustpdf/releases/download/traduccion-1";
 
 static FILES: [File; 25] = [
@@ -242,6 +242,45 @@ fn quieter(text: &str) -> (String, bool) {
     (out, all)
 }
 
+/// Traduce un texto suelto, como una selección, párrafo a párrafo.
+///
+/// # Errors
+///
+/// Si se cancela o falta descargar un idioma.
+pub fn text(tools: &Tools<'_>, text: &str, from: &str, to: &str) -> Result<String, String> {
+    (tools.report)("Traduciendo", 0, 0);
+    let translator = Translator::open(from, to)?;
+    Ok(translator.translate(&paragraphs(text), &|| tools.check())?.join("\r\n"))
+}
+
+/// Junta las líneas de un mismo párrafo: el salto lo puso el ancho de la hoja, no quien escribió.
+fn paragraphs(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    // La línea anterior estaba llena, así que la frase puede seguir.
+    let mut goes_on = false;
+    let longest = text.lines().map(|l| l.trim().chars().count()).max().unwrap_or(0);
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() {
+            goes_on = false;
+            continue;
+        }
+        match out.last_mut().filter(|_| goes_on) {
+            Some(last) => match last.strip_suffix('-').filter(|w| w.ends_with(char::is_alphabetic)) {
+                // Palabra partida al final de la línea.
+                Some(cut) if line.starts_with(char::is_lowercase) => *last = format!("{cut}{line}"),
+                _ => {
+                    last.push(' ');
+                    last.push_str(line);
+                }
+            },
+            None => out.push(line.to_owned()),
+        }
+        let is_full = line.chars().count() * 10 >= longest * 7;
+        goes_on = is_full || !line.ends_with(['.', ':', '!', '?']);
+    }
+    out
+}
+
 /// Traduce un documento entero y lo devuelve como un archivo de Word.
 ///
 /// # Errors
@@ -345,6 +384,13 @@ mod tests {
         let long = format!("{}, y sigue", "palabra ".repeat(60).trim_end());
         assert_eq!(sentences(&long).len(), 2);
         assert!(sentences("  ").is_empty());
+    }
+
+    #[test]
+    fn lines_of_a_paragraph_are_joined() {
+        let text = "El hospital aprobó el infor-\r\nme de este año y lo envió.\r\nFin.\r\n\r\nOtro párrafo";
+        assert_eq!(paragraphs(text), ["El hospital aprobó el informe de este año y lo envió. Fin.", "Otro párrafo"]);
+        assert!(paragraphs(" \r\n ").is_empty());
     }
 
     #[test]

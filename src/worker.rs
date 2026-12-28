@@ -17,7 +17,7 @@ use crate::compress::LEVELS;
 use crate::convert::{self, Export, Finished, Job, Progress, Temporary};
 use crate::details::Details;
 use crate::dossier::Dossier;
-use crate::orders::{self, Ask, Copy, Order, Outcome};
+use crate::orders::{self, Ask, Copy, Make, Order, Outcome};
 use crate::pdfium::{
     self, AnnotInfo, Document, Edit, Library, LineInfo, Link, OcrWord, PdfError, Purpose, RawSignature, Region, Target,
 };
@@ -124,12 +124,16 @@ pub enum Event {
     Revocation(usize, Revocation),
     /// Comentarios de todo el documento.
     Comments(Vec<crate::comments::Comment>),
+    /// Resultado de revisar la numeración.
+    Numbering(crate::numbering::Report),
     /// Cuántas veces aparecía un texto y cuántas se cambió.
     Replaced(usize, usize),
     /// Avance de la lectura en voz alta con ese número.
     Spoken(u32, Result<crate::voice::Spoken, String>),
     /// Terminó la descarga de los idiomas para traducir del primero al segundo.
     Translation(Result<(&'static str, &'static str), String>),
+    /// Traducción de un texto suelto.
+    Translated(Result<String, String>),
     /// Terminó un cambio pedido, saliera bien o mal.
     Settled,
     /// Tamaño aproximado con cada nivel de compresión.
@@ -415,6 +419,16 @@ impl Worker {
 
     pub fn batch(&self, folder: PathBuf, task: batch::Task) {
         self.aside(move |tools| batch::run(tools, &folder, task));
+    }
+
+    /// Firma varios archivos seguidos con el mismo certificado.
+    pub fn sign_all(&self, files: Vec<PathBuf>, how: Box<crate::sign::Signing>) {
+        self.aside(move |tools| batch::sign(tools, &files, &how));
+    }
+
+    /// Traduce un texto suelto, con los idiomas ya descargados.
+    pub fn translate(&self, text: String, from: &'static str, to: &'static str) {
+        self.aside_with(move |tools| Event::Translated(crate::translate::text(tools, &text, from, to)));
     }
 
     /// Vigila una carpeta. No cuenta como trabajo en curso: puede durar horas.
@@ -1280,7 +1294,12 @@ fn start_order(
 ) -> Result<(), String> {
     let session = session.ok_or("Abre primero un documento.")?;
     session.end_filling();
-    let data = session.doc()?.to_bytes_unlocked().map_err(|e| e.to_string())?;
+    let data = if session.locked && matches!(order, Order::Make(Make::Signed(_), _)) {
+        // Las firmas que ya tiene solo valen con el archivo tal cual.
+        fs::read(&session.path).map_err(|e| format!("No se pudo leer el documento: {e}"))?
+    } else {
+        session.doc()?.to_bytes_unlocked().map_err(|e| e.to_string())?
+    };
     let size = fs::metadata(&session.path).map_or(data.len() as u64, |m| m.len());
     let (copy, version) =
         (Copy { data, password: session.password.clone(), is_signed: session.locked, size }, session.version);
@@ -1312,6 +1331,7 @@ fn start_order(
             Ok(Outcome::Details(ask, details)) => Some(Event::Details(ask, details)),
             Ok(Outcome::Threats(found)) => Some(Event::Threats(found, true)),
             Ok(Outcome::Comments(found)) => Some(Event::Comments(found)),
+            Ok(Outcome::Numbering(report)) => Some(Event::Numbering(report)),
             Ok(Outcome::Estimates(sizes)) => Some(Event::Estimates(Ok(sizes))),
             Err(e) if is_estimate => Some(Event::Estimates(Err(e))),
             Err(e) => Some(Event::Finished(Err(e))),

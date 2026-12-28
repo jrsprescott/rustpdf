@@ -272,6 +272,8 @@ impl App {
             | Item::ChatSend
             | Item::ChatStop
             | Item::ChatSummary
+            | Item::ChatQuestions
+            | Item::ChatSaved(_)
             | Item::ChatCopy(_)
             | Item::ChatPage(..)
             | Item::ChatModel(_)

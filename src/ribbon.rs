@@ -104,6 +104,14 @@ pub enum Cmd {
     Translate,
     /// Firmar una copia con un certificado.
     SignDigital,
+    /// Firmar varios archivos seguidos.
+    SignMany,
+    /// Crear los marcadores a partir de los títulos.
+    AutoBookmarks,
+    /// Buscar páginas faltantes o desordenadas por su número.
+    CheckNumbers,
+    /// Buscar una función del programa.
+    Functions,
     RedactHits,
     RedactPersonal,
     RedactClear,
@@ -170,6 +178,8 @@ impl Cmd {
                 | Self::FindInFolder
                 | Self::Watch
                 | Self::Batch
+                | Self::SignMany
+                | Self::Functions
                 | Self::OcrLanguages
                 | Self::Language
                 | Self::Updates
@@ -198,6 +208,7 @@ impl Cmd {
             | Self::AddBookmark
             | Self::RenameBookmark
             | Self::RemoveBookmark
+            | Self::AutoBookmarks
             | Self::HiddenData
             | Self::Folio
             | Self::Seal
@@ -321,6 +332,7 @@ pub static QUICK: [Button; 5] = [
     button(Cmd::Redo, "\u{E7A6}", "", "Rehacer (Ctrl+Y)"),
 ];
 pub static THEME: Button = button(Cmd::Theme, "\u{E793}", "", "Cambiar entre tema claro y oscuro");
+pub static FUNCTIONS: Button = button(Cmd::Functions, "\u{EA80}", "", "Buscar una función del programa (Ctrl+K)");
 pub static LANGUAGE: Button = button(Cmd::Language, "\u{E774}", "", "Idioma del programa · Language");
 pub static HITS: [Button; 2] = [
     button(Cmd::PrevHit, "\u{E70E}", "", "Coincidencia anterior (Mayús+F3)"),
@@ -436,7 +448,7 @@ static CONVERT: [Cell; 18] = [
     ),
     glyph(Cmd::ToImages, "\u{E8B9}", "PDF a JPG", "Crear una imagen por página"),
     glyph(Cmd::ToText, "\u{E8A5}", "PDF a texto", "Guardar solo el texto"),
-    glyph(Cmd::Translate, "\u{F2B7}", "Traducir", "Crear una copia en otro idioma, sin enviar nada a Internet"),
+    glyph(Cmd::Translate, "\u{F2B7}", "Traducir", "Traducir la selección o todo el documento, sin enviarlo a Internet"),
     Cell::Separator,
     cell(Cmd::FromOffice(Kind::Word), Icon::Badge("W", WORD), "Word a PDF", "Convertir documentos de Word a PDF"),
     cell(Cmd::FromOffice(Kind::Excel), Icon::Badge("X", EXCEL), "Excel a PDF", "Convertir libros de Excel a PDF"),
@@ -468,14 +480,16 @@ static SCANS: [Cell; 9] = [
     glyph(Cmd::Watch, "\u{E890}", "Vigilar carpeta", "Procesar lo que llegue a una carpeta; otra pulsación lo detiene"),
 ];
 
-static DOSSIER: [Cell; 14] = [
+static DOSSIER: [Cell; 16] = [
     glyph(Cmd::Dossier, "\u{E8F1}", "Armar expediente", "Unir archivos con carátula, índice y folios"),
     glyph(Cmd::Merge, "\u{EA3C}", "Fusionar", "Unir varios archivos en un PDF"),
     glyph(Cmd::Folio, "\u{E9D5}", "Foliar", "Numerar las hojas del documento"),
+    glyph(Cmd::CheckNumbers, "\u{E9D9}", "Revisar folios", "Buscar páginas faltantes, repetidas o fuera de su sitio"),
     Cell::Separator,
     glyph(Cmd::AddBookmark, "\u{E8A4}", "Marcador", "Añadir un marcador a la página actual"),
     glyph(Cmd::RenameBookmark, "\u{E8AC}", "Renombrar", "Cambiar el nombre del marcador elegido en el índice"),
     glyph(Cmd::RemoveBookmark, "\u{E74D}", "Quitar", "Quitar el marcador elegido en el índice"),
+    glyph(Cmd::AutoBookmarks, "\u{E8FD}", "Crear índice", "Crear los marcadores a partir de los títulos del documento"),
     Cell::Separator,
     glyph(Cmd::Properties, "\u{E946}", "Propiedades", "Ver y cambiar título, autor y asunto"),
     glyph(Cmd::Attachments, "\u{E723}", "Adjuntos", "Ver, guardar, quitar o agregar archivos adjuntos"),
@@ -485,7 +499,7 @@ static DOSSIER: [Cell; 14] = [
     glyph(Cmd::Audit, "\u{E776}", "Accesibilidad", "Informe de lo que impide leerlo con un lector de pantalla"),
 ];
 
-static PROTECT: [Cell; 12] = [
+static PROTECT: [Cell; 13] = [
     tool(Tool::Redact, "\u{E7E6}", "Marcar zona", "Arrastra sobre lo que quieras borrar para siempre"),
     glyph(Cmd::RedactHits, "\u{E721}", "Marcar búsqueda", "Marcar todas las coincidencias del buscador"),
     glyph(Cmd::RedactPersonal, "\u{E77B}", "Datos personales", "Marcar posibles DNI, celulares y correos"),
@@ -496,6 +510,7 @@ static PROTECT: [Cell; 12] = [
     glyph(Cmd::Unlock, "\u{E785}", "Quitar contraseña", "Crear una copia sin contraseña"),
     Cell::Separator,
     glyph(Cmd::SignDigital, "\u{EB95}", "Firma digital", "Firmar una copia con tu certificado o DNI electrónico"),
+    glyph(Cmd::SignMany, "\u{E762}", "Firmar varios", "Firmar de una vez varios PDF con el mismo certificado"),
     Cell::Separator,
     glyph(Cmd::Review, "\u{EA18}", "Revisar seguridad", "Buscar programas, enlaces engañosos y otros peligros"),
 ];

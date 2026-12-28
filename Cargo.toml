@@ -3,7 +3,7 @@ members = ["vista"]
 
 [package]
 name = "rustpdf"
-version = "1.5.0"
+version = "1.6.0"
 edition = "2024"
 description = "Lector y editor de PDF ligero para Windows"
 license = "MIT"
