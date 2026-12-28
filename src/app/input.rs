@@ -8,6 +8,7 @@ use super::*;
 use crate::dossier::Bookmark;
 use crate::gfx::contains;
 use crate::languages::{self, LANGUAGES};
+use crate::measure::Scale;
 use crate::pdfium::{LinkTarget, Markup};
 use crate::text::unrotate_point;
 
@@ -55,6 +56,7 @@ impl App {
             Cmd::SignDraw | Cmd::SignImage | Cmd::InsertImage => false,
             Cmd::Columns(n) => self.layout.columns() == n,
             Cmd::Tint(t) => self.tint == t,
+            Cmd::ReadAloud => self.narration.is_some(),
             Cmd::AutoScroll => self.auto_scroll,
             Cmd::FitWidth => self.is_ready() && self.fit == Fit::Width,
             Cmd::FitPage => self.is_ready() && self.fit == Fit::Page,
@@ -119,6 +121,19 @@ impl App {
                     Tool::Markup(_) if self.selection.is_some() => self.mark_selection(),
                     Tool::EditText => self.tell("Haz clic en la línea que quieras cambiar. Intro aplica y Esc cancela"),
                     Tool::Redact => self.tell("Arrastra sobre lo que quieras tapar. Un clic en una marca la quita"),
+                    Tool::Link => {
+                        self.tell("Arrastra sobre lo que será el enlace. Haz clic en uno para cambiarlo o quitarlo")
+                    }
+                    Tool::Distance | Tool::Area => {
+                        let scale = self.scale_used();
+                        let unit = crate::measure::UNITS[scale.unit].0;
+                        let how = if tool == Tool::Distance {
+                            "Arrastra de un punto a otro"
+                        } else {
+                            "Marca las esquinas y termina con doble clic o Intro"
+                        };
+                        self.tell(&format!("{how}. Escala 1:{}, en {unit}", scale.ratio));
+                    }
                     Tool::Callout => self.tell("Arrastra desde lo que quieres señalar hasta donde irá el texto"),
                     _ => {}
                 }
@@ -130,6 +145,10 @@ impl App {
             Cmd::Folio => self.open_form(FormKind::Folio),
             Cmd::Seal => self.open_form(FormKind::Seal),
             Cmd::Assistant => self.toggle_chat(),
+            Cmd::Band => self.open_form(FormKind::Band),
+            Cmd::Replace => self.open_form(FormKind::Replace),
+            Cmd::Scale => self.open_form(FormKind::Scale),
+            Cmd::ReadAloud => self.toggle_narration(),
             Cmd::Language => self.open_form(FormKind::Language),
             Cmd::Updates => self.ask_update(),
             Cmd::RedactHits => self.mark_hits(),
@@ -191,6 +210,9 @@ impl App {
                         | Cmd::Attachments
                         | Cmd::HiddenData
                         | Cmd::Review
+                        | Cmd::Comments
+                        | Cmd::Translate
+                        | Cmd::SignDigital
                         | Cmd::OcrLanguages
                         | Cmd::FromOffice(_)
                         | Cmd::FromImages
@@ -233,6 +255,13 @@ impl App {
             Cmd::Properties => self.worker.order(Order::Details(Ask::Properties)),
             Cmd::Attachments => self.worker.order(Order::Details(Ask::Attachments)),
             Cmd::Review => self.worker.order(Order::Review),
+            Cmd::Comments => self.worker.order(Order::Comments),
+            Cmd::Translate => self.ask_translation(),
+            Cmd::SignDigital if self.locked => self.warn("Este documento ya tiene una firma digital"),
+            Cmd::SignDigital if self.has_password => {
+                self.warn("Quita antes la contraseña con «Quitar contraseña»: cifrar el archivo rompería la firma");
+            }
+            Cmd::SignDigital => return Some(Action::ChooseCertificate),
             Cmd::OcrLanguages => {
                 let missing = LANGUAGES.iter().map(|l| if languages::is_installed(l.code) { 0 } else { l.size });
                 self.open_form(FormKind::OcrLanguages { missing: missing.collect() });
@@ -329,7 +358,11 @@ impl App {
             self.set_auto_scroll(false);
         } else if self.toast.take().is_some() {
             self.place();
-        } else if self.picked.take().is_some() || self.selection.take().is_some() {
+        } else if self.outline_drawn.take().is_some()
+            || self.stop_narration()
+            || self.picked.take().is_some()
+            || self.selection.take().is_some()
+        {
         } else if self.chat.is_asking {
             self.worker.cancel();
             self.progress = Some("Cancelando…".into());
@@ -389,7 +422,7 @@ impl App {
     /// Teclas de desplazamiento y de formularios. Devuelve `true` si se usó.
     pub fn key(&mut self, key: u16) -> bool {
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-            VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RIGHT, VK_SPACE, VK_UP,
+            VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP,
         };
         if let Some(page) = self.form {
             if matches!(key, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_HOME | VK_END | VK_DELETE) {
@@ -410,6 +443,7 @@ impl App {
             VK_SPACE => self.scroll_page(if is_down(VK_SHIFT) { -1.0 } else { 1.0 }),
             VK_HOME => self.scroll_ends(false),
             VK_END => self.scroll_ends(true),
+            VK_RETURN if self.outline_drawn.is_some() => self.finish_area(),
             _ => return false,
         }
         true
@@ -743,7 +777,23 @@ impl App {
             Tool::Note => self.open_prompt(Prompt::Note { page, at }, "Nota nueva", ""),
             Tool::TextBox => self.start_inline(page, at, self.text_size, InlineKind::New { arrow_to: None }, ""),
             Tool::Pen => self.drag = Drag::Stroke { page, points: vec![at] },
-            Tool::Rectangle | Tool::Ellipse | Tool::Line | Tool::Arrow | Tool::Callout => {
+            Tool::Link => {
+                let links = self.pages.get(&page).map(|p| p.links.as_slice()).unwrap_or_default();
+                match links.iter().rev().find(|l| l.rect.contains(at.0, at.1)).cloned() {
+                    Some(link) => self.ask_link(page, link.rect, Some(link.target)),
+                    None => self.drag = Drag::Shape { page, from: at, to: at },
+                }
+            }
+            Tool::Area => match &mut self.outline_drawn {
+                Some((p, points, to)) if *p == page => {
+                    *to = at;
+                    if points.last() != Some(&at) {
+                        points.push(at);
+                    }
+                }
+                _ => self.outline_drawn = Some((page, vec![at], at)),
+            },
+            Tool::Rectangle | Tool::Ellipse | Tool::Line | Tool::Arrow | Tool::Callout | Tool::Distance => {
                 self.drag = Drag::Shape { page, from: at, to: at };
             }
             Tool::Redact => {
@@ -882,6 +932,10 @@ impl App {
             self.open_prompt(Prompt::EditNote { page, annot }, "Editar nota", &text);
             return None;
         }
+        if self.tool == Tool::Area && self.outline_drawn.is_some() {
+            self.finish_area();
+            return None;
+        }
         if !matches!(self.tool, Tool::Select | Tool::Markup(_)) {
             return self.mouse_down(x, y);
         }
@@ -907,6 +961,13 @@ impl App {
         let area = self.area();
         match std::mem::replace(&mut self.drag, Drag::None) {
             Drag::None => {
+                if let Some(page) = self.outline_drawn.as_ref().map(|o| o.0) {
+                    let to = self.point_in(page, x, y);
+                    if let Some(drawn) = &mut self.outline_drawn {
+                        drawn.2 = to;
+                    }
+                    self.redraw();
+                }
                 let hover = self.item_at(x, y);
                 let note = if hover.is_none() && self.modal.is_none() { self.note_at(x, y) } else { None };
                 let note = note.filter(|(_, n)| !n.contents.is_empty()).map(|(_, n)| n.contents.clone());
@@ -1007,6 +1068,18 @@ impl App {
                 self.add_marks([(page, rect)]);
                 return;
             }
+            Tool::Link => {
+                self.ask_link(page, rect, None);
+                return;
+            }
+            Tool::Distance => Edit::Measure {
+                page,
+                strokes: dimension(from, to, self.aspect(page)),
+                label: self.scale_used().distance(from, to, self.paper(page)),
+                at: ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0),
+                color,
+                width,
+            },
             Tool::Rectangle => Edit::Shape { page, kind: crate::pdfium::Shape::Rectangle, rect, color, width },
             Tool::Ellipse => Edit::Shape { page, kind: crate::pdfium::Shape::Ellipse, rect, color, width },
             Tool::Arrow => Edit::Ink { page, strokes: arrow(from, to, self.aspect(page)), color, width },
@@ -1017,6 +1090,36 @@ impl App {
             _ => Edit::Ink { page, strokes: vec![vec![from, to]], color, width },
         };
         self.worker.edit(edit);
+    }
+
+    /// Cierra el área marcada y escribe su medida.
+    fn finish_area(&mut self) {
+        let Some((page, points, _)) = self.outline_drawn.take() else { return };
+        self.redraw();
+        if points.len() < 3 {
+            self.warn("Un área necesita al menos tres esquinas");
+            return;
+        }
+        let label = self.scale_used().area(&points, self.paper(page));
+        let at = crate::measure::center(&points);
+        let closed = points.iter().chain(points.first()).copied().collect();
+        self.worker.edit(Edit::Measure {
+            page,
+            strokes: vec![closed],
+            label,
+            at,
+            color: self.color,
+            width: self.width,
+        });
+    }
+
+    pub(super) fn scale_used(&self) -> Scale {
+        self.settings.borrow().scale.unwrap_or_default()
+    }
+
+    /// Tamaño de una página en puntos.
+    pub(super) fn paper(&self, page: usize) -> (f64, f64) {
+        self.layout.sizes().get(page).map_or((1.0, 1.0), |s| (s.0.into(), s.1.into()))
     }
 
     pub fn wheel(&mut self, notches: f64, at: (i32, i32), zoom: bool, sideways: bool) {
@@ -1097,7 +1200,7 @@ impl App {
 
     // ---- Selección ----
 
-    fn selected_text(&self) -> Option<String> {
+    pub(super) fn selected_text(&self) -> Option<String> {
         let (a, b) = self.selection?;
         let (a, b) = (a.min(b), a.max(b));
         let parts: Vec<String> = (a.0..=b.0)

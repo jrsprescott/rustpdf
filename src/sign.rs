@@ -1,0 +1,575 @@
+//! Firma digital de una copia del documento con un certificado de Windows, sea de archivo o de tarjeta como el DNIe.
+//!
+//! La clave nunca pasa por aquí: la usa Windows, que pide el PIN cuando hace falta.
+
+use std::ffi::c_void;
+use std::{fmt, ptr};
+
+use lopdf::{Dictionary, Object, ObjectId, StringFormat, dictionary, text_string};
+use windows_sys::Win32::Foundation::{ERROR_CANCELLED, FILETIME, GetLastError, HWND};
+use windows_sys::Win32::Security::Cryptography::UI::CryptUIDlgSelectCertificateFromStore;
+use windows_sys::Win32::Security::Cryptography::{
+    CERT_CONTEXT, CERT_KEY_PROV_INFO_PROP_ID, CERT_STORE_ADD_ALWAYS, CERT_STORE_PROV_MEMORY,
+    CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG, CRYPT_ACQUIRE_CACHE_FLAG, CRYPT_ACQUIRE_WINDOW_HANDLE_FLAG, CRYPT_ATTRIBUTE,
+    CRYPT_INTEGER_BLOB, CRYPT_SIGN_MESSAGE_PARA, CertAddCertificateLinkToStore, CertCloseStore,
+    CertDuplicateCertificateContext, CertEnumCertificatesInStore, CertFreeCertificateContext,
+    CertGetCertificateContextProperty, CertOpenStore, CertOpenSystemStoreW, CertVerifyTimeValidity,
+    CryptAcquireCertificatePrivateKey, CryptSignMessage, HCERTSTORE, PKCS_7_ASN_ENCODING, X509_ASN_ENCODING,
+};
+
+use crate::crypt::Sha256;
+use crate::dossier::wrap;
+use crate::emblem::Emblem;
+use crate::i18n::tr;
+use crate::objects::{self, dict_entry, entry, follow};
+use crate::signature::{self, Integrity};
+use crate::{log, wide};
+
+/// Certificado abierto. Windows cuenta sus usos, así que se puede compartir entre hilos.
+pub struct Certificate(*const CERT_CONTEXT);
+
+// SAFETY: un contexto de certificado es inmutable y su contador de usos es atómico.
+unsafe impl Send for Certificate {}
+// SAFETY: igual que arriba.
+unsafe impl Sync for Certificate {}
+
+impl Clone for Certificate {
+    fn clone(&self) -> Self {
+        // SAFETY: certificado vivo; se libera cada copia una vez.
+        Self(unsafe { CertDuplicateCertificateContext(self.0) })
+    }
+}
+
+impl Drop for Certificate {
+    fn drop(&mut self) {
+        // SAFETY: certificado propio, que se libera una vez.
+        unsafe { CertFreeCertificateContext(self.0) };
+    }
+}
+
+impl PartialEq for Certificate {
+    fn eq(&self, other: &Self) -> bool {
+        self.encoded() == other.encoded()
+    }
+}
+
+impl Eq for Certificate {}
+
+impl fmt::Debug for Certificate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Sin el nombre: es un dato personal y podría acabar en el registro.
+        f.write_str("Certificate(…)")
+    }
+}
+
+impl Certificate {
+    /// # Safety
+    /// `cert` debe ser un certificado abierto.
+    pub unsafe fn copy(cert: *const CERT_CONTEXT) -> Self {
+        // SAFETY: lo garantiza quien llama.
+        Self(unsafe { CertDuplicateCertificateContext(cert) })
+    }
+
+    /// Nombre de la persona o entidad.
+    pub fn name(&self) -> String {
+        // SAFETY: certificado vivo.
+        unsafe { signature::name(self.0, 0) }
+    }
+
+    fn encoded(&self) -> &[u8] {
+        // SAFETY: Windows mantiene el certificado codificado mientras el contexto vive.
+        unsafe { std::slice::from_raw_parts((*self.0).pbCertEncoded, (*self.0).cbCertEncoded as usize) }
+    }
+
+    /// Está vigente, sirve para firmar y tiene su clave privada en este equipo o en una tarjeta.
+    fn is_usable(&self) -> bool {
+        let mut len = 0;
+        // SAFETY: certificado vivo; con el búfer nulo solo se consulta el tamaño.
+        unsafe {
+            CertGetCertificateContextProperty(self.0, CERT_KEY_PROV_INFO_PROP_ID, ptr::null_mut(), &mut len) != 0
+                && CertVerifyTimeValidity(ptr::null::<FILETIME>(), (*self.0).pCertInfo) == 0
+                && signature::is_for_signing(self.0)
+        }
+    }
+}
+
+struct Store(HCERTSTORE);
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        // SAFETY: almacén propio; los certificados copiados de él siguen vivos.
+        unsafe { CertCloseStore(self.0, 0) };
+    }
+}
+
+fn certificates(store: &Store) -> Vec<Certificate> {
+    let mut out = Vec::new();
+    let mut cert: *mut CERT_CONTEXT = ptr::null_mut();
+    loop {
+        // SAFETY: almacén abierto; la enumeración libera el anterior, así que se guarda una copia.
+        cert = unsafe { CertEnumCertificatesInStore(store.0, cert) };
+        if cert.is_null() {
+            return out;
+        }
+        // SAFETY: certificado vivo.
+        out.push(Certificate(unsafe { CertDuplicateCertificateContext(cert) }));
+    }
+}
+
+/// Muestra los certificados con los que se puede firmar. `None` si la persona cancela.
+///
+/// # Errors
+///
+/// Si no hay ninguno.
+pub fn choose(owner: HWND) -> Result<Option<Certificate>, String> {
+    const NONE: &str = "No hay ningún certificado para firmar. Si usas el DNI electrónico, conecta el lector, inserta el \
+                        DNI y vuelve a intentarlo; Windows necesita tener instalado su programa.";
+    // SAFETY: nombre terminado en NUL; se comprueba el resultado.
+    let personal = Store(unsafe { CertOpenSystemStoreW(0, wide("MY").as_ptr()) });
+    // SAFETY: almacén vacío en memoria.
+    let list = Store(unsafe { CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, ptr::null()) });
+    if personal.0.is_null() || list.0.is_null() {
+        return Err("Windows no pudo abrir los certificados.".into());
+    }
+    let mut count = 0;
+    for cert in certificates(&personal).iter().filter(|c| c.is_usable()) {
+        // SAFETY: almacén y certificado abiertos; el enlace conserva el acceso a la clave.
+        count += unsafe { CertAddCertificateLinkToStore(list.0, cert.0, CERT_STORE_ADD_ALWAYS, ptr::null_mut()) };
+    }
+    if count == 0 {
+        return Err(NONE.into());
+    }
+    let (title, text) =
+        (wide(&tr("Firmar con certificado")), wide(&tr("Elige el certificado con el que vas a firmar.")));
+    // SAFETY: almacén abierto y cadenas vivas durante la llamada.
+    let cert = unsafe {
+        CryptUIDlgSelectCertificateFromStore(list.0, owner, title.as_ptr(), text.as_ptr(), 0, 0, ptr::null())
+    };
+    Ok((!cert.is_null()).then(|| Certificate(cert)))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Corner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+/// Cómo se firma.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Signing {
+    pub certificate: Certificate,
+    pub reason: String,
+    pub place: String,
+    /// Página y esquina de la firma visible, si la lleva.
+    pub mark: Option<(usize, Corner)>,
+    /// Logo de la firma visible.
+    pub emblem: Option<Emblem>,
+    /// Ventana sobre la que Windows pide el PIN.
+    pub owner: isize,
+}
+
+/// Bytes reservados para la firma: caben el certificado, sus emisores y claves de 4096 bits.
+const ROOM: usize = 24 << 10;
+/// Hueco cuadrado para el logo, a la izquierda del texto.
+const EMBLEM: f64 = 56.0;
+/// Tamaño de la firma visible sin logo, en puntos.
+const MARK: (f64, f64) = (190.0, 64.0);
+
+/// Firma el documento y devuelve la copia firmada, ya comprobada.
+///
+/// # Errors
+///
+/// Si el PDF no lo admite, se cancela el PIN o la clave no responde.
+pub fn sign(data: &[u8], how: &Signing) -> Result<Vec<u8>, String> {
+    let error = |e: lopdf::Error| e.to_string();
+    let mut pdf = objects::load(data)?;
+    let pages = objects::pages(&pdf);
+    let (page_at, corner) = how.mark.map_or((0, None), |(p, c)| (p, Some(c)));
+    let page = *pages.get(page_at).ok_or("La página no existe.")?;
+    let name = how.certificate.name();
+
+    let zero = Object::String(vec![0; ROOM], StringFormat::Hexadecimal);
+    let mut value = dictionary! {
+        "Type" => "Sig",
+        "Filter" => "Adobe.PPKLite",
+        "SubFilter" => "ETSI.CAdES.detached",
+        "ByteRange" => vec![0.into(), HOLE.into(), HOLE.into(), HOLE.into()],
+        "Contents" => zero,
+        "Name" => text_string(&name),
+        "M" => text_string(&log::pdf_date()),
+    };
+    if !how.reason.is_empty() {
+        value.set("Reason", text_string(&how.reason));
+    }
+    if !how.place.is_empty() {
+        value.set("Location", text_string(&how.place));
+    }
+    let value = pdf.add_object(value);
+
+    let mut field = dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Widget",
+        "FT" => "Sig",
+        "T" => text_string(&free_name(&pdf)),
+        "V" => value,
+        "P" => page,
+        // Se imprime y no se puede mover.
+        "F" => 132,
+        "Rect" => vec![0.into(), 0.into(), 0.into(), 0.into()],
+    };
+    if let Some(corner) = corner {
+        let (area, form) = appearance(&mut pdf, page, corner, &name, how)?;
+        field.set("Rect", area.map(Object::Real).to_vec());
+        field.set("AP", dictionary! { "N" => form });
+    }
+    let field = pdf.add_object(field);
+    let dict = pdf.get_dictionary(page).map_err(error)?;
+    let mut annots = entry(&pdf, dict, b"Annots").and_then(|o| o.as_array().ok()).cloned().unwrap_or_default();
+    annots.push(field.into());
+    pdf.get_dictionary_mut(page).map_err(error)?.set("Annots", annots);
+
+    let mut form = dict_entry(&pdf, pdf.catalog().map_err(error)?, b"AcroForm").cloned().unwrap_or_default();
+    let mut fields = entry(&pdf, &form, b"Fields").and_then(|o| o.as_array().ok()).cloned().unwrap_or_default();
+    fields.push(field.into());
+    form.set("Fields", fields);
+    // Hay firmas, y el archivo solo debe crecer por el final.
+    form.set("SigFlags", 3);
+    // Pediría rehacer los campos, y con ello cambiar lo firmado.
+    form.remove(b"NeedAppearances");
+    pdf.catalog_mut().map_err(error)?.set("AcroForm", form);
+
+    let mut file = Vec::new();
+    // Sin agrupar objetos: la firma tiene que quedar a la vista en el archivo.
+    pdf.save_to(&mut file).map_err(|e| format!("No se pudo escribir el PDF: {e}"))?;
+    let (start, end) = seal_range(&mut file)?;
+    let message = message(how, &[&file[..start], &file[end..]])?;
+    if message.len() > ROOM {
+        return Err("El certificado es demasiado grande para guardarlo en el PDF.".into());
+    }
+    for (pair, byte) in file[start + 1..end - 1].as_chunks_mut::<2>().0.iter_mut().zip(&message) {
+        const HEX: &[u8; 16] = b"0123456789ABCDEF";
+        pair.copy_from_slice(&[HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 15)]]);
+    }
+    // Se comprueba como lo haría quien lo reciba, antes de escribir nada.
+    let found = signature::embedded(&file);
+    let is_good = |s: &crate::pdfium::RawSignature| {
+        let checked = signature::verify(s, &file);
+        checked.integrity == Integrity::Intact && !checked.extended_later
+    };
+    if found.len() != 1 || !is_good(&found[0]) {
+        return Err("La firma no superó la comprobación; no se creó ningún archivo.".into());
+    }
+    Ok(file)
+}
+
+/// Ocupa el sitio de los números del tramo firmado hasta conocerlos.
+const HOLE: i64 = 9_999_999_999;
+
+/// Rellena el tramo firmado. Devuelve dónde empieza y acaba el hueco de la firma, con sus `<` y `>`.
+fn seal_range(file: &mut [u8]) -> Result<(usize, usize), String> {
+    const LOST: &str = "No se encontró el sitio de la firma en el archivo.";
+    let mark = HOLE.to_string();
+    let first = memchr::memmem::rfind(file, format!("{mark} {mark} {mark}").as_bytes()).ok_or(LOST)?;
+    let zeros = vec![b'0'; ROOM * 2];
+    let start = memchr::memmem::find(file, &zeros).filter(|&i| i > 0 && file[i - 1] == b'<').ok_or(LOST)? - 1;
+    let end = start + ROOM * 2 + 2;
+    if file.get(end - 1) != Some(&b'>') {
+        return Err(LOST.into());
+    }
+    let width = mark.len();
+    let text = format!("{start:<width$} {end:<width$} {:<width$}", file.len() - end);
+    file[first..first + text.len()].copy_from_slice(text.as_bytes());
+    Ok((start, end))
+}
+
+/// Un nombre de campo que el documento no use.
+fn free_name(pdf: &lopdf::Document) -> String {
+    let used: Vec<String> = pdf
+        .objects
+        .values()
+        .filter_map(|o| o.as_dict().ok()?.get(b"T").ok())
+        .filter_map(|t| lopdf::decode_text_string(follow(pdf, t)?).ok())
+        .collect();
+    (1..).map(|n| format!("Firma{n}")).find(|n| !used.contains(n)).unwrap_or_default()
+}
+
+/// Dibuja la firma visible. Devuelve su sitio en la página y el dibujo.
+fn appearance(
+    pdf: &mut lopdf::Document,
+    page: ObjectId,
+    corner: Corner,
+    name: &str,
+    how: &Signing,
+) -> Result<([f64; 4], ObjectId), String> {
+    /// Distancia al borde de la hoja.
+    const GAP: f64 = 28.0;
+    const SIZE: f64 = 7.5;
+    let logo = how.emblem.as_ref().map(|e| e.embed(pdf));
+    // El texto empieza a la derecha del logo.
+    let shift = if logo.is_some() { EMBLEM + 4.0 } else { 0.0 };
+    let mark = (MARK.0 + shift, MARK.1);
+    let whole = objects::from_view(pdf, page, [0.0, 0.0, 1.0, 1.0]).ok_or("Una página no tiene tamaño.")?;
+    let turns = objects::turns(pdf, page);
+    let (mut w, mut h) = (whole[2] - whole[0], whole[3] - whole[1]);
+    if turns % 2 == 1 {
+        std::mem::swap(&mut w, &mut h);
+    }
+    // Una hoja más pequeña que la firma la encoge.
+    let k = ((w - GAP) / mark.0).min((h - GAP) / mark.1).clamp(0.05, 1.0);
+    let (mw, mh) = (mark.0 * k, mark.1 * k);
+    let gap = GAP.min((w - mw) / 2.0).min((h - mh) / 2.0).max(0.0);
+    let x = if matches!(corner, Corner::TopLeft | Corner::BottomLeft) { gap } else { w - gap - mw };
+    let y = if matches!(corner, Corner::TopLeft | Corner::TopRight) { gap } else { h - gap - mh };
+    let area = objects::from_view(pdf, page, [x / w, y / h, (x + mw) / w, (y + mh) / h])
+        .ok_or("Una página no tiene tamaño.")?;
+
+    let mut lines = vec![(false, tr("Firmado digitalmente por:").into_owned())];
+    let limit = 42;
+    lines.extend(wrap(name, limit - 4).into_iter().take(2).map(|l| (true, l)));
+    if !how.reason.is_empty() {
+        let text = tr(&format!("Motivo: {}", how.reason)).into_owned();
+        lines.extend(wrap(&text, limit).into_iter().take(2).map(|l| (false, l)));
+    }
+    lines.push((false, tr(&format!("Fecha: {}", crate::seals::now())).into_owned()));
+    let step = ((MARK.1 - 8.0) / lines.len() as f64).min(SIZE * 1.35);
+    let size = SIZE.min(step / 1.15);
+    let mut ops = format!(
+        "q 1 1 1 rg 0.1 0.25 0.55 RG 0.8 w 0.4 0.4 {:.1} {:.1} re B 0.1 0.25 0.55 rg 0 0 4 {:.1} re f Q\n",
+        mark.0 - 0.8,
+        mark.1 - 0.8,
+        mark.1
+    )
+    .into_bytes();
+    if let Some((_, aspect)) = logo {
+        let (w, h) = if aspect > 1.0 { (EMBLEM, EMBLEM / aspect) } else { (EMBLEM * aspect, EMBLEM) };
+        let (x, y) = (7.0 + (EMBLEM - w) / 2.0, (mark.1 - h) / 2.0);
+        ops.extend(format!("q {w:.2} 0 0 {h:.2} {x:.2} {y:.2} cm /L Do Q\n").into_bytes());
+    }
+    ops.extend(b"BT 0 0 0 rg\n");
+    // Centrado en vertical.
+    let mut base = (mark.1 + step * lines.len() as f64) / 2.0 - size;
+    for (bold, line) in &lines {
+        let font = if *bold { "FB" } else { "FN" };
+        ops.extend(format!("/{font} {size:.2} Tf 1 0 0 1 {:.2} {base:.2} Tm <", 11.0 + shift).into_bytes());
+        ops.extend(line.chars().flat_map(|c| format!("{:02X}", latin(c)).into_bytes()));
+        ops.extend(b"> Tj\n");
+        base -= step;
+    }
+    ops.extend(b"ET");
+    let font = |name: &str| {
+        dictionary! {
+            "Type" => "Font", "Subtype" => "Type1", "BaseFont" => name, "Encoding" => "WinAnsiEncoding",
+        }
+    };
+    let fonts = dictionary! { "FN" => font("Helvetica"), "FB" => font("Helvetica-Bold") };
+    let mut resources = dictionary! { "Font" => fonts };
+    if let Some((logo, _)) = logo {
+        resources.set("XObject", dictionary! { "L" => logo });
+    }
+    // Gira el dibujo al revés que la página, para que se lea derecho.
+    let matrix = [[1, 0, 0, 1], [0, 1, -1, 0], [-1, 0, 0, -1], [0, -1, 1, 0]][turns as usize];
+    let mut matrix: Vec<Object> = matrix.iter().map(|&n| Object::Integer(n)).collect();
+    matrix.extend([0.into(), 0.into()]);
+    let dict: Dictionary = dictionary! {
+        "Type" => "XObject",
+        "Subtype" => "Form",
+        "BBox" => vec![0.into(), 0.into(), Object::Real(mark.0), Object::Real(mark.1)],
+        "Matrix" => matrix,
+        "Resources" => resources,
+    };
+    Ok((area, pdf.add_object(objects::packed(dict, ops))))
+}
+
+/// Letra en la codificación de Windows para Europa occidental, que cubre los seis idiomas.
+fn latin(c: char) -> u8 {
+    match c {
+        ' '..='~' | '\u{A0}'..='ÿ' => c as u8,
+        '€' => 0x80,
+        '‘' => 0x91,
+        '’' => 0x92,
+        '“' => 0x93,
+        '”' => 0x94,
+        '–' => 0x96,
+        '—' => 0x97,
+        'œ' => 0x9C,
+        'Œ' => 0x8C,
+        _ => b'?',
+    }
+}
+
+/// Identifica el certificado dentro de lo firmado, para que no se pueda cambiar por otro (RFC 5035).
+fn certificate_id(cert: &Certificate) -> Result<Vec<u8>, String> {
+    let mut sha = Sha256::new()?;
+    sha.update(cert.encoded())?;
+    let mut out = vec![0x30, 0x26, 0x30, 0x24, 0x30, 0x22, 0x04, 0x20];
+    let hash = sha.finish()?;
+    out.extend((0..32).filter_map(|i| u8::from_str_radix(hash.get(i * 2..i * 2 + 2)?, 16).ok()));
+    Ok(out)
+}
+
+/// Pide a Windows que firme los trozos. Es cuando se escribe el PIN.
+fn message(how: &Signing, parts: &[&[u8]]) -> Result<Vec<u8>, String> {
+    let cert = &how.certificate;
+    let mut id = certificate_id(cert)?;
+    let mut value = CRYPT_INTEGER_BLOB { cbData: id.len() as u32, pbData: id.as_mut_ptr() };
+    let mut oid = *b"1.2.840.113549.1.9.16.2.47\0";
+    let mut attribute = CRYPT_ATTRIBUTE { pszObjId: oid.as_mut_ptr(), cValue: 1, rgValue: &mut value };
+    let mut sha256 = *b"2.16.840.1.101.3.4.2.1\0";
+    // SAFETY: certificado vivo.
+    let chain = unsafe { signature::issuers(cert.0) };
+    let mut included: Vec<*mut CERT_CONTEXT> = std::iter::once(cert).chain(&chain).map(|c| c.0.cast_mut()).collect();
+    let mut para = CRYPT_SIGN_MESSAGE_PARA {
+        cbSize: size_of::<CRYPT_SIGN_MESSAGE_PARA>() as u32,
+        dwMsgEncodingType: X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+        pSigningCert: cert.0,
+        cMsgCert: included.len() as u32,
+        rgpMsgCert: included.as_mut_ptr(),
+        cAuthAttr: 1,
+        rgAuthAttr: &mut attribute,
+        ..Default::default()
+    };
+    para.HashAlgorithm.pszObjId = sha256.as_mut_ptr();
+    let pointers: Vec<*const u8> = parts.iter().map(|p| p.as_ptr()).collect();
+    let lengths: Vec<u32> = parts
+        .iter()
+        .map(|p| u32::try_from(p.len()))
+        .collect::<Result<_, _>>()
+        .map_err(|_| "El documento es demasiado grande para firmarlo.")?;
+    let mut out = vec![0u8; ROOM * 2];
+    let mut len = out.len() as u32;
+    // SAFETY: todas las estructuras y los trozos viven hasta el final de la llamada, y el búfer declara su tamaño real.
+    // La clave queda guardada en el propio certificado, así que el PIN se pide una sola vez y sobre esta ventana.
+    let ok = unsafe {
+        let owner = how.owner as *mut c_void;
+        let (mut key, mut spec, mut must_free) = (0, 0, 0);
+        let flags = CRYPT_ACQUIRE_CACHE_FLAG
+            | CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG
+            | if owner.is_null() { 0 } else { CRYPT_ACQUIRE_WINDOW_HANDLE_FLAG };
+        let window = if owner.is_null() { ptr::null() } else { (&raw const owner).cast() };
+        CryptAcquireCertificatePrivateKey(cert.0, flags, window, &mut key, &mut spec, &mut must_free) != 0
+            && CryptSignMessage(
+                &para,
+                1,
+                parts.len() as u32,
+                pointers.as_ptr(),
+                lengths.as_ptr(),
+                out.as_mut_ptr(),
+                &mut len,
+            ) != 0
+    };
+    if !ok {
+        // SAFETY: lee el error del hilo.
+        return Err(explained(unsafe { GetLastError() }));
+    }
+    out.truncate(len as usize);
+    Ok(out)
+}
+
+fn explained(code: u32) -> String {
+    /// `ERROR_CANCELLED` como resultado de COM.
+    const CANCELLED: u32 = 0x8007_0000 | ERROR_CANCELLED;
+    match code {
+        ERROR_CANCELLED | CANCELLED | 0x8009_0036 | 0x8010_006E | 0x8010_0002 => {
+            "Firma cancelada; no se creó ningún archivo.".into()
+        }
+        0x8010_006B => "El PIN no es correcto. Cuidado: tras varios intentos se bloquea.".into(),
+        0x8010_006C => "El PIN está bloqueado. Debe desbloquearlo la entidad que emitió el certificado.".into(),
+        0x8010_0069 | 0x8010_000C | 0x8010_0017 | 0x8010_002E => {
+            "No se encontró la tarjeta. Revisa el lector y que el DNI esté bien insertado.".into()
+        }
+        0x8009_000D | 0x8009_0016 | 0x8009_200B => {
+            "Este certificado no tiene su clave privada disponible en este equipo.".into()
+        }
+        0x8009_0008 => "El programa de este certificado no admite SHA-256; actualízalo para poder firmar.".into(),
+        _ => format!("Windows no pudo firmar (código {code:#010X})."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use windows_sys::Win32::Security::Cryptography::{
+        PFXImportCertStore, PKCS12_ALWAYS_CNG_KSP, PKCS12_NO_PERSIST_KEY,
+    };
+
+    use super::*;
+    use crate::pdfium::{Library, TEST_LOCK, test_dll};
+    use crate::signature::{Trust, verify};
+    use crate::text::Rect;
+
+    /// Certificado de una entidad de prueba. Se abre solo en memoria: no toca los certificados de este equipo.
+    fn certificate() -> Certificate {
+        let mut data = include_bytes!("../tests/fixtures/firma-prueba.pfx").to_vec();
+        let blob = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_mut_ptr() };
+        // SAFETY: datos y contraseña vivos durante la llamada.
+        let store = Store(unsafe {
+            PFXImportCertStore(&blob, wide("prueba").as_ptr(), PKCS12_NO_PERSIST_KEY | PKCS12_ALWAYS_CNG_KSP)
+        });
+        assert!(!store.0.is_null(), "se importa");
+        certificates(&store).into_iter().find(|c| c.name().contains("Persona")).expect("está")
+    }
+
+    /// Cuarto de la página donde debe quedar.
+    fn area_of(corner: Corner) -> Rect {
+        let left = matches!(corner, Corner::TopLeft | Corner::BottomLeft);
+        let top = matches!(corner, Corner::TopLeft | Corner::TopRight);
+        let (x0, y0) = (if left { 0.0 } else { 0.5 }, if top { 0.0 } else { 0.5 });
+        Rect { x0, y0, x1: x0 + 0.5, y1: y0 + 0.5 }
+    }
+
+    #[test]
+    fn signs_a_copy_that_verifies_and_detects_changes() {
+        let _guard = TEST_LOCK.lock();
+        let library = Library::load(&test_dll()).expect("PDFium carga");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/basico.pdf");
+        let data = std::fs::read(path).expect("se lee");
+        // La página 2 está girada: la firma debe verse derecha y en su esquina.
+        for (page, corner) in [(0, Corner::BottomRight), (1, Corner::TopLeft), (1, Corner::BottomRight)] {
+            let how = Signing {
+                certificate: certificate(),
+                reason: "Visto bueno (año)".into(),
+                place: "Trujillo".into(),
+                mark: Some((page, corner)),
+                emblem: (page == 1).then(|| Emblem::plain(80, 64, [220, 0, 0, 255])),
+                owner: 0,
+            };
+            let file = sign(&data, &how).expect("firma");
+            let doc = library.open_bytes(file.clone(), None).expect("se abre");
+            let raw = doc.signatures();
+            assert_eq!(raw.len(), 1);
+            let seen = verify(&raw[0], &file);
+            assert_eq!(
+                (seen.integrity, seen.trust, seen.extended_later),
+                (Integrity::Intact, Trust::UnknownIssuer, false)
+            );
+            assert_eq!((seen.signer.as_str(), seen.reason.as_str()), ("Persona de Prueba", "Visto bueno (año)"));
+
+            let mut altered = file.clone();
+            let at = memchr::memmem::find(&altered, b"/MediaBox").expect("hay páginas");
+            altered[at + 1] ^= 1;
+            assert_eq!(verify(&raw[0], &altered).integrity, Integrity::Broken);
+
+            doc.apply(&crate::pdfium::Edit::Flatten).expect("fija la firma visible");
+            let doc = library.open_bytes(doc.to_bytes().expect("guarda"), None).expect("se abre");
+            let text = doc.text(page).expect("texto");
+            let hit = text.find("Persona de Prueba");
+            assert_eq!(hit.len(), 1, "{}", text.slice(0, 9999));
+            let r = text.rects(hit[0].0, hit[0].1)[0];
+            let zone = area_of(corner);
+            assert!(r.x1 - r.x0 > r.y1 - r.y0 && zone.contains(r.x0, r.y0) && zone.contains(r.x1, r.y1), "{r:?}");
+        }
+        let hidden = Signing {
+            certificate: certificate(),
+            reason: String::new(),
+            place: String::new(),
+            mark: None,
+            emblem: None,
+            owner: 0,
+        };
+        let file = sign(&data, &hidden).expect("firma sin marca");
+        assert_eq!(signature::embedded(&file).len(), 1);
+    }
+}

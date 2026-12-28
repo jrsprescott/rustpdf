@@ -3,7 +3,7 @@ members = ["vista"]
 
 [package]
 name = "rustpdf"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2024"
 description = "Lector y editor de PDF ligero para Windows"
 license = "MIT"
@@ -22,6 +22,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Networking_WinHttp",
     "Win32_Security_Authentication_Identity",
     "Win32_Security_Cryptography",
+    "Win32_Security_Cryptography_UI",
     "Win32_Storage_FileSystem",
     "Win32_Storage_Xps",
     "Win32_System_Power",
@@ -47,12 +48,13 @@ windows-sys = { version = "0.61", features = [
 ] }
 accesskit = "0.25"
 accesskit_windows = "0.35"
-windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_Accessibility"] }
+windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_Media_Speech", "Win32_System_Com", "Win32_UI_Accessibility"] }
 lopdf = { version = "0.48", default-features = false }
 mozjpeg = { version = "0.10", default-features = false }
 fax = { version = "0.2", default-features = false }
 rqrr = { version = "0.11", default-features = false }
 qrcodegen = "1.8.0"
+fxtranslate = { version = "=0.5.1", default-features = false, features = ["portable", "mmap", "lean-embed"] }
 
 [build-dependencies]
 embed-manifest = "1"

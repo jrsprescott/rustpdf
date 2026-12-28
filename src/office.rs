@@ -123,7 +123,12 @@ fn run(span: &TextSpan) -> String {
 }
 
 /// Documento de Word con párrafos, tablas e imágenes editables.
-pub fn docx(pages: &[PageContent]) -> Result<Vec<u8>, String> {
+///
+/// `change` puede cambiar los párrafos y tablas de cada página, por ejemplo para traducirlos.
+pub fn docx(
+    pages: &[PageContent],
+    change: &mut dyn FnMut(Vec<Block>) -> Result<Vec<Block>, String>,
+) -> Result<Vec<u8>, String> {
     /// Unidades de Word por punto.
     const TWIPS: f64 = 20.0;
     /// Margen superior e inferior: pequeño, para que cada página del PDF quepa en una de Word.
@@ -146,7 +151,7 @@ pub fn docx(pages: &[PageContent]) -> Result<Vec<u8>, String> {
             Picture(Rect, &'a [u8], &'static str),
         }
         let mut items: Vec<(f32, Item<'_>)> =
-            tables::blocks(page.spans.clone()).into_iter().map(|b| (b.top(), Item::Text(b))).collect();
+            change(tables::blocks(page.spans.clone()))?.into_iter().map(|b| (b.top(), Item::Text(b))).collect();
         items.extend(page.images.iter().map(|(r, data, kind)| (r.y0, Item::Picture(*r, data, kind))));
         items.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut y = EDGE;
@@ -557,7 +562,7 @@ mod real {
             slides.push(Slide { size, background, spans });
         }
         for (name, data) in
-            [("salida.docx", docx(&pages)), ("salida.xlsx", xlsx(sheets)), ("salida.pptx", pptx(&slides))]
+            [("salida.docx", docx(&pages, &mut Ok)), ("salida.xlsx", xlsx(sheets)), ("salida.pptx", pptx(&slides))]
         {
             std::fs::write(out.join(name), data.expect(name)).expect("se escribe");
         }

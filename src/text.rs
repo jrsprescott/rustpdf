@@ -365,6 +365,27 @@ fn strip_accent(c: char) -> char {
     }
 }
 
+/// Idioma más probable de un texto, entre los de la interfaz, por sus palabras más comunes.
+pub fn guess_language(text: &str) -> Option<&'static str> {
+    const COMMON: [(&str, &[&str]); 6] = [
+        ("es", &["el", "los", "las", "del", "por", "con", "para", "una", "y", "que", "se", "al", "su", "es"]),
+        ("en", &["the", "of", "and", "to", "is", "for", "with", "that", "by", "this", "are", "be", "or", "on"]),
+        ("pt", &["os", "das", "dos", "da", "do", "não", "uma", "com", "em", "para", "ao", "pela", "que", "e"]),
+        ("fr", &["le", "les", "des", "du", "et", "est", "pour", "une", "dans", "par", "sur", "au", "que", "la"]),
+        ("de", &["der", "die", "das", "und", "ist", "von", "mit", "den", "für", "ein", "eine", "zu", "im", "auf"]),
+        ("it", &["il", "gli", "di", "della", "che", "per", "con", "una", "non", "sono", "nel", "alla", "è", "e"]),
+    ];
+    let mut hits = [0usize; COMMON.len()];
+    for word in text.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).take(2000) {
+        let word = word.to_lowercase();
+        for (n, (_, list)) in hits.iter_mut().zip(COMMON) {
+            *n += usize::from(list.contains(&word.as_str()));
+        }
+    }
+    let best = (0..hits.len()).rev().max_by_key(|&i| hits[i])?;
+    (hits[best] > 0).then_some(COMMON[best].0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,6 +402,21 @@ mod tests {
             })
             .collect();
         PageText { chars }
+    }
+
+    #[test]
+    fn guesses_the_language() {
+        for (text, language) in [
+            ("El presente expediente consta de los folios que se indican para su archivo.", "es"),
+            ("The patient shall sign the form and return it to this office.", "en"),
+            ("O documento não pode ser alterado sem a autorização dos responsáveis da área.", "pt"),
+            ("Le présent document est destiné au service des archives pour une durée limitée.", "fr"),
+            ("Die Unterlagen sind mit dem Antrag und der Rechnung für das Amt einzureichen.", "de"),
+            ("Il documento deve essere firmato e conservato nel registro della struttura per gli atti.", "it"),
+        ] {
+            assert_eq!(guess_language(text), Some(language), "{text}");
+        }
+        assert_eq!(guess_language("12345 S/ 88"), None);
     }
 
     #[test]

@@ -8,6 +8,7 @@ mod assistant;
 mod audit;
 mod batch;
 mod cleanup;
+mod comments;
 mod compare;
 mod compress;
 mod convert;
@@ -15,14 +16,17 @@ mod crypt;
 mod details;
 mod dossier;
 mod download;
+mod emblem;
 mod finder;
 mod fonts;
 mod gfx;
 mod i18n;
 mod languages;
 mod layout;
+mod links;
 mod log;
 mod lots;
+mod measure;
 mod objects;
 mod ocr;
 mod office;
@@ -38,13 +42,16 @@ mod scan;
 mod seals;
 mod settings;
 mod sfnt;
+mod sign;
 mod signature;
 mod stamps;
 mod tables;
 mod text;
 mod theme;
 mod threats;
+mod translate;
 mod update;
+mod voice;
 mod watch;
 mod worker;
 
@@ -591,6 +598,7 @@ fn on_key(hwnd: HWND, focus: HWND, key: u16) -> bool {
         (true, VK_TAB) => Some(if shift { Cmd::PrevTab } else { Cmd::NextTab }),
         (true, _) if letter(b'P') => Some(Cmd::Print),
         (true, _) if letter(b'F') => Some(if shift { Cmd::FindInFolder } else { Cmd::Find }),
+        (true, _) if letter(b'H') => Some(Cmd::Replace),
         (true, _) if letter(b'R') => Some(Cmd::RotateView),
         (true, _) if letter(b'0') => Some(Cmd::FitPage),
         (true, _) if letter(b'1') => Some(Cmd::ActualSize),
@@ -768,6 +776,24 @@ fn run(hwnd: HWND, action: Action) {
         Action::InsertPdf => insert_pages(hwnd),
         Action::Export(kind) => export(hwnd, kind),
         Action::Make(kind) => make(hwnd, kind),
+        Action::ChooseCertificate => match sign::choose(hwnd) {
+            Ok(Some(certificate)) => {
+                with(|a| a.ask_signing(certificate));
+            }
+            Ok(None) => {}
+            Err(e) => show_error(hwnd, &e),
+        },
+        Action::ChooseEmblem(mut signing) => {
+            if let Some(path) = choose_files(hwnd, ("Imágenes", &images), false).pop() {
+                match emblem::Emblem::choose(&path) {
+                    Ok(logo) => {
+                        signing.emblem = Some(logo);
+                        make(hwnd, orders::Make::Signed(signing));
+                    }
+                    Err(e) => show_error(hwnd, &e),
+                }
+            }
+        }
         Action::ChooseDossier => {
             let all = format!("*.pdf;{images};{}", patterns(&office::OFFICE_EXTENSIONS));
             let files = choose_files(hwnd, ("PDF, imágenes y Office", &all), true);
@@ -1124,6 +1150,9 @@ fn make(hwnd: HWND, kind: orders::Make) {
         Make::Compressed(_) => (PDF, "pdf", " comprimido"),
         Make::PerSheet(_) => (PDF, "pdf", " varias por hoja"),
         Make::Archive => (PDF, "pdf", " PDFA"),
+        Make::Comments => (("Hoja de cálculo", "*.csv"), "csv", " comentarios"),
+        Make::Translated(..) => (("Documento de Word", "*.docx"), "docx", " traducido"),
+        Make::Signed(_) => (PDF, "pdf", " firmado"),
         Make::Audit(_) => (("Página web", "*.html"), "html", " accesibilidad"),
     };
     let Some(output) = choose_output(hwnd, filter, extension, suffix) else { return };

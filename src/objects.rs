@@ -72,6 +72,37 @@ pub fn numbers(doc: &Document, object: &Object) -> Vec<f64> {
     list.iter().filter_map(|o| follow(doc, o)?.as_float().ok().map(f64::from)).collect()
 }
 
+/// Recuadro visible de una página: izquierda, abajo, derecha y arriba.
+pub fn visible(doc: &Document, page: ObjectId) -> Option<[f64; 4]> {
+    let read = |key: &[u8]| {
+        let [a, b, c, d] = <[f64; 4]>::try_from(numbers(doc, inherited(doc, page, key)?)).ok()?;
+        Some([a.min(c), b.min(d), a.max(c), b.max(d)])
+    };
+    let media = read(b"MediaBox")?;
+    let crop = read(b"CropBox").unwrap_or(media);
+    let both = [crop[0].max(media[0]), crop[1].max(media[1]), crop[2].min(media[2]), crop[3].min(media[3])];
+    Some(if both[2] > both[0] && both[3] > both[1] { both } else { media })
+}
+
+/// Cuartos de vuelta con que se muestra una página.
+pub fn turns(doc: &Document, page: ObjectId) -> i64 {
+    inherited(doc, page, b"Rotate").and_then(|o| o.as_i64().ok()).unwrap_or(0).rem_euclid(360) / 90
+}
+
+/// Pasa una zona de lo que se ve, de 0 a 1 desde arriba, a las coordenadas de la página, que puede estar girada.
+pub fn from_view(doc: &Document, page: ObjectId, [x0, y0, x1, y1]: [f64; 4]) -> Option<[f64; 4]> {
+    let [left, bottom, right, top] = visible(doc, page)?;
+    let (w, h) = (right - left, top - bottom);
+    let unit = |x: f64, y: f64| match turns(doc, page) {
+        1 => (y, x),
+        2 => (1.0 - x, y),
+        3 => (1.0 - y, 1.0 - x),
+        _ => (x, 1.0 - y),
+    };
+    let ((ax, ay), (bx, by)) = (unit(x0, y0), unit(x1, y1));
+    Some([left + ax.min(bx) * w, bottom + ay.min(by) * h, left + ax.max(bx) * w, bottom + ay.max(by) * h])
+}
+
 /// Cambia referencias en todo el documento, según la tabla.
 pub fn redirect(doc: &mut Document, map: &HashMap<ObjectId, ObjectId>) {
     fn visit(object: &mut Object, map: &HashMap<ObjectId, ObjectId>) {

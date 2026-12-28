@@ -58,6 +58,9 @@ for p in sorted((packages[i] for i in used), key=lambda p: p["name"]):
     if not files:
         missing.append(p["name"])
     add(title, files)
+    if "MPL-2.0" in (p["license"] or ""):
+        # La MPL pide decir dónde está el código fuente.
+        parts.append(f"\nSe usa sin modificar. Código fuente: https://crates.io/crates/{p['name']}/{p['version']}\n")
 pathlib.Path(sys.argv[1]).write_text("".join(parts), "utf-8-sig")
 if missing:
     sys.exit(f"Falta el texto de licencia de: {', '.join(missing)}")

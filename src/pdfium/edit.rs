@@ -114,6 +114,23 @@ pub enum Place {
     BottomCenter,
 }
 
+/// Encabezado y pie de todas las páginas. Admite `{pagina}`, `{paginas}` y `{fecha}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Band {
+    pub header: String,
+    pub footer: String,
+    pub align: Align,
+    /// La carátula queda como está.
+    pub skips_first: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+
 /// Numeración de expedientes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Folio {
@@ -235,7 +252,18 @@ pub enum Edit {
         color: Rgb,
         opacity: u8,
     },
+    /// Medida dibujada, con su resultado escrito al lado.
+    Measure {
+        page: usize,
+        strokes: Vec<Vec<(f32, f32)>>,
+        label: String,
+        /// Centro del texto.
+        at: (f32, f32),
+        color: Rgb,
+        width: f32,
+    },
     NumberPages,
+    Band(Band),
     Folio(Folio),
     Flatten,
 }
@@ -253,6 +281,7 @@ impl Edit {
             | Self::Move { page, .. }
             | Self::Delete { page, .. }
             | Self::SetNote { page, .. }
+            | Self::Measure { page, .. }
             | Self::ReplaceLine { page, .. } => Some(*page),
             Self::Seal { pages, .. } if pages.len() == 1 => pages.first().copied(),
             _ => None,
@@ -266,6 +295,8 @@ pub struct AnnotInfo {
     pub index: usize,
     pub rect: Rect,
     pub is_note: bool,
+    /// Qué es, para la lista de comentarios.
+    pub kind: &'static str,
     /// Resaltados y similares siguen al texto y no se mueven.
     pub movable: bool,
     pub contents: String,
@@ -304,6 +335,20 @@ pub struct OcrWord {
 
 fn failed(what: &str) -> PdfError {
     PdfError::Edit(what.to_owned())
+}
+
+fn annot_name(kind: c_int) -> &'static str {
+    match kind {
+        ANNOT_TEXT => "Nota",
+        ANNOT_SQUARE => "Rectángulo",
+        ANNOT_CIRCLE => "Elipse",
+        ANNOT_INK => "Dibujo",
+        ANNOT_STAMP => "Texto o imagen",
+        ANNOT_HIGHLIGHT => "Resaltado",
+        ANNOT_UNDERLINE | ANNOT_SQUIGGLY => "Subrayado",
+        ANNOT_STRIKEOUT => "Tachado",
+        _ => "Comentario",
+    }
 }
 
 fn number(n: usize) -> Result<c_int, PdfError> {
@@ -649,7 +694,16 @@ impl Document {
                 if ok != 0 { Ok(()) } else { Err(failed("No se pudo mover la página.")) }
             }
             Edit::Watermark { text, color, opacity } => self.watermark(text, *color, *opacity),
+            Edit::Measure { page, strokes, label, at, color, width } => {
+                self.add_ink(*page, strokes, *color, *width)?;
+                let last = self.annotations(*page)?.last().map(|a| a.index);
+                if let Some(index) = last {
+                    self.edit_page(*page)?.annot(index)?.set_string(c"Contents", label)?;
+                }
+                self.add_label(*page, *at, label, *color)
+            }
             Edit::NumberPages => self.number_pages(),
+            Edit::Band(band) => self.add_band(band),
             Edit::Folio(folio) => self.add_folios(folio),
             Edit::Flatten => {
                 for i in 0..self.page_count() {
@@ -884,6 +938,74 @@ impl Document {
         Ok(())
     }
 
+    /// Texto pequeño centrado en un punto, sobre un fondo blanco para que se lea encima de un plano.
+    fn add_label(&self, page: usize, at: (f32, f32), text: &str, color: Rgb) -> Result<(), PdfError> {
+        const SIZE: f32 = 10.0;
+        const PAD: f64 = 2.5;
+        let page = self.edit_page(page)?;
+        let f = page.frame()?;
+        let style = TextStyle { family: Family::Sans, bold: true, italic: false, size: SIZE, color };
+        let font = self.load_font(&style, text, None)?;
+        let object = self.text_object(font.handle, SIZE, text)?;
+        page.fill(object, color, 255);
+        let width = f64::from(page.bounds(object).right);
+        let (w, h) = (width + PAD * 2.0, f64::from(SIZE) + PAD * 2.0);
+        let x = (f64::from(at.0) * f.size.0 - w / 2.0).clamp(0.0, (f.size.0 - w).max(0.0));
+        let y = (f64::from(at.1) * f.size.1 - h / 2.0).clamp(0.0, (f.size.1 - h).max(0.0));
+        let area = Rect {
+            x0: (x / f.size.0) as f32,
+            y0: (y / f.size.1) as f32,
+            x1: ((x + w) / f.size.0) as f32,
+            y1: ((y + h) / f.size.1) as f32,
+        };
+        let annot = page.create(ANNOT_STAMP, &f.rect(area))?;
+        let back = self.frame_object((w, h), 0.5, color)?;
+        page.fill(back, Rgb(255, 255, 255), 225);
+        // SAFETY: objeto propio, todavía suelto. El modo 1 rellena; el contorno se conserva.
+        unsafe { (self.0.api.path_mode)(back, 1, 1) };
+        annot.append(back, f.upright(x, y + h, 1.0, 1.0))?;
+        annot.append(object, f.upright(x + PAD, y + PAD + f64::from(SIZE) * 0.8, 1.0, 1.0))?;
+        annot.set_string(c"Contents", text)
+    }
+
+    fn add_band(&self, band: &Band) -> Result<(), PdfError> {
+        const MARGIN: f64 = 36.0;
+        const HEADER: f64 = 26.0;
+        const FOOTER: f64 = 18.0;
+        let style = TextStyle { family: Family::Sans, bold: false, italic: false, size: 9.0, color: Rgb(60, 60, 60) };
+        let font = self.load_font(&style, &format!("{}{}0", band.header, band.footer), None)?;
+        let (year, month, day) = crate::log::today();
+        let date = format!("{day:02}/{month:02}/{year}");
+        let total = self.page_count();
+        for i in usize::from(band.skips_first && total > 1)..total {
+            let page = self.edit_page(i)?;
+            let f = page.frame()?;
+            for (text, y) in [(&band.header, HEADER), (&band.footer, f.size.1 - FOOTER)] {
+                let text = text
+                    .replace("{pagina}", &(i + 1).to_string())
+                    .replace("{paginas}", &total.to_string())
+                    .replace("{fecha}", &date);
+                if text.trim().is_empty() {
+                    continue;
+                }
+                let object = self.text_object(font.handle, style.size, text.trim())?;
+                page.fill(object, style.color, 255);
+                let width = f64::from(page.bounds(object).right).max(1.0);
+                let room = (f.size.0 - MARGIN * 2.0).max(1.0);
+                // Un texto más ancho que la página se encoge.
+                let k = (room / width).min(1.0);
+                let x = match band.align {
+                    Align::Left => MARGIN,
+                    Align::Center => (f.size.0 - width * k) / 2.0,
+                    Align::Right => f.size.0 - MARGIN - width * k,
+                };
+                page.place(object, f.upright(x, y, k, k))?;
+            }
+            page.generate()?;
+        }
+        Ok(())
+    }
+
     fn add_folios(&self, folio: &Folio) -> Result<(), PdfError> {
         const MARGIN: f64 = 24.0;
         const SIZE: f32 = 12.0;
@@ -997,6 +1119,55 @@ impl Document {
         Ok(LineInfo { page, first, last, rect, text: content, style, font, known })
     }
 
+    /// Cambia un texto en todas las páginas. Devuelve cuántas veces aparecía y cuántas se cambió: lo que está
+    /// partido entre dos líneas no se puede sustituir.
+    ///
+    /// # Errors
+    ///
+    /// Si una página no se puede leer o la fuente no admite el texto nuevo.
+    pub fn replace_text(&self, find: &str, with: &str, exact: bool) -> Result<(usize, usize), PdfError> {
+        let (mut seen, mut done) = (0, 0);
+        for page in 0..self.page_count() {
+            let text = self.text(page)?;
+            let mut hits = text.find(find);
+            if exact {
+                hits.retain(|&(a, b)| text.slice(a, b) == find.trim());
+            }
+            seen += hits.len();
+            let mut lines: Vec<(LineInfo, String)> = Vec::new();
+            let mut i = 0;
+            while i < hits.len() {
+                // Bajo el texto puede no haber un objeto que se pueda cambiar, como en un campo de formulario.
+                let Ok(line) = self.line_info(page, hits[i].0) else {
+                    i += 1;
+                    continue;
+                };
+                let (mut new, mut from) = (String::new(), line.first);
+                while let Some(&(a, b)) = hits.get(i).filter(|h| h.0 <= line.last) {
+                    i += 1;
+                    if b <= line.last {
+                        if a > from {
+                            new.push_str(&text.slice(from, a - 1));
+                        }
+                        new.push_str(with);
+                        from = b + 1;
+                        done += 1;
+                    }
+                }
+                if from > line.first {
+                    if from <= line.last {
+                        new.push_str(&text.slice(from, line.last));
+                    }
+                    lines.push((line, new.replace(['\r', '\n'], "")));
+                }
+            }
+            if !lines.is_empty() {
+                self.replace_lines(page, &lines, None)?;
+            }
+        }
+        Ok((seen, done))
+    }
+
     fn replace_line(
         &self,
         page: usize,
@@ -1005,18 +1176,46 @@ impl Document {
         text: &str,
         font_data: Option<&[u8]>,
     ) -> Result<(), PdfError> {
-        let info = self.line_info(page, first)?;
+        let info = LineInfo { first, last, ..self.line_info(page, first)? };
+        self.replace_lines(page, &[(info, text.to_owned())], font_data)
+    }
+
+    /// Sustituye varias líneas de una página. Todas se localizan antes de tocar ninguna.
+    fn replace_lines(
+        &self,
+        page: usize,
+        lines: &[(LineInfo, String)],
+        font_data: Option<&[u8]>,
+    ) -> Result<(), PdfError> {
         let page = self.edit_page(page)?;
-        let api = &self.0.api;
-        let mut objects: Vec<Handle> = Vec::new();
+        let mut all: Vec<Vec<Handle>> = Vec::new();
         {
             let chars = page.text()?;
-            for o in (first..=last).map(|i| chars.object(i)).filter(|o| !o.is_null()) {
-                if !objects.contains(&o) {
-                    objects.push(o);
+            for (line, _) in lines {
+                let mut objects = Vec::new();
+                for o in (line.first..=line.last).map(|i| chars.object(i)).filter(|o| !o.is_null()) {
+                    if !objects.contains(&o) {
+                        objects.push(o);
+                    }
                 }
+                all.push(objects);
             }
         }
+        for ((info, text), objects) in lines.iter().zip(all) {
+            self.replace_objects(&page, info, text, objects, font_data)?;
+        }
+        page.generate()
+    }
+
+    fn replace_objects(
+        &self,
+        page: &OpenPage<'_>,
+        info: &LineInfo,
+        text: &str,
+        objects: Vec<Handle>,
+        font_data: Option<&[u8]>,
+    ) -> Result<(), PdfError> {
+        let api = &self.0.api;
         let lead = *objects.first().ok_or_else(|| failed("Ahí no hay texto."))?;
         if !text.trim().is_empty() {
             let (mut matrix, mut size) = ([1.0f32, 0.0, 0.0, 1.0, 0.0, 0.0], 12.0f32);
@@ -1041,7 +1240,7 @@ impl Document {
         for o in objects {
             page.remove_object(o)?;
         }
-        page.generate()
+        Ok(())
     }
 
     /// Anotaciones visibles, sin enlaces ni campos de formulario.
@@ -1063,11 +1262,54 @@ impl Document {
                     index: i,
                     rect,
                     is_note: kind == ANNOT_TEXT,
+                    kind: annot_name(kind),
                     movable: matches!(kind, ANNOT_TEXT | ANNOT_SQUARE | ANNOT_CIRCLE | ANNOT_STAMP | ANNOT_INK),
                     contents: annot.string(c"Contents"),
                 })
             })
             .collect())
+    }
+
+    /// Texto que queda bajo un resaltado, un subrayado o un tachado.
+    pub fn marked_text(&self, index: usize, annot: usize) -> Result<String, PdfError> {
+        let zones: Vec<Rect> = {
+            let handle = self.0.page(index)?;
+            let page = std::mem::ManuallyDrop::new(OpenPage { doc: self, handle });
+            let annot = page.annot(annot)?;
+            // SAFETY: anotación abierta; las que no llevan zonas dan cero.
+            let count = unsafe { (self.0.api.annot_quad_count)(annot.handle) };
+            (0..count)
+                .filter_map(|i| {
+                    let mut q = [0f32; 8];
+                    // SAFETY: anotación abierta y arreglo local de ocho valores.
+                    let ok = unsafe { (self.0.api.annot_quad_at)(annot.handle, i, &mut q) } != 0;
+                    let side = |from: usize, f: fn(f32, f32) -> f32| {
+                        f64::from(f(f(q[from], q[from + 2]), f(q[from + 4], q[from + 6])))
+                    };
+                    let (left, right) = (side(0, f32::min), side(0, f32::max));
+                    let (bottom, top) = (side(1, f32::min), side(1, f32::max));
+                    ok.then(|| self.0.normalize(handle, left, top, right, bottom))
+                })
+                .collect()
+        };
+        if zones.is_empty() {
+            return Ok(String::new());
+        }
+        let text = self.text(index)?;
+        let mut out = String::new();
+        for zone in zones {
+            let inside = |r: &Rect| zone.contains((r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0);
+            let hits: Vec<usize> = (0..text.chars.len())
+                .filter(|&i| !text.chars[i].rect.is_empty() && inside(&text.chars[i].rect))
+                .collect();
+            if let (Some(&a), Some(&b)) = (hits.first(), hits.last()) {
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push_str(&text.slice(a, b));
+            }
+        }
+        Ok(out)
     }
 
     /// Elemento bajo un punto: primero las anotaciones y después las imágenes u objetos.
@@ -2064,6 +2306,76 @@ mod tests {
             }
             assert!(!doc.text(0).expect("texto").find("ciento veinti").is_empty(), "falta el número en letras");
         }
+    }
+
+    #[test]
+    fn header_and_footer_fill_their_data_on_every_page() {
+        let _guard = TEST_LOCK.lock();
+        let library = library();
+        let doc = fixture(&library);
+        let band = Band {
+            header: "Oficina de Archivo".into(),
+            footer: "Hoja {pagina} de {paginas}".into(),
+            align: Align::Right,
+            skips_first: true,
+        };
+        doc.apply(&Edit::Band(band)).expect("añade");
+        let doc = reopen(&library, &doc);
+        let total = doc.page_count();
+        assert!(doc.text(0).expect("texto").find("Oficina de Archivo").is_empty(), "la primera se omite");
+        // También en la página girada, derecho y en su sitio.
+        for page in 1..total {
+            let text = doc.text(page).expect("texto");
+            for (what, is_top) in
+                [("Oficina de Archivo".to_owned(), true), (format!("Hoja {} de {total}", page + 1), false)]
+            {
+                let hit = text.find(&what);
+                assert_eq!(hit.len(), 1, "{what} en la página {page}");
+                let r = text.rects(hit[0].0, hit[0].1)[0];
+                assert!(r.x1 > 0.85 && r.x1 < 1.0 && if is_top { r.y1 < 0.08 } else { r.y0 > 0.92 }, "{r:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn replaces_text_everywhere_it_appears() {
+        let _guard = TEST_LOCK.lock();
+        let library = library();
+        let doc = fixture(&library);
+        let count = |doc: &Document, what: &str| -> usize {
+            (0..doc.page_count()).map(|p| doc.text(p).expect("texto").find(what).len()).sum()
+        };
+        let before = count(&doc, "página");
+        assert!(before > 0, "el documento de prueba contiene la palabra");
+        let (seen, done) = doc.replace_text("página", "hoja", false).expect("reemplaza");
+        assert_eq!((seen, done), (before, before));
+        let doc = reopen(&library, &doc);
+        assert_eq!(count(&doc, "página"), 0);
+        assert!(count(&doc, "hoja") >= before);
+        // Sin coincidencias no cambia nada, y al distinguir mayúsculas «HOJA» no es «hoja».
+        assert_eq!(doc.replace_text("no aparece", "x", false).expect("busca"), (0, 0));
+        assert_eq!(doc.replace_text("HOJA", "x", true).expect("busca"), (0, 0));
+    }
+
+    #[test]
+    fn measures_keep_their_result_beside_the_line() {
+        let _guard = TEST_LOCK.lock();
+        let library = library();
+        let doc = fixture(&library);
+        let before = doc.annotations(2).expect("lista").len();
+        let measure = Edit::Measure {
+            page: 2,
+            strokes: vec![vec![(0.2, 0.5), (0.6, 0.5)]],
+            label: "12,50 m".into(),
+            at: (0.4, 0.5),
+            color: Rgb(200, 0, 0),
+            width: 1.5,
+        };
+        doc.apply(&measure).expect("dibuja");
+        let doc = reopen(&library, &doc);
+        let all = doc.annotations(2).expect("lista");
+        assert_eq!(all.len(), before + 2);
+        assert!(all[before..].iter().all(|a| a.contents == "12,50 m"), "{all:?}");
     }
 
     /// Las páginas copiadas deben seguir vivas cuando su documento de origen ya se cerró.

@@ -84,7 +84,7 @@ pub fn next_number(number: &str) -> String {
 }
 
 /// Fecha y hora como se escriben en Perú: `28/12/2026 14:05`.
-fn now() -> String {
+pub fn now() -> String {
     let mut t = SYSTEMTIME::default();
     // SAFETY: estructura local.
     unsafe { GetLocalTime(&mut t) };

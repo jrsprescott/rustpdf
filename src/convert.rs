@@ -214,7 +214,7 @@ pub fn export(
             return Ok(Progress::Working { done: page, total });
         }
         let (data, message) = match &kind {
-            Export::Word => (office::docx(&contents)?, "Documento de Word creado".to_owned()),
+            Export::Word => (office::docx(&contents, &mut Ok)?, "Documento de Word creado".to_owned()),
             Export::Excel => (office::xlsx(std::mem::take(&mut sheets))?, "Libro de Excel creado".to_owned()),
             Export::PowerPoint => (office::pptx(&slides)?, "Presentación creada".to_owned()),
             Export::Text => (std::mem::take(&mut text).into_bytes(), "Archivo de texto creado".to_owned()),

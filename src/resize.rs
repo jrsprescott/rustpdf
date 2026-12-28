@@ -3,7 +3,7 @@
 use lopdf::{Document as Pdf, Object, ObjectId};
 
 use crate::batch::{Held, Tools, load};
-use crate::objects::{self, entry, follow, inherited, numbers};
+use crate::objects::{self, entry, follow};
 use crate::orders::Outcome;
 use crate::pdfium::{PdfError, Purpose};
 use crate::raster::{Gray, despeckle};
@@ -78,22 +78,6 @@ fn content(gray: &Gray) -> Option<[f64; 4]> {
     ])
 }
 
-/// Recuadro visible de una página: izquierda, abajo, derecha y arriba.
-fn visible(pdf: &Pdf, page: ObjectId) -> Option<[f64; 4]> {
-    let read = |key: &[u8]| {
-        let [a, b, c, d] = <[f64; 4]>::try_from(numbers(pdf, inherited(pdf, page, key)?)).ok()?;
-        Some([a.min(c), b.min(d), a.max(c), b.max(d)])
-    };
-    let media = read(b"MediaBox")?;
-    let crop = read(b"CropBox").unwrap_or(media);
-    let both = [crop[0].max(media[0]), crop[1].max(media[1]), crop[2].min(media[2]), crop[3].min(media[3])];
-    Some(if both[2] > both[0] && both[3] > both[1] { both } else { media })
-}
-
-fn turns(pdf: &Pdf, page: ObjectId) -> i64 {
-    inherited(pdf, page, b"Rotate").and_then(|o| o.as_i64().ok()).unwrap_or(0).rem_euclid(360) / 90
-}
-
 fn boxed(values: [f64; 4]) -> Vec<Object> {
     values.iter().map(|&v| Object::Real(v)).collect()
 }
@@ -104,17 +88,7 @@ fn trim(pdf: &mut Pdf, page: ObjectId, [x0, y0, x1, y1]: [f64; 4]) -> Result<boo
     if x0 + y0 + (1.0 - x1) + (1.0 - y1) < MIN {
         return Ok(false);
     }
-    let [left, bottom, right, top] = visible(pdf, page).ok_or("Una página no tiene tamaño.")?;
-    let (w, h) = (right - left, top - bottom);
-    // De lo que se ve a las coordenadas de la página, que puede estar girada.
-    let unit = |x: f64, y: f64| match turns(pdf, page) {
-        1 => (y, x),
-        2 => (1.0 - x, y),
-        3 => (1.0 - y, 1.0 - x),
-        _ => (x, 1.0 - y),
-    };
-    let ((ax, ay), (bx, by)) = (unit(x0, y0), unit(x1, y1));
-    let crop = [left + ax.min(bx) * w, bottom + ay.min(by) * h, left + ax.max(bx) * w, bottom + ay.max(by) * h];
+    let crop = objects::from_view(pdf, page, [x0, y0, x1, y1]).ok_or("Una página no tiene tamaño.")?;
     pdf.get_dictionary_mut(page).map_err(|e| e.to_string())?.set("CropBox", boxed(crop));
     Ok(true)
 }
@@ -122,7 +96,7 @@ fn trim(pdf: &mut Pdf, page: ObjectId, [x0, y0, x1, y1]: [f64; 4]) -> Result<boo
 /// Encaja una página en A4, vertical u horizontal según su forma. Devuelve si hizo falta.
 fn to_a4(pdf: &mut Pdf, page: ObjectId) -> Result<bool, String> {
     let error = |e: lopdf::Error| e.to_string();
-    let [left, bottom, right, top] = visible(pdf, page).ok_or("Una página no tiene tamaño.")?;
+    let [left, bottom, right, top] = objects::visible(pdf, page).ok_or("Una página no tiene tamaño.")?;
     let (w, h) = (right - left, top - bottom);
     let paper = if w > h { (A4.1, A4.0) } else { A4 };
     if (w - paper.0).abs() < 2.0 && (h - paper.1).abs() < 2.0 {

@@ -13,7 +13,8 @@ pids=()
 "$exe" worker:: --skip worker::tests::s --skip worker::tests::r & pids+=($!)
 "$exe" batch:: compare:: crypt:: & pids+=($!)
 [ "$1" = firma ] && { "$exe" signature:: --include-ignored & pids+=($!); }
+"$exe" comments:: links:: sign:: & pids+=($!)
 "$exe" compress:: & pids+=($!)
 "$exe" cleanup:: archive:: audit:: & pids+=($!)
-"$exe" --skip compress:: --skip cleanup:: --skip archive:: --skip audit:: --skip convert:: --skip pdfium:: --skip worker:: --skip batch:: --skip compare:: --skip crypt:: & pids+=($!)
+"$exe" --skip compress:: --skip cleanup:: --skip archive:: --skip audit:: --skip convert:: --skip pdfium:: --skip worker:: --skip batch:: --skip compare:: --skip crypt:: --skip comments:: --skip links:: --skip sign:: & pids+=($!)
 code=0; for p in "${pids[@]}"; do wait "$p" || code=1; done; exit $code

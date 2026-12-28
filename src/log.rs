@@ -13,7 +13,7 @@ use windows_sys::Win32::System::LibraryLoader::{
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW,
     GetModuleHandleExW,
 };
-use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
 
 /// Al superarlo, el registro pasa a `registro.anterior.txt`.
 const MAX_SIZE: u64 = 512 << 10;
@@ -33,6 +33,33 @@ pub fn today() -> (u16, u16, u16) {
     // SAFETY: estructura local.
     unsafe { GetLocalTime(&mut t) };
     (t.wYear, t.wMonth, t.wDay)
+}
+
+/// Fecha y hora con su huso, como la guardan los PDF: `D:20261228140500-05'00'`.
+pub fn pdf_date() -> String {
+    let (mut t, mut utc) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+    // SAFETY: estructuras locales.
+    unsafe {
+        GetLocalTime(&mut t);
+        GetSystemTime(&mut utc);
+    }
+    let minutes = |t: &SYSTEMTIME| i32::from(t.wHour) * 60 + i32::from(t.wMinute);
+    let day = |t: &SYSTEMTIME| (t.wYear, t.wMonth, t.wDay);
+    let days = i32::from(day(&t) > day(&utc)) - i32::from(day(&t) < day(&utc));
+    // Entre las dos consultas puede cambiar el minuto: los husos van de cuarto en cuarto de hora.
+    let offset = ((minutes(&t) - minutes(&utc) + days * 1440) as f64 / 15.0).round() as i32 * 15;
+    format!(
+        "D:{}{:02}{:02}{:02}{:02}{:02}{}{:02}'{:02}'",
+        t.wYear,
+        t.wMonth,
+        t.wDay,
+        t.wHour,
+        t.wMinute,
+        t.wSecond,
+        if offset < 0 { '-' } else { '+' },
+        offset.abs() / 60,
+        offset.abs() % 60
+    )
 }
 
 /// Fecha y hora locales como `2026-12-27 09:05:01`.

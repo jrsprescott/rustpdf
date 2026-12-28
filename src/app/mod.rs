@@ -5,6 +5,7 @@ mod chat;
 mod dialog;
 mod form;
 mod input;
+mod narration;
 mod paint;
 
 pub use input::Pointer;
@@ -36,6 +37,7 @@ use crate::recovery::Orphan;
 use crate::ribbon::{self, Button, COLORS, Cell, Cmd, Kind, SIZES, Tab, Tint, Tool, WIDTHS};
 use crate::seals::Draft;
 use crate::settings::Settings;
+use crate::sign::Signing;
 use crate::signature::Signature;
 use crate::stamps::{self, Saved, Stamp};
 use crate::text::{PageText, Rect};
@@ -46,6 +48,7 @@ use crate::wide;
 use crate::worker::{Change, Event, FontRequest, Outline, Source, Status, Worker};
 use chat::Chat;
 use form::{Form, FormKind};
+use narration::Narration;
 
 /// Por encima de este tamaño solo se dibuja la zona visible, para acotar la memoria.
 const MAX_FULL_PAGE_PIXELS: i64 = 5_000_000;
@@ -111,6 +114,10 @@ pub enum Action {
     InsertPdf,
     Export(Export),
     Make(Make),
+    /// Elegir el certificado con que se firmará.
+    ChooseCertificate,
+    /// Elegir el logo que acompañará a la firma, y firmar.
+    ChooseEmblem(Box<Signing>),
     SplitLot {
         marker: Marker,
         template: String,
@@ -463,6 +470,11 @@ pub struct App {
     disarmed: Vec<Threat>,
     is_disarming: bool,
     chat: Chat,
+    narration: Option<Narration>,
+    /// Lecturas en voz alta empezadas, para no confundir el aviso de una con otra.
+    narrated: u32,
+    /// Área que se está midiendo: página, esquinas marcadas y dónde está el ratón.
+    outline_drawn: Option<(usize, Vec<Point>, Point)>,
     modal: Option<Modal>,
     inline: Option<Inline>,
     /// Página con un campo de formulario que recibe el teclado.
@@ -552,6 +564,9 @@ impl App {
             disarmed: Vec::new(),
             is_disarming: false,
             chat: Chat::default(),
+            narration: None,
+            narrated: 0,
+            outline_drawn: None,
             modal: None,
             inline: None,
             form: None,
@@ -586,6 +601,8 @@ impl App {
         self.close_inline();
         self.remember_page();
         self.set_auto_scroll(false);
+        self.stop_narration();
+        self.outline_drawn = None;
         self.query = get_text(self.controls.search);
         self.bitmaps.clear();
         self.thumbs.clear();
@@ -952,6 +969,14 @@ impl App {
                     self.place();
                 }
                 Event::Notice(text) => self.tell(&text),
+                Event::Spoken(id, result) => self.on_spoken(id, result),
+                Event::Translation(result) => {
+                    self.progress = None;
+                    match result {
+                        Ok((from, to)) => actions.push(Action::Make(Make::Translated(from, to))),
+                        Err(e) => self.warn(&e),
+                    }
+                }
                 Event::Model(result) => {
                     self.progress = None;
                     match result {
@@ -1099,6 +1124,23 @@ impl App {
                 self.outline = outline;
                 self.outline_at = self.outline_at.filter(|&i| i < self.outline.len());
             }
+            Event::Comments(found) => {
+                self.progress = None;
+                if found.is_empty() {
+                    self.tell("Este documento no tiene comentarios");
+                } else if self.modal.is_none() {
+                    self.open_form(FormKind::Comments(found));
+                }
+            }
+            Event::Replaced(seen, done) => {
+                self.progress = None;
+                match seen - done {
+                    0 => self.tell(&format!("Cambios hechos: {done}")),
+                    left => self.warn(&format!(
+                        "Cambios hechos: {done}. No se pudieron hacer {left}, porque están partidos entre líneas"
+                    )),
+                }
+            }
             Event::Details(ask, details) => {
                 self.progress = None;
                 self.open_details(ask, details);
@@ -1119,6 +1161,7 @@ impl App {
             }
             Event::Text { page, text, links, annots } => {
                 self.pages.insert(page, PageInfo { text, links, annots });
+                self.narrate();
             }
             Event::Hits { search, page, hits } if search == self.worker.search_id() => {
                 self.hits.total += hits.len();
@@ -1650,6 +1693,9 @@ impl App {
                 FormKind::Scan => "Escanear",
                 FormKind::Batch(_) | FormKind::Dossier(_) | FormKind::Watch(_) => "Empezar",
                 FormKind::Search(_) => "Buscar",
+                FormKind::Replace => "Reemplazar todo",
+                FormKind::Translate { .. } => "Traducir",
+                FormKind::SignDigital(_) => "Firmar",
                 FormKind::Found(_) => "Abrir",
                 FormKind::Seal => "Colocar",
                 FormKind::Updates(Some(_)) => "Actualizar",
@@ -1668,7 +1714,7 @@ impl App {
             Some(Modal::Form(form)) => match form.kind {
                 FormKind::Threats { can_remove: true, .. } | FormKind::Updates(Some(_)) => Some("Ahora no"),
                 FormKind::Threats { .. } => None,
-                FormKind::Found(_) | FormKind::Updates(None) => Some("Cerrar"),
+                FormKind::Found(_) | FormKind::Comments(_) | FormKind::Updates(None) => Some("Cerrar"),
                 _ => Some("Cancelar"),
             },
             _ => Some("Cancelar"),
@@ -1797,6 +1843,7 @@ impl App {
 
     fn set_tool(&mut self, tool: Tool) {
         self.tool = tool;
+        self.outline_drawn = None;
         if tool != Tool::Place {
             self.stamp = None;
             self.seal = None;
@@ -2110,6 +2157,13 @@ impl App {
         let top = f64::from(track.top) + (length - thumb) * self.scroll.1 / (content - view);
         Some((track, RECT { top: top as i32, bottom: (top + thumb) as i32, ..track }))
     }
+}
+
+/// Línea con una punta en cada extremo, como las cotas de un plano.
+fn dimension(from: Point, to: Point, aspect: f32) -> Vec<Vec<Point>> {
+    let mut all = arrow(from, to, aspect);
+    all.extend(arrow(to, from, aspect).into_iter().skip(1));
+    all
 }
 
 /// Marca con la punta en `to`. Los puntos van en 0..1 de la página, cuya proporción es `aspect`.

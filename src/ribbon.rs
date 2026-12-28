@@ -19,6 +19,12 @@ pub enum Tool {
     Eraser,
     EditText,
     EditObject,
+    /// Dibujar o cambiar un enlace.
+    Link,
+    /// Medir una distancia.
+    Distance,
+    /// Medir un área marcando sus esquinas.
+    Area,
     /// Marcar una zona para censurarla.
     Redact,
     /// Colocar la firma o la imagen elegida.
@@ -86,6 +92,18 @@ pub enum Cmd {
     OcrLanguages,
     /// Idioma de la interfaz.
     Language,
+    /// Encabezado y pie de página.
+    Band,
+    /// Buscar y reemplazar texto.
+    Replace,
+    /// Lista de comentarios.
+    Comments,
+    ReadAloud,
+    /// Escala de las medidas.
+    Scale,
+    Translate,
+    /// Firmar una copia con un certificado.
+    SignDigital,
     RedactHits,
     RedactPersonal,
     RedactClear,
@@ -183,6 +201,8 @@ impl Cmd {
             | Self::HiddenData
             | Self::Folio
             | Self::Seal
+            | Self::Band
+            | Self::Replace
             | Self::RedactHits
             | Self::RedactPersonal
             | Self::RedactClear
@@ -340,7 +360,7 @@ static HOME: [Cell; 20] = [
     glyph(Cmd::Assistant, "\u{E99A}", "Asistente", "Resumir el documento y hacerle preguntas, sin enviarlo a Internet"),
 ];
 
-static COMMENT: [Cell; 20] = [
+static COMMENT: [Cell; 21] = [
     tool(Tool::Select, "\u{E8D3}", "Seleccionar", "Seleccionar y copiar texto"),
     Cell::Separator,
     mark(Markup::Highlight, "Resaltar", "Resaltar el texto seleccionado"),
@@ -358,20 +378,24 @@ static COMMENT: [Cell; 20] = [
     tool(Tool::Rectangle, "\u{E739}", "Rectángulo", "Dibujar un rectángulo"),
     tool(Tool::Ellipse, "\u{EA3A}", "Elipse", "Dibujar una elipse"),
     tool(Tool::Eraser, "\u{E75C}", "Borrador", "Borrar un comentario con un clic"),
+    glyph(Cmd::Comments, "\u{E8F2}", "Comentarios", "Ver juntos todos los comentarios y guardar la lista"),
     Cell::Separator,
     Cell::Colors,
     Cell::Widths,
 ];
 
-static EDIT: [Cell; 16] = [
+static EDIT: [Cell; 19] = [
     tool(Tool::EditText, "\u{E8AC}", "Editar texto", "Cambiar una línea del documento"),
+    glyph(Cmd::Replace, "\u{E8EE}", "Reemplazar", "Cambiar un texto en todo el documento (Ctrl+H)"),
     tool(Tool::TextBox, "\u{E8D2}", "Agregar texto", "Escribir en la página"),
     glyph(Cmd::InsertImage, "\u{E8B9}", "Imagen", "Insertar una imagen"),
+    tool(Tool::Link, "\u{E71B}", "Enlace", "Arrastra para crear un enlace; haz clic en uno para cambiarlo"),
     tool(Tool::EditObject, "\u{E7C2}", "Mover objeto", "Mover, cambiar de tamaño o borrar (Supr)"),
     Cell::Separator,
     glyph(Cmd::SignDraw, "\u{EE56}", "Firma", "Dibujar la firma y colocarla en la página"),
     glyph(Cmd::Seal, "\u{E73A}", "Sello", "Poner un sello con fecha, número y responsable"),
     Cell::Separator,
+    glyph(Cmd::Band, "\u{E8A1}", "Encabezado", "Poner encabezado y pie en todas las páginas"),
     glyph(Cmd::Watermark, "\u{EB42}", "Marca de agua", "Añadir un texto a todas las páginas"),
     glyph(Cmd::NumberPages, "\u{E8EC}", "Numerar", "Numerar todas las páginas"),
     glyph(Cmd::Folio, "\u{E9D5}", "Foliar", "Poner folios con el formato de la entidad"),
@@ -401,7 +425,7 @@ static PAGES: [Cell; 16] = [
     glyph(Cmd::Repair, "\u{E90F}", "Reparar PDF", "Intentar recuperar un archivo dañado"),
 ];
 
-static CONVERT: [Cell; 17] = [
+static CONVERT: [Cell; 18] = [
     cell(Cmd::ToOffice(Kind::Word), Icon::Badge("W", WORD), "PDF a Word", "Convertir este PDF a Word"),
     cell(Cmd::ToOffice(Kind::Excel), Icon::Badge("X", EXCEL), "PDF a Excel", "Convertir este PDF a Excel"),
     cell(
@@ -412,6 +436,7 @@ static CONVERT: [Cell; 17] = [
     ),
     glyph(Cmd::ToImages, "\u{E8B9}", "PDF a JPG", "Crear una imagen por página"),
     glyph(Cmd::ToText, "\u{E8A5}", "PDF a texto", "Guardar solo el texto"),
+    glyph(Cmd::Translate, "\u{F2B7}", "Traducir", "Crear una copia en otro idioma, sin enviar nada a Internet"),
     Cell::Separator,
     cell(Cmd::FromOffice(Kind::Word), Icon::Badge("W", WORD), "Word a PDF", "Convertir documentos de Word a PDF"),
     cell(Cmd::FromOffice(Kind::Excel), Icon::Badge("X", EXCEL), "Excel a PDF", "Convertir libros de Excel a PDF"),
@@ -460,7 +485,7 @@ static DOSSIER: [Cell; 14] = [
     glyph(Cmd::Audit, "\u{E776}", "Accesibilidad", "Informe de lo que impide leerlo con un lector de pantalla"),
 ];
 
-static PROTECT: [Cell; 10] = [
+static PROTECT: [Cell; 12] = [
     tool(Tool::Redact, "\u{E7E6}", "Marcar zona", "Arrastra sobre lo que quieras borrar para siempre"),
     glyph(Cmd::RedactHits, "\u{E721}", "Marcar búsqueda", "Marcar todas las coincidencias del buscador"),
     glyph(Cmd::RedactPersonal, "\u{E77B}", "Datos personales", "Marcar posibles DNI, celulares y correos"),
@@ -470,10 +495,12 @@ static PROTECT: [Cell; 10] = [
     glyph(Cmd::Protect, "\u{E72E}", "Poner contraseña", "Crear una copia que pida contraseña"),
     glyph(Cmd::Unlock, "\u{E785}", "Quitar contraseña", "Crear una copia sin contraseña"),
     Cell::Separator,
+    glyph(Cmd::SignDigital, "\u{EB95}", "Firma digital", "Firmar una copia con tu certificado o DNI electrónico"),
+    Cell::Separator,
     glyph(Cmd::Review, "\u{EA18}", "Revisar seguridad", "Buscar programas, enlaces engañosos y otros peligros"),
 ];
 
-static VIEW: [Cell; 19] = [
+static VIEW: [Cell; 24] = [
     glyph(Cmd::FitWidth, "\u{E8AB}", "Ancho", "Ajustar al ancho (Ctrl+2)"),
     glyph(Cmd::FitPage, "\u{E9A6}", "Página", "Página completa (Ctrl+0)"),
     glyph(Cmd::ActualSize, "\u{E8A3}", "Tamaño real", "Ver al 100 % (Ctrl+1)"),
@@ -486,6 +513,16 @@ static VIEW: [Cell; 19] = [
     glyph(Cmd::Tint(Tint::Sepia), "\u{E793}", "Sepia", "Fondo cálido para leer"),
     glyph(Cmd::Tint(Tint::Dark), "\u{E708}", "Nocturno", "Páginas oscuras"),
     Cell::Separator,
+    tool(Tool::Distance, "\u{ED5E}", "Distancia", "Medir de un punto a otro"),
+    tool(Tool::Area, "\u{EF20}", "Área", "Medir un área: marca sus esquinas y termina con doble clic"),
+    glyph(Cmd::Scale, "\u{E799}", "Escala", "Elegir la escala y la unidad de las medidas"),
+    Cell::Separator,
+    glyph(
+        Cmd::ReadAloud,
+        "\u{E767}",
+        "Leer en voz alta",
+        "Leer la selección o desde esta página; otra pulsación lo detiene",
+    ),
     glyph(Cmd::AutoScroll, "\u{EC8F}", "Desplazar solo", "Desplazamiento automático"),
     glyph(Cmd::Slides, "\u{E786}", "Presentar", "Presentar a pantalla completa, página por página (F5)"),
     glyph(Cmd::FullScreen, "\u{E740}", "Modo lectura", "Pantalla completa (F11)"),

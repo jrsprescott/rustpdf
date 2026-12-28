@@ -3,19 +3,25 @@
 use super::*;
 use crate::batch::{TASKS, Task};
 use crate::cleanup::{Backs, Clean};
+use crate::comments::Comment;
 use crate::compress::LEVELS;
 use crate::convert::megabytes;
 use crate::details::{Details, HIDDEN, Hidden, Properties};
 use crate::dossier::{Bookmark, Dossier, display_name};
+use crate::emblem::Emblem;
 use crate::finder::Results;
 use crate::i18n;
 use crate::languages::{self, LANGUAGES};
+use crate::links;
 use crate::lots::MAX_SHEETS;
+use crate::measure::{self, Scale, UNITS};
 use crate::orders::saved;
-use crate::pdfium::{Folio, Place};
+use crate::pdfium::{Align as BandAlign, Band, Folio, LinkTarget, Place};
 use crate::resize::Resize;
 use crate::seals::{self, Draft};
+use crate::sign::{Certificate, Corner, Signing};
 use crate::threats::Threat;
+use crate::translate;
 
 pub(super) enum FormKind {
     Folio,
@@ -55,6 +61,22 @@ pub(super) enum FormKind {
         missing: Vec<u64>,
     },
     Language,
+    Band,
+    Replace,
+    Comments(Vec<Comment>),
+    /// Enlace nuevo o ya existente en una zona de la página.
+    Link {
+        page: usize,
+        area: Rect,
+        is_new: bool,
+    },
+    /// Escala de las medidas.
+    Scale,
+    /// Bytes que falta descargar de cada idioma.
+    Translate {
+        missing: Vec<u64>,
+    },
+    SignDigital(Certificate),
     /// Versión nueva, si se conoce alguna.
     Updates(Option<Release>),
 }
@@ -157,6 +179,24 @@ impl Form {
                     size => format!("Se descargarán {} de la página oficial de Tesseract.", megabytes(size)),
                 }
             }
+            (None, FormKind::Translate { missing }) => {
+                // Con el inglés no hay nada que descargar aparte: cada idioma trae la ida y la vuelta.
+                let (from, to) = (self.chosen(0), self.chosen(1));
+                match if from == to { 0 } else { missing[from] + missing[to] } {
+                    0 => self.note.to_owned(),
+                    size => {
+                        let first =
+                            format!("La primera vez se descargarán {}. Después no necesita Internet.", megabytes(size));
+                        format!("{} {}", i18n::tr(&first), i18n::tr(self.note))
+                    }
+                }
+            }
+            (None, FormKind::SignDigital(certificate)) => {
+                format!("Firmarás como «{}». Se crea una copia que ya no se podrá modificar.", certificate.name())
+            }
+            (None, FormKind::Comments(all)) if all.len() > MAX_COMMENTS => {
+                format!("Se muestran los primeros {MAX_COMMENTS} de {}. Guarda la lista para verlos todos.", all.len())
+            }
             (None, FormKind::Updates(release)) => update::explanation(release.as_ref()),
             _ => self.note.to_owned(),
         }
@@ -187,6 +227,13 @@ impl Form {
             FormKind::Threats { .. } => "\u{E7BA}",
             FormKind::OcrLanguages { .. } => "\u{F2B7}",
             FormKind::Language => "\u{E774}",
+            FormKind::Band => "\u{E8A1}",
+            FormKind::Replace => "\u{E8EE}",
+            FormKind::Comments(_) => "\u{E8F2}",
+            FormKind::Link { .. } => "\u{E71B}",
+            FormKind::Scale => "\u{E799}",
+            FormKind::Translate { .. } => "\u{F2B7}",
+            FormKind::SignDigital(_) => "\u{EB95}",
             FormKind::Updates(_) => "\u{E895}",
         }
     }
@@ -203,6 +250,8 @@ impl Form {
 
 /// Resultados que caben en el cuadro.
 const MAX_FOUND: usize = 10;
+/// Comentarios que se muestran; el resto está en la lista que se guarda.
+const MAX_COMMENTS: usize = 100;
 
 /// Tarea elegida en las filas de los cuadros por lotes.
 fn task(task: usize, level: usize) -> Task {
@@ -238,6 +287,14 @@ const PLACES: [(Place, &str); 4] = [
     (Place::TopLeft, "Arriba izquierda"),
     (Place::BottomRight, "Abajo derecha"),
     (Place::BottomCenter, "Abajo centro"),
+];
+
+const CORNERS: [(Option<Corner>, &str); 5] = [
+    (Some(Corner::BottomRight), "Abajo derecha"),
+    (Some(Corner::BottomLeft), "Abajo izquierda"),
+    (Some(Corner::TopRight), "Arriba derecha"),
+    (Some(Corner::TopLeft), "Arriba izquierda"),
+    (None, "No mostrar"),
 ];
 
 /// Nivel de compresión que se propone, dentro de [`LEVELS`].
@@ -475,6 +532,82 @@ impl App {
                 let row = Row { options, chosen: i18n::current(), ..row("", &[]) };
                 ("Idioma del programa", "Cambia los menús y los mensajes, no tus documentos.", Vec::new(), vec![row])
             }
+            FormKind::Band => (
+                "Encabezado y pie de página",
+                "Puedes escribir {pagina}, {paginas} y {fecha}. Deja vacío lo que no necesites.",
+                vec![
+                    Field::new("Encabezado", ""),
+                    Field::new("Pie de página", &i18n::tr("Página {pagina} de {paginas}")),
+                ],
+                vec![
+                    Row { chosen: 1, ..row("Alineación", &["Izquierda", "Centro", "Derecha"]) },
+                    switch("Omitir la primera página", false),
+                ],
+            ),
+            FormKind::Replace => (
+                "Buscar y reemplazar",
+                "Cambia el texto en todas las páginas. Se deshace con Ctrl+Z. No toca lo que está dentro de una imagen.",
+                vec![Field::new("Buscar", &self.search_text()), Field::new("Reemplazar por", "")],
+                vec![switch("Distinguir mayúsculas y tildes", true)],
+            ),
+            FormKind::Comments(all) => {
+                let options = all.iter().take(MAX_COMMENTS).map(|c| Choice {
+                    tag: i18n::tr(&format!("{} · pág. {}", c.kind, c.page + 1)).into_owned(),
+                    ..literal(if c.text.is_empty() { "—" } else { &c.text })
+                });
+                (
+                    "Comentarios",
+                    "Elige uno para ir a su página, o guarda la lista para abrirla en Excel.",
+                    Vec::new(),
+                    vec![
+                        row("Acción", &["Ir al comentario", "Guardar la lista"]),
+                        Row { options: options.collect(), look: Look::List, ..row("", &[]) },
+                    ],
+                )
+            }
+            FormKind::Link { is_new, .. } => (
+                if *is_new { "Enlace nuevo" } else { "Cambiar enlace" },
+                "Escribe un número de página de este documento, una dirección web o un correo.",
+                vec![Field::new("Lleva a", "")],
+                if *is_new { Vec::new() } else { vec![row("Acción", &["Cambiar", "Quitar"])] },
+            ),
+            FormKind::Scale => {
+                let scale = self.scale_used();
+                (
+                    "Escala de las medidas",
+                    "Es la que figura en el plano, por ejemplo 1:100. Para medir el papel tal cual, usa 1:1.",
+                    vec![Field::new("Escala", &format!("1:{}", scale.ratio))],
+                    vec![Row { chosen: scale.unit, ..row("Unidad", &UNITS.map(|u| u.0)) }],
+                )
+            }
+            FormKind::Translate { .. } => {
+                let names = translate::LANGUAGES.map(|l| l.1);
+                let at = |code: &str| translate::LANGUAGES.iter().position(|l| l.0 == code).unwrap_or(0);
+                let page = self.pages.get(&self.current_page());
+                let text = page.map(|p| p.text.slice(0, p.text.chars.len())).unwrap_or_default();
+                let from = at(crate::text::guess_language(&text).unwrap_or("es"));
+                let own = at(i18n::LANGUAGES[i18n::current()].0);
+                let to = if own != from { own } else { usize::from(from == 0) };
+                (
+                    "Traducir el documento",
+                    "Crea un documento de Word. Es una traducción automática: revísala antes de usarla. Nada sale de esta PC.",
+                    Vec::new(),
+                    vec![Row { chosen: from, ..row("Del", &names) }, Row { chosen: to, ..row("Al", &names) }],
+                )
+            }
+            FormKind::SignDigital(_) => (
+                "Firmar con certificado",
+                "",
+                vec![Field::new("Motivo", ""), Field::new("Lugar", "")],
+                vec![
+                    row("Firma visible", &CORNERS.map(|c| c.1)),
+                    row("En la página", &["Actual", "Primera", "Última"]),
+                    match Emblem::saved() {
+                        Some(_) => Row { chosen: 1, ..row("Logo", &["Sin logo", "El guardado", "Elegir otro"]) },
+                        None => row("Logo", &["Sin logo", "Elegir una imagen"]),
+                    },
+                ],
+            ),
             FormKind::Updates(release) => (
                 if release.is_some() { "Hay una versión nueva" } else { "Actualizaciones" },
                 "",
@@ -680,6 +813,75 @@ impl App {
                 self.settings.borrow().save();
                 return None;
             }
+            FormKind::Band if value(0).is_empty() && value(1).is_empty() => "Escribe un encabezado o un pie de página.",
+            FormKind::Band => {
+                let align = [BandAlign::Left, BandAlign::Center, BandAlign::Right][chosen(0).min(2)];
+                let band = Band { header: value(0), footer: value(1), align, skips_first: chosen(1) == 0 };
+                self.worker.edit(Edit::Band(band));
+                return None;
+            }
+            FormKind::Replace if value(0).is_empty() => "Escribe qué quieres buscar.",
+            FormKind::Replace => {
+                self.progress = Some("Reemplazando…".into());
+                let with = form.fields.get(1).map(|f| f.text.clone()).unwrap_or_default();
+                self.worker.change(Change::ReplaceText { find: value(0), with, exact: chosen(0) == 0 });
+                return None;
+            }
+            FormKind::Comments(_) if chosen(0) == 1 => return Some(Action::Make(Make::Comments)),
+            FormKind::Comments(all) => {
+                let page = all.get(chosen(1))?.page;
+                self.go_to(page);
+                return None;
+            }
+            FormKind::Link { page, area, is_new } => {
+                let is_removal = !is_new && chosen(0) == 1;
+                match if is_removal { Ok(None) } else { links::parse(&text, self.layout.len()).map(Some) } {
+                    Ok(target) if !self.worker.is_busy() => {
+                        let change = links::Change { page: *page, area: *area, replaces: !is_new, target };
+                        self.worker.order(Order::Link(change));
+                        return None;
+                    }
+                    Ok(_) => "Espera a que termine el trabajo en curso",
+                    Err(e) => e,
+                }
+            }
+            FormKind::Scale => match measure::parse(&text) {
+                Some(ratio) => {
+                    let scale = Scale { ratio, unit: chosen(0).min(UNITS.len() - 1) };
+                    self.settings.borrow_mut().scale = Some(scale);
+                    self.settings.borrow().save();
+                    self.tell(&format!("Escala 1:{ratio}, en {}", UNITS[scale.unit].0));
+                    return None;
+                }
+                None => "Escribe la escala como en el plano, por ejemplo 1:100.",
+            },
+            FormKind::Translate { .. } if chosen(0) == chosen(1) => "Elige dos idiomas distintos.",
+            FormKind::Translate { missing } => {
+                let code = |i: usize| translate::LANGUAGES[i.min(translate::LANGUAGES.len() - 1)].0;
+                let (from, to) = (code(chosen(0)), code(chosen(1)));
+                if missing[chosen(0)] + missing[chosen(1)] == 0 {
+                    return Some(Action::Make(Make::Translated(from, to)));
+                }
+                self.progress = Some("Conectando…".into());
+                self.worker.install_translation(from, to);
+                return None;
+            }
+            FormKind::SignDigital(certificate) => {
+                let last = self.layout.len().saturating_sub(1);
+                let page = [self.current_page(), 0, last][chosen(1).min(2)];
+                let saved = Emblem::saved();
+                let mark = CORNERS[chosen(0).min(CORNERS.len() - 1)].0.map(|corner| (page, corner));
+                let picks = mark.is_some() && chosen(2) == if saved.is_some() { 2 } else { 1 };
+                let signing = Box::new(Signing {
+                    certificate: certificate.clone(),
+                    reason: value(0),
+                    place: value(1),
+                    mark,
+                    emblem: saved.filter(|_| chosen(2) == 1),
+                    owner: self.hwnd as isize,
+                });
+                return Some(if picks { Action::ChooseEmblem(signing) } else { Action::Make(Make::Signed(signing)) });
+            }
             FormKind::Updates(Some(_)) => {
                 self.download_update();
                 return None;
@@ -839,6 +1041,38 @@ impl App {
         } else if self.modal.is_none() {
             self.open_form(FormKind::Found(found));
         }
+    }
+
+    pub fn ask_signing(&mut self, certificate: Certificate) {
+        self.open_form(FormKind::SignDigital(certificate));
+        self.redraw();
+    }
+
+    pub(super) fn ask_translation(&mut self) {
+        // Con el inglés de pareja se sabe lo que falta de cada uno.
+        let missing = translate::LANGUAGES.iter().map(|l| translate::missing_size(l.0, "en")).collect();
+        self.open_form(FormKind::Translate { missing });
+    }
+
+    /// Pregunta adónde lleva un enlace. `target` es el que tiene, si ya existe.
+    pub(super) fn ask_link(&mut self, page: usize, area: Rect, target: Option<LinkTarget>) {
+        self.open_form(FormKind::Link { page, area, is_new: target.is_none() });
+        let text = match target {
+            Some(LinkTarget::Page(n)) => (n + 1).to_string(),
+            Some(LinkTarget::Uri(uri)) => uri,
+            None => return,
+        };
+        self.put(self.controls.input, &text);
+        if let Some(Modal::Form(form)) = &mut self.modal
+            && let Some(field) = form.fields.first_mut()
+        {
+            field.text = text;
+        }
+    }
+
+    /// Lo que está escrito en el buscador.
+    fn search_text(&self) -> String {
+        if self.is_shown { get_text(self.controls.search) } else { String::new() }
     }
 
     pub fn ask_batch(&mut self, folder: PathBuf) {

@@ -581,6 +581,11 @@ impl App {
                     c.tint(to_rect(within(*line, r, turns)), color, 110);
                 }
             }
+            if self.tool == Tool::Link {
+                for link in self.pages.get(&page).into_iter().flat_map(|p| &p.links) {
+                    c.outline(to_rect(within(link.rect, r, turns)), LIGHT.accent, 1.5);
+                }
+            }
             for (_, mark) in self.censor.iter().filter(|m| m.0 == page) {
                 let zone = to_rect(within(*mark, r, turns));
                 c.tint(zone, LIGHT.error, 70);
@@ -639,12 +644,38 @@ impl App {
                     (Tool::Redact, Some(r)) => c.outline(r, LIGHT.error, 2.0),
                     (Tool::Ellipse, Some(r)) => c.ellipse(r, None, Some((color, width))),
                     (Tool::Arrow, _) => arrow(*from, *to, self.aspect(*page)).iter().for_each(|s| line(*page, s)),
+                    (Tool::Link, Some(r)) => c.outline(r, LIGHT.accent, 2.0),
+                    (Tool::Distance, _) => {
+                        dimension(*from, *to, self.aspect(*page)).iter().for_each(|s| line(*page, s));
+                        self.paint_measure(c, *page, *to, &self.scale_used().distance(*from, *to, self.paper(*page)));
+                    }
                     (Tool::Callout, _) => arrow(*to, *from, self.aspect(*page)).iter().for_each(|s| line(*page, s)),
                     _ => line(*page, &[*from, *to]),
                 }
             }
             _ => {}
         }
+        if let Some((page, points, to)) = &self.outline_drawn {
+            let mut all = points.clone();
+            all.push(*to);
+            all.push(points[0]);
+            line(*page, &all);
+            if points.len() > 1 {
+                all.pop();
+                self.paint_measure(c, *page, *to, &self.scale_used().area(&all, self.paper(*page)));
+            }
+        }
+    }
+
+    /// Resultado de una medida mientras se dibuja, junto al ratón.
+    fn paint_measure(&self, c: &Canvas, page: usize, at: Point, text: &str) {
+        let Some(r) = self.rect_on_screen(page, Rect { x0: at.0, y0: at.1, x1: at.0, y1: at.1 }) else { return };
+        let (w, h) = (gfx::text_width(self.fonts.note, text) + self.px(16), self.px(24));
+        let area = self.area();
+        let x = (r.left + self.px(14)).min(area.right - w);
+        let tag = rect(x, (r.top - h - self.px(6)).max(area.top), w, h);
+        c.round(tag, self.px(6), Some(self.theme.surface), Some(self.theme.border));
+        c.text(self.fonts.note, text, tag, self.theme.text, Align::Center);
     }
 
     fn paint_scroll_bar(&self, c: &Canvas) {

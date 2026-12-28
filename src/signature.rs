@@ -17,6 +17,7 @@ use windows_sys::Win32::Security::Cryptography::{
 };
 
 use crate::pdfium::{Document, RawSignature};
+use crate::sign::Certificate;
 
 const ENCODING: u32 = X509_ASN_ENCODING | PKCS_7_ASN_ENCODING;
 
@@ -141,7 +142,7 @@ pub fn verify(raw: &RawSignature, file: &[u8]) -> Signature {
 
 /// # Safety
 /// `cert` debe ser un certificado abierto.
-unsafe fn name(cert: *const CERT_CONTEXT, flags: u32) -> String {
+pub unsafe fn name(cert: *const CERT_CONTEXT, flags: u32) -> String {
     let mut buf = [0u16; 256];
     // SAFETY: certificado válido y búfer con su tamaño real.
     let len = unsafe {
@@ -186,6 +187,29 @@ unsafe fn with_chain<R>(
     }
 }
 
+/// Certificados de los emisores que Windows conoce, sin el de la entidad raíz: se guardan con la firma para que se
+/// pueda comprobar en otro equipo.
+///
+/// # Safety
+/// `cert` debe ser un certificado abierto.
+pub unsafe fn issuers(cert: *const CERT_CONTEXT) -> Vec<Certificate> {
+    // SAFETY: lo garantiza quien llama; los de la cadena se copian antes de soltarla.
+    unsafe {
+        with_chain(cert, &[], None, CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL, |chain| {
+            let Some(simple) = chain.rgpChain.as_ref().and_then(|c| c.as_ref()) else { return Vec::new() };
+            let all = std::slice::from_raw_parts(simple.rgpElement, simple.cElement as usize);
+            let is_root = |c: *const CERT_CONTEXT| name(c, 0) == name(c, CERT_NAME_ISSUER_FLAG);
+            all.iter()
+                .skip(1)
+                .filter_map(|e| e.as_ref())
+                .filter(|e| !is_root(e.pCertContext))
+                .map(|e| Certificate::copy(e.pCertContext))
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+}
+
 /// Comprueba la cadena en la fecha declarada de la firma, sin conectarse a Internet.
 ///
 /// # Safety
@@ -210,7 +234,7 @@ unsafe fn trust(cert: *const CERT_CONTEXT, message: &[u8], time: &str) -> Trust 
 ///
 /// # Safety
 /// `cert` debe ser un certificado abierto.
-unsafe fn is_for_signing(cert: *const CERT_CONTEXT) -> bool {
+pub unsafe fn is_for_signing(cert: *const CERT_CONTEXT) -> bool {
     /// Correo, autenticación personal, firma de documentos (IETF, Microsoft y Adobe) y cualquier uso.
     const ACCEPTED: [&[u8]; 6] = [
         b"1.3.6.1.5.5.7.3.4",

@@ -220,7 +220,7 @@ fn style(size: f32, bold: bool) -> TextStyle {
 }
 
 /// Parte un texto en líneas de `max` letras, sin cortar palabras salvo que no quepan.
-fn wrap(text: &str, max: usize) -> Vec<String> {
+pub fn wrap(text: &str, max: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     for word in text.split_whitespace() {
         let chars: Vec<char> = word.chars().collect();

@@ -4,18 +4,18 @@
 
 Lector y editor de PDF ligero para Windows 10 y 11 (64 bits), escrito en Rust. Trabaja en el propio equipo: no pide
 cuenta ni envía documentos. Solo se conecta para descargar lo que se le pida (una fuente de Google Fonts, un idioma del
-reconocimiento de texto o el modelo del asistente) y para consultar a la entidad emisora si anuló el certificado de un
+reconocimiento de texto o de la traducción, o el modelo del asistente) y para consultar a la entidad emisora si anuló el certificado de un
 documento firmado (envía solo el número del certificado).
 
 ## Instalación
 
 | Caso | Cómo |
 |---|---|
-| Una PC | Descargar `RustPDF-1.4.0-x64.msi` de [Releases](https://github.com/jrsprescott/rustpdf/releases) y abrirlo (pide administrador e instala para todos los usuarios) |
-| Muchas PC, sin ventanas | `msiexec /i RustPDF-1.4.0-x64.msi /qn` |
+| Una PC | Descargar `RustPDF-1.5.0-x64.msi` de [Releases](https://github.com/jrsprescott/rustpdf/releases) y abrirlo (pide administrador e instala para todos los usuarios) |
+| Muchas PC, sin ventanas | `msiexec /i RustPDF-1.5.0-x64.msi /qn` |
 | Actualizar | Pulsar «Actualizar» en el aviso, o instalar el MSI nuevo encima; reemplaza la versión anterior |
-| Sin avisos de versiones nuevas | `msiexec /i RustPDF-1.4.0-x64.msi /qn ACTUALIZAR=0` (se recuerda en las siguientes; `ACTUALIZAR=1` los devuelve) |
-| Desinstalar | *Configuración → Aplicaciones*, o `msiexec /x RustPDF-1.4.0-x64.msi /qn` |
+| Sin avisos de versiones nuevas | `msiexec /i RustPDF-1.5.0-x64.msi /qn ACTUALIZAR=0` (se recuerda en las siguientes; `ACTUALIZAR=1` los devuelve) |
+| Desinstalar | *Configuración → Aplicaciones*, o `msiexec /x RustPDF-1.5.0-x64.msi /qn` |
 | Sin instalar | Copiar `rustpdf.exe`, `pdfium.dll` y las carpetas `ocr` e `ia` juntos (sin vista previa en el Explorador) |
 
 Al abrirse, y como mucho una vez al día, RustPDF pregunta a GitHub si hay una versión nueva y lo muestra en una franja
@@ -28,7 +28,8 @@ En una red con dominio se puede fijar con la directiva «Establecer un archivo d
 predeterminadas» y `instalador\asociaciones.xml`.
 
 El instalador trae todo lo que el programa necesita, también las bibliotecas de Visual C++: no hay que instalar nada
-antes. Al crearlo se comprueba cada ejecutable. Solo queda fuera el modelo del asistente (1,2 GB), que es opcional.
+antes. Al crearlo se comprueba cada ejecutable. Solo quedan fuera, por ser opcionales, el modelo del
+asistente (1,2 GB) y los idiomas de la traducción (unos 70 MB cada uno).
 
 El MSI no lleva firma de código, así que Windows puede mostrar «Editor desconocido».
 
@@ -37,18 +38,29 @@ El MSI no lleva firma de código, así que Windows puede mostrar «Editor descon
 | Pestaña | Funciones |
 |---|---|
 | Inicio | Seleccionar, guardar, imprimir, firma dibujada o por imagen, sello, asistente, rellenar formularios, reconocer texto (OCR), buscar en una carpeta |
-| Comentar | Resaltar, subrayar, tachar, nota, texto, llamada, lápiz, formas, borrador |
-| Editar | Cambiar una línea de texto, agregar texto e imágenes, mover y borrar objetos, marca de agua, numerar, foliar |
+| Comentar | Resaltar, subrayar, tachar, nota, texto, llamada, lápiz, formas, borrador, lista de comentarios |
+| Editar | Cambiar una línea de texto, buscar y reemplazar, enlaces, encabezado y pie, agregar texto e imágenes, mover y borrar objetos, marca de agua, numerar, foliar |
 | Páginas | Insertar, eliminar, extraer, girar, mover, fusionar, dividir, ajustar a A4, recortar márgenes, 2 o 4 por hoja, comparar versiones, reparar |
-| Convertir | PDF a Word, Excel, PowerPoint, JPG y texto; Office e imágenes a PDF; escanear, trabajo por lotes, comprimir |
+| Convertir | PDF a Word, Excel, PowerPoint, JPG y texto; traducir a Word; Office e imágenes a PDF; escanear, trabajo por lotes, comprimir |
 | Escaneos | Escanear, elegir los idiomas que se reconocen, limpiar (hojas en blanco, torcidas o giradas, intercalar reversos), separar lotes con hojas QR, vigilar una carpeta |
 | Expediente | Armar expediente con carátula, índice y folios; marcadores, propiedades, adjuntos, datos ocultos, PDF/A, informe de accesibilidad |
-| Proteger | Censurar zonas, búsquedas o datos personales; poner y quitar contraseña; revisar si trae contenido peligroso |
-| Vista | Una o dos páginas, sepia, nocturno, desplazamiento automático, presentación a pantalla completa, modo lectura, idioma del programa, registro de errores |
+| Proteger | Censurar zonas, búsquedas o datos personales; poner y quitar contraseña; firmar con certificado o DNI electrónico; revisar si trae contenido peligroso |
+| Vista | Una o dos páginas, sepia, nocturno, medir distancias y áreas, leer en voz alta, desplazamiento automático, presentación a pantalla completa, modo lectura, idioma del programa, registro de errores |
 
 - **Documentos con firma digital:** se comprueba la firma y se abren en solo lectura. Se pueden imprimir, convertir y
   copiar sin alterarlos. Se avisa si se añadió contenido después de firmar y si el certificado fue revocado. La fecha
   que se muestra es la que declara el firmante, no la de un sello de tiempo.
+- **Firma digital:** usa los certificados instalados en Windows, también el del DNI electrónico si su lector y su programa
+  están instalados. Windows pide el PIN; RustPDF nunca ve la clave. Crea una copia firmada (PAdES básico, SHA-256) y la
+  comprueba antes de guardarla. La firma visible puede llevar un logo propio: un PNG o JPG de 64 píxeles por lado como
+  mínimo, que se ajusta a su recuadro. **No añade sello de tiempo ni datos de validación a largo plazo**, y firma una sola
+  vez cada documento: confirma si la entidad o el trámite exigen algo más.
+- **Traducir:** crea un documento de Word en español, inglés, portugués, francés, alemán o italiano, en el propio equipo. Usa
+  los modelos libres de Firefox, que se descargan la primera vez. Es una traducción automática: revísala siempre.
+- **Buscar y reemplazar:** cambia el texto dentro de cada línea. No cambia lo que está partido entre dos líneas ni lo que es
+  imagen, y avisa de cuántos casos quedaron sin cambiar.
+- **Medir:** elige primero la escala del plano en «Vista → Escala». El resultado depende de que el PDF conserve su tamaño real.
+- **Leer en voz alta:** usa las voces instaladas en Windows, sin Internet.
 - **Asistente:** resume el documento y responde preguntas citando la página. Funciona en el propio equipo, con llama.cpp;
   el documento no sale de él. La primera vez hay que descargar un modelo: «Ligero» (1,2 GB, para PC con 8 GB de memoria)
   o «Preciso» (2,6 GB, para PC con 16 GB). Sin Internet se puede copiar el archivo `.gguf` en una memoria USB y elegir «Usar
@@ -93,6 +105,7 @@ El MSI no lleva firma de código, así que Windows puede mostrar «Editor descon
 | Deshacer / rehacer | Ctrl+Z / Ctrl+Y |
 | Buscar (ignora mayúsculas y tildes) | Ctrl+F, F3, Mayús+F3 |
 | Buscar en una carpeta | Ctrl+Mayús+F |
+| Reemplazar texto | Ctrl+H |
 | Copiar / seleccionar la página | Ctrl+C / Ctrl+A |
 | Zoom | Ctrl+rueda, Ctrl++, Ctrl+- |
 | Página completa / tamaño real / ajustar al ancho | Ctrl+0 / Ctrl+1 / Ctrl+2 |
@@ -128,6 +141,8 @@ Para depurar sin robar el foco: `RUSTPDF_POS=x,y`, en píxeles físicos.
 | `src/cleanup.rs`, `lots.rs`, `watch.rs`, `finder.rs` | Limpieza de escaneos, lotes con QR, carpeta vigilada, búsqueda en carpetas |
 | `src/dossier.rs`, `details.rs`, `archive.rs`, `sfnt.rs`, `audit.rs`, `repair.rs` | Expedientes, propiedades y adjuntos, PDF/A, accesibilidad, reparación |
 | `src/assistant.rs`, `languages.rs`, `download.rs` | Asistente local, idiomas del OCR, descargas con huella comprobada |
+| `src/sign.rs`, `emblem.rs` | Firmar con un certificado de Windows y su logo |
+| `src/comments.rs`, `links.rs`, `measure.rs`, `voice.rs`, `translate.rs` | Comentarios, enlaces, medidas, voz y traducción |
 | `src/seals.rs`, `threats.rs`, `i18n.rs` | Sellos, contenido peligroso, idioma de la interfaz (`recursos/idiomas.tsv`) |
 | `vista/` | Vista previa del Explorador (DLL aparte) |
 | `src/crypt.rs`, `stamps.rs`, `recovery.rs`, `log.rs` | Contraseñas, firmas guardadas, copias de recuperación, registro |

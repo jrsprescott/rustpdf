@@ -6,7 +6,8 @@
 mod edit;
 
 pub use edit::{
-    AnnotInfo, Edit, Family, Folio, Image, LineInfo, Markup, OcrWord, Place, Rgb, Shape, Target, TextSpan, TextStyle,
+    Align, AnnotInfo, Band, Edit, Family, Folio, Image, LineInfo, Markup, OcrWord, Place, Rgb, Shape, Target, TextSpan,
+    TextStyle,
 };
 
 use std::cell::RefCell;
@@ -251,6 +252,8 @@ pdfium_api! {
     annot_subtype: FPDFAnnot_GetSubtype(Handle) -> c_int;
     annot_color: FPDFAnnot_SetColor(Handle, c_int, u32, u32, u32, u32) -> c_int;
     annot_quad: FPDFAnnot_AppendAttachmentPoints(Handle, *const [f32; 8]) -> c_int;
+    annot_quad_count: FPDFAnnot_CountAttachmentPoints(Handle) -> usize;
+    annot_quad_at: FPDFAnnot_GetAttachmentPoints(Handle, usize, *mut [f32; 8]) -> c_int;
     annot_set_rect: FPDFAnnot_SetRect(Handle, *const RectF) -> c_int;
     annot_rect: FPDFAnnot_GetRect(Handle, *mut RectF) -> c_int;
     annot_ink: FPDFAnnot_AddInkStroke(Handle, *const [f32; 2], usize) -> c_int;

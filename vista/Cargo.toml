@@ -1,6 +1,6 @@
 [package]
 name = "rustpdf-vista"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2024"
 description = "Vista previa de PDF en el Explorador de Windows"
 license = "MIT"

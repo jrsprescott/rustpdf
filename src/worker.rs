@@ -52,6 +52,12 @@ pub enum Change {
     EditVersion(u64, Edit),
     /// Borra de verdad lo que hay bajo cada zona.
     Redact(Vec<(usize, Rect)>),
+    /// Cambia un texto por otro en todas las páginas.
+    ReplaceText {
+        find: String,
+        with: String,
+        exact: bool,
+    },
     /// Busca datos personales en todas las páginas.
     FindPersonal,
     /// Resultado de un encargo hecho sobre una versión concreta.
@@ -116,6 +122,14 @@ pub enum Event {
     Signatures(Vec<Signature>),
     /// Respuesta de la entidad emisora sobre la firma con ese número.
     Revocation(usize, Revocation),
+    /// Comentarios de todo el documento.
+    Comments(Vec<crate::comments::Comment>),
+    /// Cuántas veces aparecía un texto y cuántas se cambió.
+    Replaced(usize, usize),
+    /// Avance de la lectura en voz alta con ese número.
+    Spoken(u32, Result<crate::voice::Spoken, String>),
+    /// Terminó la descarga de los idiomas para traducir del primero al segundo.
+    Translation(Result<(&'static str, &'static str), String>),
     /// Terminó un cambio pedido, saliera bien o mal.
     Settled,
     /// Tamaño aproximado con cada nivel de compresión.
@@ -439,6 +453,20 @@ impl Worker {
             let report = in_megabytes(tools, "Descargando idiomas (MB)");
             Event::Languages(crate::languages::install(&codes, &report).map(|()| codes))
         });
+    }
+
+    /// Descarga lo que falte para traducir de un idioma a otro.
+    pub fn install_translation(&self, from: &'static str, to: &'static str) {
+        self.aside_with(move |tools| {
+            let report = in_megabytes(tools, "Descargando idiomas (MB)");
+            Event::Translation(crate::translate::install(from, to, &report).map(|()| (from, to)))
+        });
+    }
+
+    /// Lee en voz alta hasta que se suelte lo que devuelve. No cuenta como trabajo en curso.
+    pub fn speak(&self, text: &str, language: &'static str, id: u32) -> crate::voice::Reading {
+        let (publish, doc) = (Arc::clone(&self.publish), self.doc);
+        crate::voice::read(text, language, move |spoken| publish(doc, Event::Spoken(id, spoken)))
     }
 
     /// Mira si hay una versión nueva. No cuenta como trabajo en curso: nadie tiene que esperarlo.
@@ -1283,6 +1311,7 @@ fn start_order(
             Ok(Outcome::Finished(finished)) => Some(Event::Finished(Ok(finished))),
             Ok(Outcome::Details(ask, details)) => Some(Event::Details(ask, details)),
             Ok(Outcome::Threats(found)) => Some(Event::Threats(found, true)),
+            Ok(Outcome::Comments(found)) => Some(Event::Comments(found)),
             Ok(Outcome::Estimates(sizes)) => Some(Event::Estimates(Ok(sizes))),
             Err(e) if is_estimate => Some(Event::Estimates(Err(e))),
             Err(e) => Some(Event::Finished(Err(e))),
@@ -1376,6 +1405,22 @@ fn on_change(session: &mut Session, change: Change, is_ocr: bool, send: &dyn Fn(
                     Ok(None)
                 }
             }
+        }
+        Change::ReplaceText { find, with, exact } => {
+            let mut counts = (0, 0);
+            let result = session.modify(|doc| {
+                counts = doc.replace_text(&find, &with, exact)?;
+                match counts {
+                    (_, 1..) => Ok(()),
+                    // Sin cambios no debe quedar nada que deshacer.
+                    (0, _) => Err(PdfError::Edit(format!("No se encontró «{find}»"))),
+                    _ => Err(PdfError::Edit("Lo encontrado está partido entre líneas y no se puede cambiar".into())),
+                }
+            });
+            result.map(|()| {
+                send(Event::Replaced(counts.0, counts.1));
+                Some(None)
+            })
         }
         Change::FindPersonal => session.doc().and_then(|doc| personal(&session.library, doc)).map(|found| {
             send(Event::Personal(found));

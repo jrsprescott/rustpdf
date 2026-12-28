@@ -9,15 +9,19 @@ use crate::assistant::Question;
 use crate::audit;
 use crate::batch::{Tools, load};
 use crate::cleanup::{self, Clean};
+use crate::comments::{self, Comment};
 use crate::compress::{self, LEVELS, Level};
 use crate::convert::{Finished, megabytes, write_file};
 use crate::crypt;
 use crate::details::{self, Details, Hidden, Properties};
 use crate::dossier::{self, Bookmark};
+use crate::links;
 use crate::lots::{self, Marker};
 use crate::pdfium::background_turn;
 use crate::resize::{self, Resize};
+use crate::sign::{self, Signing};
 use crate::threats::{self, Threat};
+use crate::translate;
 
 /// Archivo nuevo que se crea a partir del documento.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +33,12 @@ pub enum Make {
     Archive,
     /// Informe de accesibilidad; lleva el nombre del documento.
     Audit(String),
+    /// Lista de comentarios como hoja de cálculo.
+    Comments,
+    /// Documento de Word en otro idioma: del primero al segundo.
+    Translated(&'static str, &'static str),
+    /// Copia con firma digital.
+    Signed(Box<Signing>),
 }
 
 /// Cuadro que necesita conocer los datos del documento.
@@ -51,6 +61,9 @@ pub enum Order {
         path: PathBuf,
     },
     Bookmark(Bookmark),
+    Link(links::Change),
+    /// Reunir los comentarios.
+    Comments,
     Resize(Resize),
     SplitLot {
         marker: Marker,
@@ -89,6 +102,7 @@ pub enum Outcome {
     Estimates([u64; LEVELS.len()]),
     Details(Ask, Details),
     Threats(Vec<Threat>),
+    Comments(Vec<Comment>),
 }
 
 /// Vuelve a cifrar un archivo nuevo si el original tenía contraseña.
@@ -118,6 +132,18 @@ pub fn run(tools: &Tools<'_>, copy: Copy, order: Order) -> Result<Outcome, Strin
         }),
         Order::Bookmark(change) => {
             dossier::change(&copy.data, &change).map(|(data, message)| Outcome::Replace(data, message))
+        }
+        Order::Link(change) => {
+            let message = match (&change.target, change.replaces) {
+                (None, _) => "Enlace quitado",
+                (_, true) => "Enlace cambiado",
+                _ => "Enlace creado",
+            };
+            links::change(&copy.data, &change).map(replaced(message))
+        }
+        Order::Comments => {
+            (tools.report)("Reuniendo los comentarios", 0, 0);
+            comments::list(tools, copy.data).map(Outcome::Comments)
         }
         Order::Resize(how) => resize::resize(tools, copy.data, how),
         Order::SplitLot { marker, template, source, folder } => {
@@ -162,6 +188,28 @@ fn make(tools: &Tools<'_>, copy: Copy, kind: &Make, output: &Path) -> Result<Fin
             write_file(output, audit::page(name, &items).as_bytes())?;
             let message = "Informe de accesibilidad guardado".to_owned();
             return Ok(Finished { message, path: output.to_owned() });
+        }
+        Make::Comments => {
+            let found = comments::list(tools, data)?;
+            write_file(output, comments::csv(&found).as_bytes())?;
+            let message = format!("Comentarios guardados: {}", found.len());
+            return Ok(Finished { message, path: output.to_owned() });
+        }
+        Make::Translated(from, to) => {
+            write_file(output, &translate::document(tools, data, from, to)?)?;
+            let message = "Traducción creada. Revísala antes de usarla".to_owned();
+            return Ok(Finished { message, path: output.to_owned() });
+        }
+        Make::Signed(_) if is_signed => return Err("El documento ya tiene una firma digital.".into()),
+        Make::Signed(_) if password.is_some() => {
+            return Err(
+                "Quita antes la contraseña con «Quitar contraseña»: cifrar el archivo rompería la firma.".into()
+            );
+        }
+        Make::Signed(how) => {
+            (tools.report)("Firmando", 0, 0);
+            write_file(output, &sign::sign(&data, how)?)?;
+            return Ok(Finished { message: "Copia firmada digitalmente".into(), path: output.to_owned() });
         }
         Make::PerSheet(count) => {
             let library = load(tools)?;

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 use crate::i18n;
+use crate::measure::{Scale, UNITS};
 use crate::seals::{COLORS, Draft};
 
 const MAX_RECENT: usize = 12;
@@ -28,6 +29,8 @@ pub struct Settings {
     pub seal: Option<Draft>,
     /// Preguntar al abrir si hay una versión nueva.
     pub checks_updates: bool,
+    /// Escala de las medidas, si ya se eligió.
+    pub scale: Option<Scale>,
     /// Última versión nueva que ya se anunció con un cuadro.
     pub announced: String,
 }
@@ -42,6 +45,7 @@ impl Default for Settings {
             ocr: default_ocr(),
             seal: None,
             checks_updates: true,
+            scale: None,
             announced: String::new(),
         }
     }
@@ -94,6 +98,12 @@ impl Settings {
                 }
                 "actualizaciones" => s.checks_updates = value != "no",
                 "anunciada" => s.announced = value.to_owned(),
+                "medida" => {
+                    s.scale = value.split_once('|').and_then(|(ratio, unit)| {
+                        let unit = UNITS.iter().position(|u| u.0 == unit)?;
+                        Some(Scale { ratio: crate::measure::parse(ratio)?, unit })
+                    });
+                }
                 "sello_texto" => seal(&mut s).title = value.to_owned(),
                 "sello_oficina" => seal(&mut s).office = value.to_owned(),
                 "sello_responsable" => seal(&mut s).person = value.to_owned(),
@@ -117,6 +127,9 @@ impl Settings {
         out.push_str(&format!("idioma={language}\nocr={}\n", self.ocr.join("+")));
         let checks = if self.checks_updates { "si" } else { "no" };
         out.push_str(&format!("actualizaciones={checks}\nanunciada={}\n", self.announced));
+        if let Some(scale) = self.scale {
+            out.push_str(&format!("medida={}|{}\n", scale.ratio, UNITS[scale.unit.min(UNITS.len() - 1)].0));
+        }
         for (key, value) in self.seal.iter().flat_map(|s| {
             [
                 ("sello_texto", s.title.clone()),
