@@ -48,20 +48,17 @@
             <RegistryValue Root="HKLM" Key="SOFTWARE\RegisteredApplications" Name="RustPDF" Type="string" Value="SOFTWARE\RustPDF\Capabilities" />
           </Component>
           <!-- El acceso directo va al programa y toma su icono: uno «anunciado» lo guardaría en una carpeta que cambia con
-               cada versión, y la barra de tareas se quedaría sin él al actualizar. La identidad es la de `main.rs`. -->
+               cada versión, y la barra de tareas se quedaría sin él al actualizar. Sin identidad propia:
+               Windows une el acceso y la ventana por la ruta del programa. -->
           <Component Id="Acceso" Guid="*" Win64="yes">
             <Shortcut Id="MenuInicio" Directory="ProgramMenuFolder" Name="RustPDF" Target="[Carpeta]rustpdf.exe"
-                      WorkingDirectory="Carpeta" Description="Lector y editor de PDF">
-              <ShortcutProperty Key="System.AppUserModel.ID" Value="RustPDF.RustPDF" />
-            </Shortcut>
+                      WorkingDirectory="Carpeta" Description="Lector y editor de PDF" />
             <RegistryValue Root="HKCU" Key="SOFTWARE\RustPDF" Name="AccesoDirecto" Type="integer" Value="1" KeyPath="yes" />
           </Component>
           <Component Id="Escritorio" Guid="*" Win64="yes">
             <Condition><![CDATA[ESCRITORIO <> "0"]]></Condition>
             <Shortcut Id="IconoEscritorio" Directory="DesktopFolder" Name="RustPDF" Target="[Carpeta]rustpdf.exe"
-                      WorkingDirectory="Carpeta" Description="Lector y editor de PDF">
-              <ShortcutProperty Key="System.AppUserModel.ID" Value="RustPDF.RustPDF" />
-            </Shortcut>
+                      WorkingDirectory="Carpeta" Description="Lector y editor de PDF" />
             <RegistryValue Root="HKCU" Key="SOFTWARE\RustPDF" Name="IconoEscritorio" Type="integer" Value="1" KeyPath="yes" />
           </Component>
           <!-- Vista previa del Explorador. Windows la ejecuta en prevhost.exe, aparte y con pocos permisos.

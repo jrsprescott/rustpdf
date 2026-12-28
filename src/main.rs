@@ -101,7 +101,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::Shell::{
     BIF_NEWDIALOGSTYLE, BIF_NONEWFOLDERBUTTON, BIF_RETURNONLYFSDIRS, BROWSEINFOW, DefSubclassProc, DragAcceptFiles,
     DragFinish, DragQueryFileW, GPFIDL_DEFAULT, HDROP, SHBrowseForFolderW, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
-    SHChangeNotify, SHGetPathFromIDListEx, SetCurrentProcessExplicitAppUserModelID, SetWindowSubclass, ShellExecuteW,
+    SHChangeNotify, SHGetPathFromIDListEx, SetWindowSubclass, ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CS_DBLCLKS, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
@@ -274,8 +274,6 @@ fn main() {
         // Lo usan el selector de carpetas, los lectores de pantalla y la apertura de programas.
         CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED as u32);
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        // Identidad en la barra de tareas; el acceso directo del instalador lleva la misma.
-        SetCurrentProcessExplicitAppUserModelID(wide("RustPDF.RustPDF").as_ptr());
         let instance = GetModuleHandleW(ptr::null());
         let class = wide("RustPDF");
         let info = WNDCLASSEXW {
