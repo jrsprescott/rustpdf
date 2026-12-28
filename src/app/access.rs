@@ -5,7 +5,9 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use accesskit::{Action as Request, Live, Node, NodeId, Role, Toggled, TreeId, TreeInfo, TreeUpdate};
 
+use super::form::Look;
 use super::*;
+use crate::i18n::tr;
 
 const ROOT: NodeId = NodeId(1);
 const DOCUMENT: NodeId = NodeId(2);
@@ -54,12 +56,20 @@ impl App {
                 _ => String::new(),
             },
             Item::ModalOk => self.accept_label().into(),
-            Item::ModalCancel => "Cancelar".into(),
+            Item::ModalCancel => self.cancel_label().unwrap_or_default().into(),
+            Item::ModalClose => "Cerrar el cuadro".into(),
+            Item::Danger => crate::threats::summary(&self.threats),
+            Item::DangerClose => "Ocultar el aviso".into(),
             Item::ModalClear => "Limpiar".into(),
             Item::ModalKeep => "Guardar esta firma para reutilizarla".into(),
             Item::Choice(row, option) => match &self.modal {
                 Some(Modal::Form(f)) => f.rows.get(row).map_or_else(String::new, |r| {
-                    format!("{}: {}", r.label, r.options.get(option).map_or("", String::as_str))
+                    let title = r.options.get(option).map_or("", |o| &o.title);
+                    match r.look {
+                        Look::Switch => r.label.to_owned(),
+                        _ if r.label.is_empty() => title.to_owned(),
+                        _ => format!("{}: {title}", r.label),
+                    }
                 }),
                 _ => String::new(),
             },
@@ -68,6 +78,7 @@ impl App {
             Item::ToastOpen => "Abrir el resultado".into(),
             Item::ToastShow => "Mostrar en carpeta".into(),
             Item::ToastClose => "Cerrar el aviso".into(),
+            item => self.chat_name(item),
         }
     }
 
@@ -88,11 +99,20 @@ impl App {
             Item::Size(s) => Some(self.text_size == s),
             Item::ModalKeep => Some(matches!(self.modal, Some(Modal::Signature { keep: true, .. }))),
             Item::Choice(row, option) => match &self.modal {
-                Some(Modal::Form(f)) => Some(f.rows.get(row).is_some_and(|r| r.chosen == option)),
+                Some(Modal::Form(f)) => Some(f.rows.get(row).is_some_and(|r| match r.look {
+                    Look::Checks => r.is_marked(option),
+                    _ => r.chosen == option,
+                })),
                 _ => None,
             },
             _ => None,
         }
+    }
+
+    /// Las opciones de esa fila se marcan y desmarcan por separado.
+    fn has_marks(&self, row: usize) -> bool {
+        let Some(Modal::Form(f)) = &self.modal else { return false };
+        f.rows.get(row).is_some_and(|r| matches!(r.look, Look::Switch | Look::Checks))
     }
 
     /// Elementos que se pueden usar ahora, con un identificador estable.
@@ -128,12 +148,13 @@ impl App {
             let state = self.item_state(hot.item);
             let role = match hot.item {
                 Item::Tab(_) | Item::Side(_) | Item::Doc(_) => Role::Tab,
+                Item::Choice(row, _) if self.has_marks(row) => Role::CheckBox,
                 Item::Choice(..) | Item::Color(_) | Item::Width(_) | Item::Size(_) => Role::RadioButton,
                 Item::ModalKeep => Role::CheckBox,
                 _ => Role::Button,
             };
             let mut node = Node::new(role);
-            node.set_label(self.item_name(hot.item));
+            node.set_label(tr(&self.item_name(hot.item)).into_owned());
             node.set_bounds(bounds(hot.rect));
             node.add_action(Request::Click);
             node.add_action(Request::Focus);
@@ -154,12 +175,13 @@ impl App {
         if self.is_ready() && self.modal.is_none() {
             let page = self.current_page();
             let mut document = Node::new(Role::Document);
-            document.set_label(format!("{}, página {} de {}", self.file_name(), page + 1, self.layout.len()));
+            let label = format!("{}, página {} de {}", self.file_name(), page + 1, self.layout.len());
+            document.set_label(tr(&label).into_owned());
             document.set_bounds(bounds(self.area()));
             let text = self.pages.get(&page).map(|p| p.text.slice(0, usize::MAX - 1)).unwrap_or_default();
             let mut content = Node::new(Role::Label);
             content.set_value(if text.trim().is_empty() {
-                "Esta página no tiene texto. Si es un escaneo, usa «Reconocer texto».".to_owned()
+                tr("Esta página no tiene texto. Si es un escaneo, usa «Reconocer texto».").into_owned()
             } else {
                 text
             });
@@ -185,10 +207,13 @@ impl App {
         let modal = match &self.modal {
             Some(Modal::Form(f)) => {
                 let field = f.fields.get(f.active).filter(|_| self.focused.is_none());
-                format!("{}. {}. {}", f.title, f.message(), field.map_or("", |f| f.label))
+                let facts = f.rows.iter().filter(|r| r.look == Look::Facts).flat_map(|r| &r.options);
+                let facts: String = facts.map(|o| format!("{}: {}. ", tr(&o.title), tr(&o.detail))).collect();
+                let label = field.map_or("", |f| f.label);
+                format!("{}. {}. {facts}{}", tr(f.title), tr(&f.message()), tr(label))
             }
-            Some(Modal::Text { title, .. }) => (*title).to_owned(),
-            Some(Modal::Signature { .. }) => "Dibuja tu firma con el ratón".to_owned(),
+            Some(Modal::Text { title, .. }) => tr(title).into_owned(),
+            Some(Modal::Signature { .. }) => tr("Dibuja tu firma con el ratón").into_owned(),
             None => String::new(),
         };
         let state = match &self.state {
@@ -198,7 +223,12 @@ impl App {
         let toast = self.toast.as_ref().map(|t| t.text.clone()).unwrap_or_default();
         let notice = self.notice.as_ref().map(|n| n.0.clone()).unwrap_or_default();
         let progress = self.progress.clone().unwrap_or_default();
-        [modal, state, notice, toast, progress].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(". ")
+        let [state, toast, notice, progress] = [state, toast, notice, progress].map(|s| tr(&s).into_owned());
+        [modal, state, notice, toast, progress, self.spoken_answer()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(". ")
     }
 
     /// Atiende una petición de un lector de pantalla.
@@ -208,6 +238,7 @@ impl App {
             return self.click_item(item);
         }
         self.focused = Some(item);
+        self.reveal_in_form(item);
         self.redraw();
         None
     }
@@ -254,9 +285,11 @@ impl App {
         if self.focused.is_none() && has_field {
             self.activate_field(if forward { 0 } else { count - 1 });
             return;
-        } else {
-            self.focus_document();
         }
+        if let Some(item) = self.focused {
+            self.reveal_in_form(item);
+        }
+        self.focus_document();
         self.redraw();
     }
 

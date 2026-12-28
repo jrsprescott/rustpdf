@@ -5,10 +5,10 @@ use std::ptr;
 use windows_sys::Win32::Foundation::{RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CLEARTYPE_QUALITY, COLORONCOLOR, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush,
-    DIB_RGB_COLORS, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK,
-    DeleteDC, DeleteObject, DrawTextW, FillRect, GetTextExtentPoint32W, GetTextFaceW, HALFTONE, HBITMAP, HDC, HFONT,
-    HGDIOBJ, IntersectClipRect, SRCCOPY, SelectClipRgn, SelectObject, SetBkMode, SetStretchBltMode, SetTextColor,
-    StretchDIBits, TRANSPARENT,
+    DIB_RGB_COLORS, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER,
+    DT_WORDBREAK, DeleteDC, DeleteObject, DrawTextW, FillRect, GetTextExtentPoint32W, GetTextFaceW, HALFTONE, HBITMAP,
+    HDC, HFONT, HGDIOBJ, IntersectClipRect, SRCCOPY, SelectClipRgn, SelectObject, SetBkMode, SetStretchBltMode,
+    SetTextColor, StretchDIBits, TRANSPARENT,
 };
 use windows_sys::Win32::Graphics::GdiPlus::{
     CombineModeReplace, DashCapRound, FillModeAlternate, FlushIntentionSync, GdipAddPathArcI, GdipAddPathEllipse,
@@ -19,6 +19,7 @@ use windows_sys::Win32::Graphics::GdiPlus::{
     SmoothingModeAntiAlias, UnitPixel,
 };
 
+use crate::i18n::tr;
 use crate::print::bitmap_info;
 use crate::theme::{Color, colorref};
 use crate::wide;
@@ -70,6 +71,43 @@ pub fn icon_font(height: i32) -> HFONT {
     // SAFETY: fuente recién creada y sin seleccionar.
     unsafe { DeleteObject(candidate) };
     font("Segoe MDL2 Assets", height, 400)
+}
+
+/// Mide un texto ya traducido, fuera del lienzo: en una línea o repartido en el ancho dado.
+fn measured(font: HFONT, text: &str, width: Option<i32>) -> (i32, i32) {
+    if text.is_empty() {
+        return (0, 0);
+    }
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let mut r = RECT { right: width.unwrap_or(0), ..RECT::default() };
+    let format = if width.is_some() { DT_WORDBREAK } else { DT_SINGLELINE };
+    // SAFETY: el contexto temporal y la selección se deshacen aquí mismo; la longitud acompaña al puntero.
+    unsafe {
+        let dc = CreateCompatibleDC(ptr::null_mut());
+        let old = SelectObject(dc, font);
+        DrawTextW(dc, units.as_ptr(), units.len() as i32, &mut r, format | DT_NOPREFIX | DT_CALCRECT);
+        SelectObject(dc, old);
+        DeleteDC(dc);
+    }
+    (r.right, r.bottom)
+}
+
+pub fn text_width(font: HFONT, text: &str) -> i32 {
+    measured(font, &tr(text), None).0
+}
+
+/// Ancho de un texto que no es del programa.
+pub fn plain_width(font: HFONT, text: &str) -> i32 {
+    measured(font, text, None).0
+}
+
+pub fn text_height(font: HFONT, text: &str, width: i32) -> i32 {
+    plain_height(font, &tr(text), width)
+}
+
+/// Alto de un texto que no es del programa, repartido en el ancho dado.
+pub fn plain_height(font: HFONT, text: &str, width: i32) -> i32 {
+    measured(font, text, Some(width)).1
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +174,24 @@ impl Canvas {
         self.path(add, fill.map(|c| (c, 255)), border);
     }
 
+    /// Sombra suave alrededor de un recuadro, algo caída. `strength` es su opacidad máxima.
+    pub fn shadow(&self, r: RECT, radius: i32, size: i32, strength: u8) {
+        const LAYERS: i32 = 8;
+        // Las capas se superponen: cada una aporta una parte y el borde se desvanece.
+        let alpha = (i32::from(strength) / LAYERS).max(1) as u8;
+        for i in (1..=LAYERS).rev() {
+            let d = (size * i / LAYERS).max(1);
+            let drop = size / 4;
+            let layer = RECT { top: r.top + drop, bottom: r.bottom + drop, ..r };
+            self.path(|p| add_round(p, inset(layer, -d), radius + d), Some((0x0A_1020, alpha)), None);
+        }
+    }
+
+    /// Contorno con esquinas redondeadas.
+    pub fn ring(&self, r: RECT, radius: i32, color: Color, width: f32) {
+        self.path(|p| add_round(p, r, radius), None, Some((color, width)));
+    }
+
     pub fn outline(&self, r: RECT, color: Color, width: f32) {
         self.path(|p| add_round(p, r, 0), None, Some((color, width)));
     }
@@ -176,7 +232,13 @@ impl Canvas {
         }
     }
 
-    pub fn text(&self, font: HFONT, text: &str, mut r: RECT, color: Color, align: Align) {
+    /// Escribe un texto del programa en el idioma elegido.
+    pub fn text(&self, font: HFONT, text: &str, r: RECT, color: Color, align: Align) {
+        self.plain(font, &tr(text), r, color, align);
+    }
+
+    /// Escribe un texto tal cual: nombres de archivo y demás datos de la persona.
+    pub fn plain(&self, font: HFONT, text: &str, mut r: RECT, color: Color, align: Align) {
         if text.is_empty() {
             // Un `Vec` vacío da un puntero que `DrawTextW` lee aunque la longitud sea cero.
             return;
@@ -197,7 +259,7 @@ impl Canvas {
     }
 
     pub fn measure(&self, font: HFONT, text: &str) -> i32 {
-        let units: Vec<u16> = text.encode_utf16().collect();
+        let units: Vec<u16> = tr(text).encode_utf16().collect();
         let mut size = SIZE::default();
         if units.is_empty() {
             return 0;

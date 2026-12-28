@@ -3,6 +3,7 @@
 use lopdf::{Dictionary, Document as Pdf, Object, decode_text_string};
 
 use crate::batch::{Held, MIN_CHARS, Tools, load};
+use crate::i18n::{self, tr};
 use crate::objects::{self, dict_entry, entry, follow};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,7 +87,8 @@ pub fn check(tools: &Tools<'_>, data: Vec<u8>) -> Result<Vec<Item>, String> {
         items.push(Item { verdict, name, detail: if ok { good } else { bad } });
     };
     let list = scanned.iter().take(15).map(ToString::to_string).collect::<Vec<_>>().join(", ");
-    let more = if scanned.len() > 15 { format!(" y {} más", scanned.len() - 15) } else { String::new() };
+    let more =
+        if scanned.len() > 15 { tr(&format!(" y {} más", scanned.len() - 15)).into_owned() } else { String::new() };
     add(
         scanned.is_empty(),
         "El texto se puede leer",
@@ -164,21 +166,31 @@ pub fn page(file: &str, items: &[Item]) -> String {
                 Verdict::Bad => ("mal", "Por mejorar"),
                 Verdict::Check => ("ver", "Sin comprobar"),
             };
-            let (name, detail) = (escape(i.name), escape(&i.detail));
+            let (name, state, detail) = (escape(&tr(i.name)), tr(state), escape(&tr(&i.detail)));
             format!("<tr><th scope=\"row\">{name}</th><td class=\"{class}\">{state}</td><td>{detail}</td></tr>\n")
         })
         .collect();
+    let language = i18n::LANGUAGES[i18n::current()].0;
+    let [title, check, result, detail, note] = [
+        "Informe de accesibilidad",
+        "Comprobación",
+        "Resultado",
+        "Detalle",
+        "Es una ayuda para encontrar lo más común. No certifica que cumpla una norma como PDF/UA.",
+    ]
+    .map(tr);
+    let summary = tr(&summary);
     format!(
-        "<!DOCTYPE html>\n<html lang=\"es\"><head><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width\"><title>Informe de accesibilidad</title><style>\
+        "<!DOCTYPE html>\n<html lang=\"{language}\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width\"><title>{title}</title><style>\
          body{{font:16px/1.5 'Segoe UI',sans-serif;max-width:52rem;margin:2rem auto;padding:0 1rem;color:#1b1f27}}\
          table{{border-collapse:collapse;width:100%}}th,td{{text-align:left;vertical-align:top;padding:.6rem;\
          border-bottom:1px solid #8a919e}}.bien{{color:#17663a}}.mal{{color:#a3141f;font-weight:600}}</style></head>\
-         <body><h1>Informe de accesibilidad</h1><p>Documento: {}</p><p><strong>{summary}</strong></p>\
-         <table><thead><tr><th scope=\"col\">Comprobación</th><th scope=\"col\">Resultado</th>\
-         <th scope=\"col\">Detalle</th></tr></thead><tbody>\n{rows}</tbody></table>\
-         <p>Es una ayuda para encontrar lo más común. No certifica que cumpla una norma como PDF/UA.</p></body></html>\n",
-        escape(file)
+         <body><h1>{title}</h1><p>{}</p><p><strong>{summary}</strong></p>\
+         <table><thead><tr><th scope=\"col\">{check}</th><th scope=\"col\">{result}</th>\
+         <th scope=\"col\">{detail}</th></tr></thead><tbody>\n{rows}</tbody></table>\
+         <p>{note}</p></body></html>\n",
+        escape(&tr(&format!("Documento: {file}")))
     )
 }
 

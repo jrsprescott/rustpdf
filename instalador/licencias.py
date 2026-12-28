@@ -27,6 +27,9 @@ def add(title, files):
 add("PDFium 162.0.8230", [root / "vendor/pdfium/LICENSE", *sorted((root / "vendor/pdfium/licenses").iterdir())])
 add("Tesseract OCR 5.5.6 y sus datos de español e inglés", [root / "vendor/ocr/LICENSE-tesseract.txt"])
 add("Leptonica 1.87.0", [root / "vendor/ocr/leptonica-license.txt"])
+add("llama.cpp b13741 (motor del asistente) y lo que incluye", sorted((root / "vendor/ia/licencias").iterdir()))
+add("Microsoft Visual C++ 14.44 (bibliotecas de ejecución)", [])
+parts.append("(c) Microsoft Corporation. Se distribuyen sin cambios, según los términos de redistribución de Visual Studio.\n")
 missing = []
 apache = next(pathlib.Path(p["manifest_path"]).parent / "license-apache-2.0"
               for p in packages.values() if p["name"] == "windows-core")

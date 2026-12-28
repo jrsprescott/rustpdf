@@ -10,6 +10,7 @@ use std::ptr;
 use std::rc::Rc;
 
 use super::{BITMAP_BGRX, Document, FileAccess, FileWrite, Handle, Library, NORMAL_SPAN, PdfError, RectF, write_block};
+use crate::seals::{self, Seal};
 use crate::text::Rect;
 use crate::wide;
 
@@ -152,22 +153,88 @@ impl Folio {
 /// Los puntos y rectángulos van en coordenadas 0..1 de la página tal como se ve.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Edit {
-    Markup { page: usize, kind: Markup, rects: Vec<Rect>, color: Rgb },
-    Ink { page: usize, strokes: Vec<Vec<(f32, f32)>>, color: Rgb, width: f32 },
-    Shape { page: usize, kind: Shape, rect: Rect, color: Rgb, width: f32 },
-    Note { page: usize, at: (f32, f32), text: String, color: Rgb },
-    Text { page: usize, at: (f32, f32), lines: Vec<String>, style: TextStyle, frame: Option<Rect> },
-    Image { page: usize, rect: Rect, image: Image },
-    Move { page: usize, target: Target, rect: Rect },
-    Delete { page: usize, target: Target },
-    SetNote { page: usize, annot: usize, text: String },
-    ReplaceLine { page: usize, first: usize, last: usize, text: String, font: Option<Vec<u8>> },
-    InsertBlank { at: usize },
-    InsertPdf { at: usize, data: Vec<u8> },
+    Markup {
+        page: usize,
+        kind: Markup,
+        rects: Vec<Rect>,
+        color: Rgb,
+    },
+    Ink {
+        page: usize,
+        strokes: Vec<Vec<(f32, f32)>>,
+        color: Rgb,
+        width: f32,
+    },
+    Shape {
+        page: usize,
+        kind: Shape,
+        rect: Rect,
+        color: Rgb,
+        width: f32,
+    },
+    Note {
+        page: usize,
+        at: (f32, f32),
+        text: String,
+        color: Rgb,
+    },
+    Text {
+        page: usize,
+        at: (f32, f32),
+        lines: Vec<String>,
+        style: TextStyle,
+        frame: Option<Rect>,
+    },
+    Image {
+        page: usize,
+        rect: Rect,
+        image: Image,
+    },
+    /// Sello centrado en un punto, en una o en varias páginas.
+    Seal {
+        pages: Vec<usize>,
+        at: (f32, f32),
+        seal: Seal,
+    },
+    Move {
+        page: usize,
+        target: Target,
+        rect: Rect,
+    },
+    Delete {
+        page: usize,
+        target: Target,
+    },
+    SetNote {
+        page: usize,
+        annot: usize,
+        text: String,
+    },
+    ReplaceLine {
+        page: usize,
+        first: usize,
+        last: usize,
+        text: String,
+        font: Option<Vec<u8>>,
+    },
+    InsertBlank {
+        at: usize,
+    },
+    InsertPdf {
+        at: usize,
+        data: Vec<u8>,
+    },
     DeletePages(Vec<usize>),
     RotatePages(Vec<usize>),
-    MovePage { from: usize, to: usize },
-    Watermark { text: String, color: Rgb, opacity: u8 },
+    MovePage {
+        from: usize,
+        to: usize,
+    },
+    Watermark {
+        text: String,
+        color: Rgb,
+        opacity: u8,
+    },
     NumberPages,
     Folio(Folio),
     Flatten,
@@ -187,6 +254,7 @@ impl Edit {
             | Self::Delete { page, .. }
             | Self::SetNote { page, .. }
             | Self::ReplaceLine { page, .. } => Some(*page),
+            Self::Seal { pages, .. } if pages.len() == 1 => pages.first().copied(),
             _ => None,
         }
     }
@@ -512,6 +580,7 @@ impl Document {
                 annot.set_string(c"Contents", text)
             }
             Edit::Text { page, at, lines, style, frame } => self.add_text(*page, *at, lines, style, *frame),
+            Edit::Seal { pages, at, seal } => pages.iter().try_for_each(|&p| self.add_seal(p, *at, seal)),
             Edit::Image { page, rect, image } => {
                 let page = self.edit_page(*page)?;
                 let f = page.frame()?;
@@ -676,6 +745,64 @@ impl Document {
             annot.append(object, matrix)?;
         }
         annot.set_string(c"Contents", &lines.join("\n"))
+    }
+
+    /// Dibuja el sello como una sola anotación, sin salirse de la página.
+    fn add_seal(&self, page: usize, at: (f32, f32), seal: &Seal) -> Result<(), PdfError> {
+        let page = self.edit_page(page)?;
+        let f = page.frame()?;
+        let style = |bold, size| TextStyle { family: Family::Sans, bold, italic: false, size, color: seal.color };
+        let (big, small) = (style(true, seals::TITLE_SIZE), style(false, seals::LINE_SIZE));
+        let bold = self.load_font(&big, &seal.title, None)?;
+        let plain = self.load_font(&small, &seal.lines.concat(), None)?;
+        let all =
+            std::iter::once((&seal.title, &bold, big.size)).chain(seal.lines.iter().map(|l| (l, &plain, small.size)));
+        let (mut objects, mut width, mut y) = (Vec::new(), 0f64, seals::PADDING);
+        for (text, font, size) in all {
+            let object = self.text_object(font.handle, size, text)?;
+            page.fill(object, seal.color, 255);
+            let b = page.bounds(object);
+            let w = f64::from(b.right - b.left);
+            width = width.max(w);
+            // La línea base queda a unos tres cuartos del alto de la letra.
+            objects.push((object, w, y + f64::from(size) * 0.76));
+            y += f64::from(size) * 1.32;
+        }
+        let (w, h) = (width + seals::PADDING * 2.0, y + seals::PADDING - 3.0);
+        // Una página más pequeña que el sello lo encoge entero.
+        let k = (f.size.0 * 0.96 / w).min(f.size.1 * 0.96 / h).min(1.0);
+        let (w, h) = (w * k, h * k);
+        let x0 = (f64::from(at.0) * f.size.0 - w / 2.0).clamp(0.0, f.size.0 - w);
+        let y0 = (f64::from(at.1) * f.size.1 - h / 2.0).clamp(0.0, f.size.1 - h);
+        let (sw, sh) = (f.size.0, f.size.1);
+        let area =
+            Rect { x0: (x0 / sw) as f32, y0: (y0 / sh) as f32, x1: ((x0 + w) / sw) as f32, y1: ((y0 + h) / sh) as f32 };
+        let annot = page.create(ANNOT_STAMP, &f.rect(area))?;
+        for (gap, thick) in [(1.0, 1.6), (4.0, 0.6)] {
+            let frame = self.frame_object((w - gap * 2.0, h - gap * 2.0), thick, seal.color)?;
+            annot.append(frame, f.upright(x0 + gap, y0 + h - gap, 1.0, 1.0))?;
+        }
+        for (object, own, base) in objects {
+            annot.append(object, f.upright(x0 + (w - own * k) / 2.0, y0 + base * k, k, k))?;
+        }
+        let text: Vec<&str> = std::iter::once(&seal.title).chain(&seal.lines).map(String::as_str).collect();
+        annot.set_string(c"Contents", &text.join("\n"))
+    }
+
+    /// Rectángulo sin relleno, todavía suelto.
+    fn frame_object(&self, (w, h): (f64, f64), width: f32, color: Rgb) -> Result<Handle, PdfError> {
+        let api = &self.0.api;
+        // SAFETY: objeto recién creado, que pasa a quien llama.
+        unsafe {
+            let object = (api.rect_new)(0.0, 0.0, w as f32, h as f32);
+            if object.is_null() {
+                return Err(failed("No se pudo dibujar el marco."));
+            }
+            (api.object_stroke)(object, color.0.into(), color.1.into(), color.2.into(), 255);
+            (api.object_stroke_width)(object, width);
+            (api.path_mode)(object, 0, 1);
+            Ok(object)
+        }
     }
 
     fn move_target(&self, page: usize, target: Target, rect: Rect) -> Result<(), PdfError> {
@@ -1693,6 +1820,15 @@ mod tests {
                 frame: None,
             },
             Edit::Image { page: 0, rect: AREA, image: red_square() },
+            Edit::Seal {
+                pages: vec![0],
+                at: ((AREA.x0 + AREA.x1) / 2.0, (AREA.y0 + AREA.y1) / 2.0),
+                seal: Seal {
+                    title: "RECIBIDO".into(),
+                    lines: vec!["Mesa de Partes".into(), "N.º 12".into()],
+                    color: blue,
+                },
+            },
         ];
         for kind in [Markup::Highlight, Markup::Underline, Markup::Squiggly, Markup::StrikeOut] {
             cases.push(Edit::Markup { page: 0, kind, rects: vec![AREA], color: Rgb(255, 210, 0) });
@@ -1841,6 +1977,28 @@ mod tests {
         let hit = text.find("reconocido")[0];
         let r = text.rects(hit.0, hit.1)[0];
         assert!((r.x0 - 0.2).abs() < 0.02 && (r.x1 - 0.4).abs() < 0.03 && (r.y1 - 0.52).abs() < 0.02, "{r:?}");
+    }
+
+    /// Todos los alfabetos que ofrece el reconocimiento deben poder buscarse después.
+    #[test]
+    fn ocr_text_keeps_every_offered_alphabet() {
+        let _guard = TEST_LOCK.lock();
+        let library = library();
+        let doc = fixture(&library);
+        let words = ["Привет", "Ελλάδα", "Україна", "Tiếng", "Việt", "Čeština", "Ğüzel", "Łódź", "Română"];
+        let placed: Vec<OcrWord> = words
+            .iter()
+            .enumerate()
+            .map(|(i, text)| {
+                let y = 0.05 + i as f32 * 0.05;
+                OcrWord { rect: Rect { x0: 0.2, y0: y, x1: 0.4, y1: y + 0.02 }, text: (*text).into() }
+            })
+            .collect();
+        doc.add_ocr(2, &placed).expect("añade");
+        let doc = reopen(&library, &doc);
+        let text = doc.text(2).expect("texto");
+        let lost: Vec<_> = words.iter().filter(|w| text.find(w).is_empty()).collect();
+        assert!(lost.is_empty(), "no se encuentran {lost:?} en {}", text.slice(0, 999));
     }
 
     #[test]

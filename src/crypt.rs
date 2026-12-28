@@ -3,9 +3,10 @@
 use std::ptr;
 
 use windows_sys::Win32::Security::Cryptography::{
-    BCRYPT_AES_CBC_ALG_HANDLE, BCRYPT_AES_ECB_ALG_HANDLE, BCRYPT_ALG_HANDLE, BCRYPT_KEY_HANDLE,
+    BCRYPT_AES_CBC_ALG_HANDLE, BCRYPT_AES_ECB_ALG_HANDLE, BCRYPT_ALG_HANDLE, BCRYPT_HASH_HANDLE, BCRYPT_KEY_HANDLE,
     BCRYPT_SHA256_ALG_HANDLE, BCRYPT_SHA384_ALG_HANDLE, BCRYPT_SHA512_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
-    BCryptDestroyKey, BCryptEncrypt, BCryptGenRandom, BCryptGenerateSymmetricKey, BCryptHash,
+    BCryptCreateHash, BCryptDestroyHash, BCryptDestroyKey, BCryptEncrypt, BCryptFinishHash, BCryptGenRandom,
+    BCryptGenerateSymmetricKey, BCryptHash, BCryptHashData,
 };
 
 const BLOCK: usize = 16;
@@ -35,6 +36,45 @@ fn digest(algorithm: BCRYPT_ALG_HANDLE, size: usize, data: &[u8]) -> Result<Vec<
     // SAFETY: algoritmo predefinido de Windows 10 y búferes con su tamaño real; solo se lee `data`.
     check(unsafe { BCryptHash(algorithm, ptr::null(), 0, data.as_ptr(), len, out.as_mut_ptr(), size as u32) })?;
     Ok(out)
+}
+
+/// Texto al azar en hexadecimal, de 64 cifras.
+pub fn random_token() -> Result<String, String> {
+    Ok(random::<32>()?.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Huella SHA-256 de datos que llegan por partes.
+pub struct Sha256(BCRYPT_HASH_HANDLE);
+
+impl Sha256 {
+    pub fn new() -> Result<Self, String> {
+        let mut hash = ptr::null_mut();
+        // SAFETY: algoritmo predefinido; con objeto nulo Windows reserva la memoria.
+        check(unsafe { BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &mut hash, ptr::null_mut(), 0, ptr::null(), 0, 0) })?;
+        Ok(Self(hash))
+    }
+
+    pub fn update(&mut self, data: &[u8]) -> Result<(), String> {
+        data.chunks(1 << 30).try_for_each(|part| {
+            // SAFETY: solo se lee `part`, con su tamaño real.
+            check(unsafe { BCryptHashData(self.0, part.as_ptr(), part.len() as u32, 0) })
+        })
+    }
+
+    /// Huella en hexadecimal.
+    pub fn finish(self) -> Result<String, String> {
+        let mut out = [0u8; 32];
+        // SAFETY: búfer local con su tamaño real.
+        check(unsafe { BCryptFinishHash(self.0, out.as_mut_ptr(), out.len() as u32, 0) })?;
+        Ok(out.iter().map(|b| format!("{b:02x}")).collect())
+    }
+}
+
+impl Drop for Sha256 {
+    fn drop(&mut self) {
+        // SAFETY: huella creada por este tipo.
+        unsafe { BCryptDestroyHash(self.0) };
+    }
 }
 
 struct Key(BCRYPT_KEY_HANDLE);

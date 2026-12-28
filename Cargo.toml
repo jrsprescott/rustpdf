@@ -3,7 +3,7 @@ members = ["vista"]
 
 [package]
 name = "rustpdf"
-version = "1.2.0"
+version = "1.3.0"
 edition = "2024"
 description = "Lector y editor de PDF ligero para Windows"
 publish = false
@@ -19,6 +19,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Graphics_Gdi",
     "Win32_Graphics_GdiPlus",
     "Win32_Networking_WinHttp",
+    "Win32_Security_Authentication_Identity",
     "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_Storage_Xps",
@@ -28,6 +29,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Com",
     "Win32_System_DataExchange",
     "Win32_System_Diagnostics_Debug",
+    "Win32_System_JobObjects",
     "Win32_System_Kernel",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",

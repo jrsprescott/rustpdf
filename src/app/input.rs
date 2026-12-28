@@ -7,6 +7,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
 use super::*;
 use crate::dossier::Bookmark;
 use crate::gfx::contains;
+use crate::languages::{self, LANGUAGES};
 use crate::pdfium::{LinkTarget, Markup};
 use crate::text::unrotate_point;
 
@@ -57,6 +58,7 @@ impl App {
             Cmd::AutoScroll => self.auto_scroll,
             Cmd::FitWidth => self.is_ready() && self.fit == Fit::Width,
             Cmd::FitPage => self.is_ready() && self.fit == Fit::Page,
+            Cmd::Assistant => self.has_chat(),
             _ => false,
         }
     }
@@ -88,7 +90,14 @@ impl App {
             Cmd::SaveAs => return Some(Action::SaveAs),
             Cmd::Print if self.worker.is_printing() => self.warn("Ya hay una impresión en curso"),
             Cmd::Print => return Some(Action::PrintDialog),
-            Cmd::Undo => self.worker.change(Change::Undo),
+            Cmd::Undo => {
+                // Lo peligroso que se quitó vuelve con el deshacer: mejor avisar de más.
+                if !self.disarmed.is_empty() {
+                    self.threats = std::mem::take(&mut self.disarmed);
+                    self.resize();
+                }
+                self.worker.change(Change::Undo);
+            }
             Cmd::Redo => self.worker.change(Change::Redo),
             Cmd::Theme => {
                 let mut settings = self.settings.borrow_mut();
@@ -119,6 +128,9 @@ impl App {
                 return Some(Action::ChooseStamp { is_signature: cmd == Cmd::SignImage });
             }
             Cmd::Folio => self.open_form(FormKind::Folio),
+            Cmd::Seal => self.open_form(FormKind::Seal),
+            Cmd::Assistant => self.toggle_chat(),
+            Cmd::Language => self.open_form(FormKind::Language),
             Cmd::RedactHits => self.mark_hits(),
             Cmd::RedactPersonal => {
                 self.progress = Some("Buscando datos personales…".into());
@@ -137,7 +149,7 @@ impl App {
                 self.progress = Some("Preparando el reconocimiento de texto…".into());
                 self.worker.ocr();
             }
-            Cmd::Watermark => self.open_prompt(Prompt::Watermark, "Marca de agua", "BORRADOR"),
+            Cmd::Watermark => self.open_prompt(Prompt::Watermark, "Marca de agua", &crate::i18n::tr("BORRADOR")),
             Cmd::NumberPages => self.worker.edit(Edit::NumberPages),
             Cmd::Flatten => {
                 let question = "Los comentarios y campos quedarán integrados en la página y ya no se podrán mover ni \
@@ -177,6 +189,8 @@ impl App {
                         | Cmd::Properties
                         | Cmd::Attachments
                         | Cmd::HiddenData
+                        | Cmd::Review
+                        | Cmd::OcrLanguages
                         | Cmd::FromOffice(_)
                         | Cmd::FromImages
                         | Cmd::Merge
@@ -217,6 +231,11 @@ impl App {
             Cmd::Dossier => return Some(Action::ChooseDossier),
             Cmd::Properties => self.worker.order(Order::Details(Ask::Properties)),
             Cmd::Attachments => self.worker.order(Order::Details(Ask::Attachments)),
+            Cmd::Review => self.worker.order(Order::Review),
+            Cmd::OcrLanguages => {
+                let missing = LANGUAGES.iter().map(|l| if languages::is_installed(l.code) { 0 } else { l.size });
+                self.open_form(FormKind::OcrLanguages { missing: missing.collect() });
+            }
             Cmd::HiddenData => self.worker.order(Order::Details(Ask::Hidden)),
             Cmd::AddBookmark => self.open_form(FormKind::AddBookmark { page: self.current_page() }),
             Cmd::RenameBookmark | Cmd::RemoveBookmark => match self.outline_at {
@@ -309,6 +328,9 @@ impl App {
         } else if self.toast.take().is_some() {
             self.place();
         } else if self.picked.take().is_some() || self.selection.take().is_some() {
+        } else if self.chat.is_asking {
+            self.worker.cancel();
+            self.progress = Some("Cancelando…".into());
         } else if !matches!(self.tool, Tool::Select | Tool::Hand) {
             self.set_tool(Tool::Select);
         } else if self.worker.is_busy() {
@@ -559,12 +581,13 @@ impl App {
                 }
             }
             Item::Field(i) => self.activate_field(i),
-            Item::Choice(row, option) => {
-                if let Some(Modal::Form(form)) = &mut self.modal
-                    && let Some(row) = form.rows.get_mut(row)
-                {
-                    row.chosen = option;
-                }
+            Item::Choice(row, option) => self.choose(row, option),
+            Item::Danger if self.worker.is_busy() => self.warn("Espera a que termine el trabajo en curso"),
+            // Se revisa otra vez: el documento pudo cambiar desde que se abrió.
+            Item::Danger => self.worker.order(Order::Review),
+            Item::DangerClose => {
+                self.threats.clear();
+                self.resize();
             }
             Item::Saved(i) => {
                 if let Some(Modal::Signature { saved, .. }) = self.modal.take()
@@ -584,7 +607,7 @@ impl App {
                 self.focused = None;
                 self.place();
             }
-            Item::ModalOk | Item::ModalCancel => return self.close_modal(item == Item::ModalOk),
+            Item::ModalOk | Item::ModalCancel | Item::ModalClose => return self.close_modal(item == Item::ModalOk),
             Item::ModalClear => {
                 if let Some(Modal::Signature { strokes, .. }) = &mut self.modal {
                     strokes.clear();
@@ -600,6 +623,7 @@ impl App {
                     _ => None,
                 };
             }
+            item => return self.click_chat(item),
         }
         self.redraw();
         None
@@ -731,6 +755,20 @@ impl App {
     fn place_stamp(&mut self, page: usize, at: Point) {
         /// Ancho inicial respecto a la página.
         const WIDTH: f32 = 0.28;
+        if let Some((draft, everywhere)) = self.seal.take() {
+            let pages = if everywhere { (0..self.layout.len()).collect() } else { vec![page] };
+            self.worker.edit(Edit::Seal { pages, at, seal: draft.seal() });
+            // El siguiente sello lleva el número que sigue.
+            let number = crate::seals::next_number(&draft.number);
+            self.settings.borrow_mut().seal = Some(Draft { number, ..draft });
+            self.settings.borrow().save();
+            self.set_tool(if everywhere { Tool::Select } else { Tool::EditObject });
+            if !everywhere {
+                self.worker.change(Change::Pick { page, at });
+                self.tell("Arrástrala para moverla o usa las esquinas para cambiar el tamaño");
+            }
+            return;
+        }
         let Some(stamp) = self.stamp.take() else { return };
         let aspect = match &stamp {
             Stamp::Image(i) => i.size().0 as f32 / i.size().1.max(1) as f32,
@@ -949,6 +987,9 @@ impl App {
     pub fn wheel(&mut self, notches: f64, at: (i32, i32), zoom: bool, sideways: bool) {
         let area = self.area();
         if self.modal.is_some() {
+            self.scroll_form((-notches * self.line()) as i32);
+        } else if self.has_chat() && at.0 >= area.right {
+            self.scroll_chat((-notches * self.line() * 1.5) as i32);
         } else if self.has_side() && at.0 < area.left {
             let step = (notches * self.line() * 2.0) as i32;
             self.scroll_side(self.side_scroll - step);

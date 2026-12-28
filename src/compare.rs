@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::convert::{Finished, Job, Progress, write_file};
+use crate::i18n::tr;
 use crate::pdfium::{Document, Edit, Library, Markup, PdfError, Rgb};
 use crate::text::{PageText, Rect};
 
@@ -219,11 +220,12 @@ pub fn compare(
                 count(|c| c.new.is_empty()),
                 count(|c| !c.old.is_empty() && !c.new.is_empty())
             );
+            summary = tr(&summary).into_owned();
             // Las páginas escaneadas no se pueden comparar: se avisa para no dar una falsa seguridad.
             let blank = |t: &[PageText]| t.iter().filter(|p| p.chars.is_empty()).count();
             let skipped = blank(&old_texts) + blank(&texts);
             if skipped > 0 {
-                summary.push_str(&format!(" ({skipped} páginas sin texto no se compararon)"));
+                summary.push_str(&tr(&format!(" ({skipped} páginas sin texto no se compararon)")));
             }
             let found = marks(&changes, &old_words, &new_words, &texts);
             total = found.len().max(1);
@@ -259,7 +261,7 @@ fn marks(changes: &[Change], old: &[Word], new: &[Word], texts: &[PageText]) -> 
             continue;
         }
         let gone = old[c.old.clone()].iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
-        let mut text = format!("{}: {gone}", if c.new.is_empty() { "Se quitó" } else { "Antes decía" });
+        let mut text = format!("{}: {gone}", tr(if c.new.is_empty() { "Se quitó" } else { "Antes decía" }));
         if text.chars().count() > MAX_NOTE {
             text = text.chars().take(MAX_NOTE).chain(['…']).collect();
         }

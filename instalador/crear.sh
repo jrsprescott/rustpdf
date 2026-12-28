@@ -12,9 +12,12 @@ m = [json.loads(l) for l in sys.stdin]
 print([x["executable"] for x in m if x.get("executable")][-1])
 print([f for x in m for f in x.get("filenames", []) if f.endswith("rustpdf_vista.dll")][-1])')
 { read -r exe; read -r vista; } <<< "${exe//$'\r'/}"
-mkdir -p dist/ocr
+mkdir -p dist/ocr dist/ia
 cp "$exe" "$vista" vendor/pdfium/pdfium.dll dist/
 cp vendor/ocr/{tesseract.exe,spa.traineddata,eng.traineddata} dist/ocr/
+cp vendor/ia/*.{exe,dll} dist/ia/
+# Nada de lo que se entrega puede depender de algo que falte en una PC recién instalada.
+PYTHONUTF8=1 python instalador/dependencias.py dist
 python instalador/licencias.py dist/licencias.txt
 obj=$(mktemp -d); trap 'rm -rf "$obj"' EXIT
 raiz=$(cygpath -w "$PWD")

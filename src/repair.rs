@@ -4,6 +4,7 @@ use std::path::Path;
 
 use crate::batch::{Tools, load};
 use crate::convert::{Finished, decode_image, write_file};
+use crate::i18n::tr;
 use crate::objects;
 use crate::pdfium::{Document, Library, PdfError, background_turn};
 
@@ -69,9 +70,9 @@ pub fn repair(tools: &Tools<'_>, input: &Path, output: &Path) -> Result<Finished
         let count = new.page_count();
         if count > 0 {
             write_file(output, &new.to_bytes().map_err(error)?)?;
-            let mut message = format!("Se recuperaron {count} páginas");
+            let mut message = tr(&format!("Se recuperaron {count} páginas")).into_owned();
             if lost > 0 {
-                message.push_str(&format!("; {lost} no se pudieron leer"));
+                message.push_str(&tr(&format!("; {lost} no se pudieron leer")));
             }
             return Ok(Finished { message, path: output.to_owned() });
         }

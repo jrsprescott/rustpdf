@@ -1,22 +1,26 @@
 # RustPDF
 
 Lector y editor de PDF ligero para Windows 10 y 11 (64 bits), escrito en Rust. Trabaja en el propio equipo: no pide
-cuenta ni envía documentos. Se conecta en dos casos: para descargar una fuente de Google Fonts, preguntando antes, y para
-consultar a la entidad emisora si anuló el certificado de un documento firmado (envía solo el número del certificado).
+cuenta ni envía documentos. Solo se conecta para descargar lo que se le pida (una fuente de Google Fonts, un idioma del
+reconocimiento de texto o el modelo del asistente) y para consultar a la entidad emisora si anuló el certificado de un
+documento firmado (envía solo el número del certificado).
 
 ## Instalación
 
 | Caso | Cómo |
 |---|---|
-| Una PC | Abrir `dist\RustPDF-1.2.0-x64.msi` (pide administrador e instala para todos los usuarios) |
-| Muchas PC, sin ventanas | `msiexec /i RustPDF-1.2.0-x64.msi /qn` |
+| Una PC | Abrir `dist\RustPDF-1.3.0-x64.msi` (pide administrador e instala para todos los usuarios) |
+| Muchas PC, sin ventanas | `msiexec /i RustPDF-1.3.0-x64.msi /qn` |
 | Actualizar | Instalar el MSI nuevo encima; reemplaza la versión anterior |
-| Desinstalar | *Configuración → Aplicaciones*, o `msiexec /x RustPDF-1.2.0-x64.msi /qn` |
-| Sin instalar | Copiar `rustpdf.exe`, `pdfium.dll` y la carpeta `ocr` juntos (sin vista previa en el Explorador) |
+| Desinstalar | *Configuración → Aplicaciones*, o `msiexec /x RustPDF-1.3.0-x64.msi /qn` |
+| Sin instalar | Copiar `rustpdf.exe`, `pdfium.dll` y las carpetas `ocr` e `ia` juntos (sin vista previa en el Explorador) |
 
 Windows no permite que un instalador se ponga como lector predeterminado. El usuario lo elige en *Abrir con → Siempre*.
 En una red con dominio se puede fijar con la directiva «Establecer un archivo de configuración de asociaciones
 predeterminadas» y `instalador\asociaciones.xml`.
+
+El instalador trae todo lo que el programa necesita, también las bibliotecas de Visual C++: no hay que instalar nada
+antes. Al crearlo se comprueba cada ejecutable. Solo queda fuera el modelo del asistente (1,2 GB), que es opcional.
 
 El MSI no lleva firma de código, así que Windows puede mostrar «Editor desconocido».
 
@@ -24,19 +28,29 @@ El MSI no lleva firma de código, así que Windows puede mostrar «Editor descon
 
 | Pestaña | Funciones |
 |---|---|
-| Inicio | Seleccionar, guardar, imprimir, firma dibujada o por imagen, rellenar formularios, reconocer texto (OCR), buscar en una carpeta |
+| Inicio | Seleccionar, guardar, imprimir, firma dibujada o por imagen, sello, asistente, rellenar formularios, reconocer texto (OCR), buscar en una carpeta |
 | Comentar | Resaltar, subrayar, tachar, nota, texto, llamada, lápiz, formas, borrador |
 | Editar | Cambiar una línea de texto, agregar texto e imágenes, mover y borrar objetos, marca de agua, numerar, foliar |
 | Páginas | Insertar, eliminar, extraer, girar, mover, fusionar, dividir, ajustar a A4, recortar márgenes, 2 o 4 por hoja, comparar versiones, reparar |
 | Convertir | PDF a Word, Excel, PowerPoint, JPG y texto; Office e imágenes a PDF; escanear, trabajo por lotes, comprimir |
-| Escaneos | Escanear, limpiar (hojas en blanco, torcidas o giradas, intercalar reversos), separar lotes con hojas QR, vigilar una carpeta |
+| Escaneos | Escanear, elegir los idiomas que se reconocen, limpiar (hojas en blanco, torcidas o giradas, intercalar reversos), separar lotes con hojas QR, vigilar una carpeta |
 | Expediente | Armar expediente con carátula, índice y folios; marcadores, propiedades, adjuntos, datos ocultos, PDF/A, informe de accesibilidad |
-| Proteger | Censurar zonas, búsquedas o datos personales; poner y quitar contraseña |
-| Vista | Una o dos páginas, sepia, nocturno, desplazamiento automático, modo lectura, registro de errores |
+| Proteger | Censurar zonas, búsquedas o datos personales; poner y quitar contraseña; revisar si trae contenido peligroso |
+| Vista | Una o dos páginas, sepia, nocturno, desplazamiento automático, modo lectura, idioma del programa, registro de errores |
 
 - **Documentos con firma digital:** se comprueba la firma y se abren en solo lectura. Se pueden imprimir, convertir y
   copiar sin alterarlos. Se avisa si se añadió contenido después de firmar y si el certificado fue revocado. La fecha
   que se muestra es la que declara el firmante, no la de un sello de tiempo.
+- **Asistente:** resume el documento y responde preguntas citando la página. Funciona en el propio equipo, con llama.cpp;
+  el documento no sale de él. La primera vez hay que descargar un modelo: «Ligero» (1,2 GB, para PC con 8 GB de memoria)
+  o «Preciso» (2,6 GB, para PC con 16 GB). Sin Internet se puede copiar el archivo `.gguf` en una memoria USB y elegir «Usar
+  un modelo ya descargado», o dejarlo en la carpeta `ia` del programa para todos los usuarios. Puede equivocarse.
+- **Sellos:** RECIBIDO, APROBADO y otros, con fecha, número que avanza solo, oficina y responsable. Es una marca visible:
+  no reemplaza a la firma ni a la certificación del fedatario.
+- **Contenido peligroso:** al abrir un PDF se avisa si trae programas, archivos ejecutables, envío de datos o enlaces que
+  dicen una cosa y abren otra. RustPDF no ejecuta nada de eso y puede quitarlo; en los firmados solo avisa.
+- **Idiomas:** el programa está en español, inglés, portugués, francés, alemán e italiano (las traducciones se hicieron con
+  ayuda de IA). El reconocimiento de texto trae español e inglés; los demás se descargan en «Escaneos → Idiomas».
 - **Censura:** borra de verdad lo marcado. La página pasa a ser una imagen con su texto visible buscable, y del documento
   se quitan también autor, índice, adjuntos y formularios. Si la página usa plantillas o campos, que otras páginas
   podrían compartir, todo el documento pasa a imagen. La búsqueda de datos personales solo sugiere: revisa siempre.
@@ -85,6 +99,7 @@ El MSI no lleva firma de código, así que Windows puede mostrar «Editor descon
 ```sh
 tests/probar.sh                                  # todas las pruebas, en unos segundos
 cargo build --profile rapido                     # para ver cambios de la interfaz
+vendor/ia/descargar.sh                          # una vez: trae el motor del asistente
 WIX=<carpeta de WiX 3.14> instalador/crear.sh    # deja la entrega y el MSI en dist
 ```
 
@@ -102,6 +117,8 @@ Para depurar sin robar el foco: `RUSTPDF_POS=x,y`, en píxeles físicos.
 | `src/objects.rs`, `compress.rs`, `raster.rs`, `resize.rs` | Estructura interna del PDF, compresión, imágenes, tamaño de página |
 | `src/cleanup.rs`, `lots.rs`, `watch.rs`, `finder.rs` | Limpieza de escaneos, lotes con QR, carpeta vigilada, búsqueda en carpetas |
 | `src/dossier.rs`, `details.rs`, `archive.rs`, `sfnt.rs`, `audit.rs`, `repair.rs` | Expedientes, propiedades y adjuntos, PDF/A, accesibilidad, reparación |
+| `src/assistant.rs`, `languages.rs`, `download.rs` | Asistente local, idiomas del OCR, descargas con huella comprobada |
+| `src/seals.rs`, `threats.rs`, `i18n.rs` | Sellos, contenido peligroso, idioma de la interfaz (`recursos/idiomas.tsv`) |
 | `vista/` | Vista previa del Explorador (DLL aparte) |
 | `src/crypt.rs`, `stamps.rs`, `recovery.rs`, `log.rs` | Contraseñas, firmas guardadas, copias de recuperación, registro |
 | `src/access.rs` | Lectores de pantalla |

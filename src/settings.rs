@@ -3,6 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
+use crate::i18n;
+use crate::seals::{COLORS, Draft};
+
 const MAX_RECENT: usize = 12;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,12 +20,26 @@ pub struct Settings {
     pub is_dark: bool,
     pub shows_side: bool,
     pub recent: Vec<Recent>,
+    /// Idioma de la interfaz, dentro de [`i18n::LANGUAGES`].
+    pub language: usize,
+    /// Idiomas que busca el reconocimiento de texto.
+    pub ocr: Vec<String>,
+    /// Último sello usado, para no volver a escribirlo.
+    pub seal: Option<Draft>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { is_dark: false, shows_side: true, recent: Vec::new() }
+        Self { is_dark: false, shows_side: true, recent: Vec::new(), language: 0, ocr: default_ocr(), seal: None }
     }
+}
+
+fn seal(s: &mut Settings) -> &mut Draft {
+    s.seal.get_or_insert_default()
+}
+
+fn default_ocr() -> Vec<String> {
+    ["spa", "eng"].map(str::to_owned).to_vec()
 }
 
 fn file() -> Option<PathBuf> {
@@ -53,6 +70,21 @@ impl Settings {
                         s.recent.push(Recent { path: path.into(), page: page.parse().unwrap_or(0) });
                     }
                 }
+                "idioma" => s.language = i18n::index(value),
+                "ocr" => {
+                    // Se pasan a otro programa: solo códigos de letras.
+                    let is_code = |c: &&str| !c.is_empty() && c.len() < 12 && c.bytes().all(|b| b.is_ascii_lowercase());
+                    let codes: Vec<String> = value.split('+').filter(is_code).map(str::to_owned).collect();
+                    if !codes.is_empty() {
+                        s.ocr = codes;
+                    }
+                }
+                "sello_texto" => seal(&mut s).title = value.to_owned(),
+                "sello_oficina" => seal(&mut s).office = value.to_owned(),
+                "sello_responsable" => seal(&mut s).person = value.to_owned(),
+                "sello_numero" => seal(&mut s).number = value.to_owned(),
+                "sello_fecha" => seal(&mut s).has_date = value == "si",
+                "sello_color" => seal(&mut s).color = value.parse().unwrap_or(0).min(COLORS.len() - 1),
                 _ => {}
             }
         }
@@ -66,6 +98,21 @@ impl Settings {
             if self.is_dark { "oscuro" } else { "claro" },
             if self.shows_side { "si" } else { "no" }
         );
+        let language = i18n::LANGUAGES[self.language.min(i18n::LANGUAGES.len() - 1)].0;
+        out.push_str(&format!("idioma={language}\nocr={}\n", self.ocr.join("+")));
+        for (key, value) in self.seal.iter().flat_map(|s| {
+            [
+                ("sello_texto", s.title.clone()),
+                ("sello_oficina", s.office.clone()),
+                ("sello_responsable", s.person.clone()),
+                ("sello_numero", s.number.clone()),
+                ("sello_fecha", if s.has_date { "si" } else { "no" }.to_owned()),
+                ("sello_color", s.color.to_string()),
+            ]
+        }) {
+            // Un salto de línea pegado dentro de un campo crearía otra entrada.
+            out.push_str(&format!("{key}={}\n", value.replace(['\r', '\n'], " ")));
+        }
         for r in &self.recent {
             out.push_str(&format!("reciente={}|{}\n", r.page, r.path.display()));
         }
@@ -91,7 +138,9 @@ mod tests {
 
     #[test]
     fn round_trips_and_limits_recent_files() {
-        let mut s = Settings { is_dark: true, shows_side: false, recent: Vec::new() };
+        let mut s = Settings { is_dark: true, shows_side: false, language: 1, ..Settings::default() };
+        s.ocr = vec!["spa".into(), "que".into()];
+        s.seal = Some(Draft { office: "Mesa de Partes = Ñ".into(), number: "0099".into(), ..Draft::default() });
         for i in 0..20 {
             s.remember(Path::new(&format!("C:\\año | {i}.pdf")), i);
         }
@@ -99,6 +148,6 @@ mod tests {
         assert_eq!(s.recent.len(), MAX_RECENT);
         assert_eq!(s.last_page(Path::new("C:\\año | 15.pdf")), 7);
         assert_eq!(Settings::parse(&s.format()), s);
-        assert_eq!(Settings::parse("basura\ntema"), Settings::default());
+        assert_eq!(Settings::parse("basura\ntema\nocr=../x+--y"), Settings::default());
     }
 }

@@ -6,6 +6,7 @@ use lopdf::{Dictionary, Document as Pdf, Object, ObjectId, dictionary, text_stri
 
 use crate::batch::{Held, Tools, load};
 use crate::convert::{Finished, IMAGE_EXTENSIONS, Temporary, extension, load_image, write_file};
+use crate::i18n::tr;
 use crate::objects::{self, entry};
 use crate::office::{self, OFFICE_EXTENSIONS};
 use crate::pdfium::{Document, Edit, Family, Folio, Library, PdfError, Place, Rgb, TextStyle};
@@ -284,7 +285,8 @@ fn front(library: &Library, dossier: &Dossier, parts: &[Part], total: usize) -> 
         write(0, 70.0, y, lines, style(size, bold))?;
         y += height + 34.0;
     }
-    let summary = vec![format!("Documentos: {}", parts.len()), format!("Páginas: {total}")];
+    let summary = [format!("Documentos: {}", parts.len()), format!("Páginas: {total}")];
+    let summary = summary.iter().map(|s| tr(s).into_owned()).collect();
     write(0, 70.0, 700.0, summary, style(12.0, false))?;
     if !dossier.has_index {
         doc.apply(&Edit::Flatten)?;
@@ -302,11 +304,11 @@ fn front(library: &Library, dossier: &Dossier, parts: &[Part], total: usize) -> 
     for (n, rows) in parts.chunks(ROWS).enumerate() {
         let page = n + 1;
         doc.apply(&Edit::InsertBlank { at: page })?;
-        write(page, 60.0, 60.0, vec!["Índice".into()], style(20.0, true))?;
+        write(page, 60.0, 60.0, vec![tr("Índice de documentos").into_owned()], style(20.0, true))?;
         let label = if numbers.is_some() { "Folios" } else { "Páginas" };
         write(page, 60.0, 100.0, vec!["N.º".into()], style(10.0, true))?;
-        write(page, 95.0, 100.0, vec!["Documento".into()], style(10.0, true))?;
-        write(page, 420.0, 100.0, vec![label.into()], style(10.0, true))?;
+        write(page, 95.0, 100.0, vec![tr("Documento").into_owned()], style(10.0, true))?;
+        write(page, 420.0, 100.0, vec![tr(label).into_owned()], style(10.0, true))?;
         for (i, part) in rows.iter().enumerate() {
             let y = 122.0 + i as f32 * 22.0;
             let last = part.start + part.count.saturating_sub(1);
@@ -376,17 +378,17 @@ pub fn build(tools: &Tools<'_>, inputs: &[PathBuf], dossier: &Dossier, output: &
     })?;
     let mut pdf = objects::load(&data)?;
     let ahead = objects::pages(&pdf).len() - total;
-    let mut marks = vec![(0, "Carátula".to_owned(), 0)];
+    let mut marks = vec![(0, tr("Carátula").into_owned(), 0)];
     if dossier.has_index {
-        marks.push((0, "Índice".to_owned(), 1));
+        marks.push((0, tr("Índice de documentos").into_owned(), 1));
     }
     let inside: Vec<_> = parts.into_iter().map(|p| (p.name, p.start + ahead, p.outline)).collect();
     marks.extend(joined_outline(&inside));
     set_outline(&mut pdf, &marks)?;
     write_file(output, &objects::save(&mut pdf)?)?;
-    let mut message = format!("Expediente de {} documentos y {total} páginas", inside.len());
+    let mut message = tr(&format!("Expediente de {} documentos y {total} páginas", inside.len())).into_owned();
     if signed > 0 {
-        message.push_str(&format!(". {signed} tenían firma digital: conserva los originales"));
+        message.push_str(&tr(&format!(". {signed} tenían firma digital: conserva los originales")));
     }
     Ok(Finished { message, path: output.to_owned() })
 }
@@ -441,7 +443,12 @@ mod tests {
             let names: Vec<_> = outline.iter().filter(|o| o.0 == 0).map(|o| (o.1.as_str(), o.2)).collect();
             assert_eq!(
                 names,
-                [("Carátula", Some(0)), ("Índice", Some(1)), ("basico", Some(2)), ("basico", Some(2 + pages))]
+                [
+                    ("Carátula", Some(0)),
+                    ("Índice de documentos", Some(1)),
+                    ("basico", Some(2)),
+                    ("basico", Some(2 + pages))
+                ]
             );
         }
         fs::remove_file(&output).expect("se limpia");

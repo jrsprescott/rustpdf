@@ -271,6 +271,10 @@ pdfium_api! {
     object_active: FPDFPageObj_SetIsActive(Handle, c_int) -> c_int;
     object_fill: FPDFPageObj_SetFillColor(Handle, u32, u32, u32, u32) -> c_int;
     object_get_fill: FPDFPageObj_GetFillColor(Handle, *mut u32, *mut u32, *mut u32, *mut u32) -> c_int;
+    object_stroke: FPDFPageObj_SetStrokeColor(Handle, u32, u32, u32, u32) -> c_int;
+    object_stroke_width: FPDFPageObj_SetStrokeWidth(Handle, f32) -> c_int;
+    rect_new: FPDFPageObj_CreateNewRect(f32, f32, f32, f32) -> Handle;
+    path_mode: FPDFPath_SetDrawMode(Handle, c_int, c_int) -> c_int;
     text_new: FPDFPageObj_CreateTextObj(Handle, Handle, f32) -> Handle;
     text_set: FPDFText_SetText(Handle, *const u16) -> c_int;
     text_render_mode: FPDFTextObj_SetTextRenderMode(Handle, c_int) -> c_int;

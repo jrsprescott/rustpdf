@@ -6,6 +6,7 @@ use std::f64::consts::FRAC_1_SQRT_2;
 use lopdf::{Document as Pdf, ObjectId};
 
 use crate::batch::{Held, MIN_CHARS, Tools, load};
+use crate::i18n::tr;
 use crate::objects::{self, inherited, numbers};
 use crate::ocr;
 use crate::orders::Outcome;
@@ -186,13 +187,13 @@ pub fn clean(tools: &Tools<'_>, data: Vec<u8>, clean: Clean) -> Result<Outcome, 
         let list = pages.iter().take(SHOWN).map(ToString::to_string).collect::<Vec<_>>().join(", ");
         let more = if pages.len() > SHOWN { "…" } else { "" };
         let text = plural(blank.len(), "página en blanco quitada", "páginas en blanco quitadas");
-        done.push(format!("{text} ({list}{more})"));
+        done.push(format!("{} ({list}{more})", tr(&text)));
     }
     if straight > 0 {
-        done.push(plural(straight, "página enderezada", "páginas enderezadas"));
+        done.push(tr(&plural(straight, "página enderezada", "páginas enderezadas")).into_owned());
     }
     if turned > 0 {
-        done.push(plural(turned, "página girada", "páginas giradas"));
+        done.push(tr(&plural(turned, "página girada", "páginas giradas")).into_owned());
     }
     if done.is_empty() {
         return Err("No hizo falta cambiar nada: las páginas ya están derechas y con contenido.".into());

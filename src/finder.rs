@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::batch::{Held, Tools, load};
 use crate::convert::extension;
+use crate::i18n::tr;
 use crate::pdfium::PdfError;
 
 /// Archivo con el texto buscado.
@@ -38,19 +39,19 @@ impl Results {
     pub fn pending(&self) -> String {
         let mut text = String::new();
         if self.without_text > 0 {
-            text.push_str(&format!(". {} con páginas escaneadas sin texto: reconócelo antes", self.without_text));
+            text.push_str(&tr(&format!(". {} con páginas escaneadas sin texto: reconócelo antes", self.without_text)));
         }
         if self.unreadable > 0 {
-            text.push_str(&format!(". {} no se pudieron abrir", self.unreadable));
+            text.push_str(&tr(&format!(". {} no se pudieron abrir", self.unreadable)));
         }
         if self.skipped_folders > 0 {
-            text.push_str(&format!(". {} subcarpetas sin permiso", self.skipped_folders));
+            text.push_str(&tr(&format!(". {} subcarpetas sin permiso", self.skipped_folders)));
         }
         if self.was_truncated {
-            text.push_str(". Hay más archivos de los que se pueden revisar: elige una carpeta más concreta");
+            text.push_str(&tr(". Hay más archivos de los que se pueden revisar: elige una carpeta más concreta"));
         }
         if self.was_cancelled && !self.found.is_empty() {
-            text.push_str(". Búsqueda cancelada antes de terminar");
+            text.push_str(&tr(". Búsqueda cancelada antes de terminar"));
         }
         text
     }

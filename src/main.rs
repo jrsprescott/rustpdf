@@ -4,6 +4,7 @@
 mod access;
 mod app;
 mod archive;
+mod assistant;
 mod audit;
 mod batch;
 mod cleanup;
@@ -13,9 +14,12 @@ mod convert;
 mod crypt;
 mod details;
 mod dossier;
+mod download;
 mod finder;
 mod fonts;
 mod gfx;
+mod i18n;
+mod languages;
 mod layout;
 mod log;
 mod lots;
@@ -31,6 +35,7 @@ mod repair;
 mod resize;
 mod ribbon;
 mod scan;
+mod seals;
 mod settings;
 mod sfnt;
 mod signature;
@@ -38,6 +43,7 @@ mod stamps;
 mod tables;
 mod text;
 mod theme;
+mod threats;
 mod watch;
 mod worker;
 
@@ -104,6 +110,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use app::{Action, App, Controls, Pointer};
 use convert::{Export, IMAGE_EXTENSIONS, extension};
+use i18n::tr;
 use pdfium::Edit;
 use ribbon::{Cmd, Kind};
 use settings::Settings;
@@ -138,6 +145,8 @@ thread_local! {
     /// Aspecto de los campos de texto: vive fuera del estado porque Windows lo pide en cualquier momento.
     static FIELD: Cell<(u32, u32, isize)> = const { Cell::new((0, 0x00FF_FFFF, 0)) };
     static SHOWN: RefCell<(String, Option<Theme>)> = const { RefCell::new((String::new(), None)) };
+    /// Idioma en el que están nombrados los campos.
+    static NAMED: Cell<usize> = const { Cell::new(usize::MAX) };
     static PLACEMENT: RefCell<WINDOWPLACEMENT> = RefCell::new(WINDOWPLACEMENT::default());
 }
 
@@ -302,15 +311,15 @@ fn main() {
             search: edit(ES_AUTOHSCROLL),
             password: edit(ES_PASSWORD | ES_AUTOHSCROLL),
             input: edit(ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN),
+            ask: edit(ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN),
         };
         SetWindowSubclass(controls.search, Some(search_proc), 1, 0);
-        access::name_fields(&[
-            (controls.page, "Página"),
-            (controls.search, "Buscar en el documento"),
-            (controls.password, "Contraseña del PDF"),
-            (controls.input, "Texto"),
-        ]);
-        add_tab(hwnd, controls, Rc::new(RefCell::new(Settings::load())));
+        let settings = Settings::load();
+        i18n::set(settings.language);
+        if let Err(e) = languages::activate(&settings.ocr) {
+            log::error("idiomas", &e);
+        }
+        add_tab(hwnd, controls, Rc::new(RefCell::new(settings)));
         ShowWindow(hwnd, if debug.is_some() { SW_SHOWNOACTIVATE } else { SW_SHOWNORMAL });
         with(|a| a.resume(GetDpiForWindow(hwnd), false));
         refresh(hwnd);
@@ -369,7 +378,7 @@ fn recover(hwnd: HWND) {
         .map(|o| format!("• {}", o.original.file_name().unwrap_or_default().to_string_lossy()))
         .collect();
     let more = orphans.len().saturating_sub(names.len());
-    let more = if more > 0 { format!("\n• y {more} más") } else { String::new() };
+    let more = if more > 0 { format!("\n• {}", tr(&format!("y {more} más"))) } else { String::new() };
     let question = format!(
         "El programa se cerró sin guardar estos documentos:\n\n{}{more}\n\n¿Recuperarlos?\n\n\
          Sí: abrirlos ahora.\nNo: borrar las copias.\nCancelar: preguntar la próxima vez.",
@@ -426,6 +435,9 @@ fn refresh(hwnd: HWND) {
     if let Some((names, at)) = names {
         with(|a| a.set_docs(names, at));
     }
+    if NAMED.replace(i18n::current()) != i18n::current() {
+        name_controls();
+    }
     let Some((title, theme)) = with(|a| (a.title(), a.theme)) else { return };
     let (old_title, old_theme) = SHOWN.replace((title.clone(), Some(theme)));
     // SAFETY: ventana propia; los atributos son enteros de 4 bytes vivos durante cada llamada.
@@ -454,13 +466,29 @@ fn refresh(hwnd: HWND) {
         }
         let style = wide(if theme.is_dark { "DarkMode_Explorer" } else { "Explorer" });
         for child in
-            with(|a| [a.controls.page, a.controls.search, a.controls.password, a.controls.input]).into_iter().flatten()
+            with(|a| [a.controls.page, a.controls.search, a.controls.password, a.controls.input, a.controls.ask])
+                .into_iter()
+                .flatten()
         {
             SetWindowTheme(child, style.as_ptr(), ptr::null());
             InvalidateRect(child, ptr::null(), 1);
         }
         InvalidateRect(hwnd, ptr::null(), 0);
     }
+}
+
+/// Nombra los campos de texto en el idioma elegido, para los lectores de pantalla.
+fn name_controls() {
+    let Some((controls, _)) = with(|a| a.shared()) else { return };
+    let names = [
+        (controls.page, "Página"),
+        (controls.search, "Buscar en el documento"),
+        (controls.password, "Contraseña del PDF"),
+        (controls.input, "Texto"),
+        (controls.ask, "Pregunta para el asistente"),
+    ];
+    let names = names.map(|(window, name)| (window, tr(name)));
+    access::name_fields(&names.each_ref().map(|(window, name)| (*window, &**name)));
 }
 
 fn command(hwnd: HWND, cmd: Cmd) {
@@ -486,13 +514,18 @@ fn on_key(hwnd: HWND, focus: HWND, key: u16) -> bool {
         Search,
         Password,
         Input,
+        Ask,
     }
     let field = with(|a| {
         let c = &a.controls;
-        [(c.page, Field::Page), (c.search, Field::Search), (c.password, Field::Password), (c.input, Field::Input)]
-            .into_iter()
-            .find(|(h, _)| *h == focus)
-            .map(|(_, f)| f)
+        let known = [
+            (c.page, Field::Page),
+            (c.search, Field::Search),
+            (c.password, Field::Password),
+            (c.input, Field::Input),
+            (c.ask, Field::Ask),
+        ];
+        known.into_iter().find(|(h, _)| *h == focus).map(|(_, f)| f)
     })
     .flatten();
     let modal = with(|a| a.has_modal()).unwrap_or(false);
@@ -570,6 +603,7 @@ fn on_key(hwnd: HWND, focus: HWND, key: u16) -> bool {
     match field {
         Some(Field::Page) if key == VK_RETURN => with(App::submit_page).is_some(),
         Some(Field::Password) if key == VK_RETURN => with(App::submit_password).is_some(),
+        Some(Field::Ask) if key == VK_RETURN && !shift => with(App::send_question).is_some(),
         Some(_) => false,
         None if with(|a| a.key(key)).unwrap_or(false) => true,
         None if key == VK_DELETE => {
@@ -781,6 +815,11 @@ fn run(hwnd: HWND, action: Action) {
                 with(|a| a.worker.order(orders::Order::Attach(path)));
             }
         }
+        Action::ChooseModel => {
+            if let Some(path) = choose_files(hwnd, ("Modelo del asistente", "*.gguf"), false).pop() {
+                with(|a| a.worker.install_model(Err(path)));
+            }
+        }
         Action::SaveAttachment { at, name } => {
             let name = details::safe_name(&name);
             let kind = extension(Path::new(&name));
@@ -914,18 +953,18 @@ fn can_leave(hwnd: HWND, then: &Action) -> bool {
 
 fn ask(hwnd: HWND, question: &str, buttons: u32) -> i32 {
     // SAFETY: cadenas terminadas en NUL, vivas durante la llamada.
-    unsafe { MessageBoxW(hwnd, wide(question).as_ptr(), wide("RustPDF").as_ptr(), buttons | MB_ICONQUESTION) }
+    unsafe { MessageBoxW(hwnd, wide(&tr(question)).as_ptr(), wide("RustPDF").as_ptr(), buttons | MB_ICONQUESTION) }
 }
 
 fn show_error(hwnd: HWND, text: &str) {
     // SAFETY: cadenas terminadas en NUL, vivas durante la llamada.
-    unsafe { MessageBoxW(hwnd, wide(text).as_ptr(), wide("RustPDF").as_ptr(), MB_ICONERROR) };
+    unsafe { MessageBoxW(hwnd, wide(&tr(text)).as_ptr(), wide("RustPDF").as_ptr(), MB_ICONERROR) };
 }
 
 /// Elige uno o varios archivos, ordenados por nombre. Vacío si se cancela.
 fn choose_files(hwnd: HWND, (label, pattern): (&str, &str), several: bool) -> Vec<PathBuf> {
     let mut buf = vec![0u16; 65_536];
-    let filter = wide(&format!("{label}\0{pattern}\0Todos los archivos\0*.*\0"));
+    let filter = wide(&format!("{}\0{pattern}\0{}\0*.*\0", tr(label), tr("Todos los archivos")));
     let multiple = if several { OFN_ALLOWMULTISELECT } else { 0 };
     let mut info = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
@@ -957,7 +996,7 @@ fn selected_paths(buf: &[u16]) -> Vec<PathBuf> {
 
 /// Elige una carpeta.
 fn choose_folder(hwnd: HWND) -> Option<PathBuf> {
-    let title = wide("Carpeta con los archivos");
+    let title = wide(&tr("Carpeta con los archivos"));
     let info = BROWSEINFOW {
         hwndOwner: hwnd,
         lpszTitle: title.as_ptr(),
@@ -994,10 +1033,14 @@ fn choose_output_for(
     let stem = source.and_then(Path::file_stem).unwrap_or_default().to_string_lossy();
     let folder = source.and_then(Path::parent).map(|p| wide(&p.to_string_lossy()));
     let mut buf = vec![0u16; 32_768];
+    let suffix = match suffix.strip_prefix(' ') {
+        Some(word) => format!(" {}", tr(word)),
+        None => tr(suffix).into_owned(),
+    };
     for (slot, c) in buf.iter_mut().zip(format!("{stem}{suffix}.{kind}").encode_utf16()) {
         *slot = c;
     }
-    let (filter, extension) = (wide(&format!("{label}\0{pattern}\0")), wide(kind));
+    let (filter, extension) = (wide(&format!("{}\0{pattern}\0", tr(label))), wide(kind));
     let mut info = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: hwnd,
@@ -1280,7 +1323,7 @@ unsafe extern "system" fn search_proc(
                     SetBkMode(dc, TRANSPARENT as i32);
                     let mut area = RECT::default();
                     GetClientRect(hwnd, &mut area);
-                    let text: Vec<u16> = "Buscar (Ctrl+F)".encode_utf16().collect();
+                    let text: Vec<u16> = tr("Buscar (Ctrl+F)").encode_utf16().collect();
                     let format = DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
                     DrawTextW(dc, text.as_ptr(), text.len() as i32, &mut area, format);
                     SelectObject(dc, old);
@@ -1368,7 +1411,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     })
                 });
                 if dirty > 0 {
-                    ShutdownBlockReasonCreate(hwnd, wide("Hay documentos sin guardar.").as_ptr());
+                    ShutdownBlockReasonCreate(hwnd, wide(&tr("Hay documentos sin guardar.")).as_ptr());
                     return 0;
                 }
                 return 1;
@@ -1397,7 +1440,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             WM_GETMINMAXINFO => {
                 let info = &mut *(lp as *mut MINMAXINFO);
                 let dpi = GetDpiForWindow(hwnd).max(96) as i32;
-                info.ptMinTrackSize = POINT { x: 960 * dpi / 96, y: 480 * dpi / 96 };
+                info.ptMinTrackSize = POINT { x: 960 * dpi / 96, y: 560 * dpi / 96 };
             }
             WM_TIMER => {
                 with(|a| a.on_timer(wp));
@@ -1457,6 +1500,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 with(|a| {
                     if lp as HWND == a.controls.search {
                         a.search_changed();
+                    } else if lp as HWND == a.controls.input {
+                        a.input_changed();
                     }
                 });
             }

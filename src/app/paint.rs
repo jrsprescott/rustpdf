@@ -2,9 +2,11 @@
 
 use windows_sys::Win32::Graphics::Gdi::HDC;
 
+use super::form::Look;
 use super::input::SIGNATURE_INK;
 use super::*;
 use crate::gfx::{Align, Canvas, inset};
+use crate::i18n::tr;
 use crate::pdfium::Markup;
 use crate::ribbon::Icon;
 use crate::signature::{Integrity, Revocation, Trust};
@@ -12,9 +14,9 @@ use crate::theme::{Color, mix};
 
 const HIT: Color = 0xFF_D700;
 const CURRENT_HIT: Color = 0xFF_7800;
-const PAPER: Color = 0xFF_FFFF;
+pub(super) const PAPER: Color = 0xFF_FFFF;
 
-fn rgb(c: Rgb) -> Color {
+pub(super) fn rgb(c: Rgb) -> Color {
     u32::from(c.0) << 16 | u32::from(c.1) << 8 | u32::from(c.2)
 }
 
@@ -38,6 +40,9 @@ impl App {
             if self.has_side() {
                 self.paint_side(&c);
             }
+            if self.has_chat() {
+                self.paint_chat(&c);
+            }
         }
         for hot in &self.hots {
             self.paint_hot(&c, hot);
@@ -50,7 +55,13 @@ impl App {
             self.paint_hint(&c, w, h);
         }
         if let Some(hot) = self.hots.iter().find(|h| self.focused == Some(h.item)) {
-            c.outline(inset(hot.rect, self.px(1)), self.theme.text, 2.0 * self.dpi as f32 / 96.0);
+            let is_switch = matches!((&self.modal, hot.item), (Some(Modal::Form(f)), Item::Choice(row, _))
+                if f.rows.get(row).is_some_and(|r| r.look == Look::Switch));
+            // El rótulo de un interruptor llega hasta el borde: el anillo va por fuera.
+            let (dx, dy) = if is_switch { (self.px(8), 0) } else { (-self.px(1), -self.px(1)) };
+            let r = hot.rect;
+            let r = RECT { left: r.left - dx, top: r.top - dy, right: r.right + dx, bottom: r.bottom + dy };
+            c.ring(r, self.px(8), self.theme.text, 2.0 * self.dpi as f32 / 96.0);
         }
         c.present();
     }
@@ -65,7 +76,7 @@ impl App {
         // Fondo común de las pestañas, como un control segmentado.
         let tabs = self.hots.iter().filter(|h| matches!(h.item, Item::Tab(_))).map(|h| h.rect);
         if let Some(all) = tabs.reduce(|a, b| RECT { right: b.right, ..a }) {
-            c.round(inset(all, -self.px(2)), self.px(9), Some(t.canvas), None);
+            c.round(inset(all, -self.px(3)), self.px(11), Some(mix(t.canvas, t.surface, 60)), None);
         }
         let mut x = self.px(8);
         for cell in ribbon::cells(self.tab) {
@@ -140,7 +151,10 @@ impl App {
             Item::Tab(tab) => {
                 let label = ribbon::TABS.iter().find(|(x, _)| *x == tab).map_or("", |(_, l)| l);
                 if self.tab == tab {
-                    c.round(r, self.px(7), Some(if t.is_dark { t.hover } else { t.surface }), Some(t.border));
+                    c.shadow(r, self.px(8), self.px(3), 22);
+                    c.round(r, self.px(8), Some(if t.is_dark { t.hover } else { t.surface }), None);
+                } else if hovered {
+                    c.round(r, self.px(8), Some(mix(t.canvas, t.surface, 150)), None);
                 }
                 let color = if self.tab == tab {
                     t.accent
@@ -183,26 +197,40 @@ impl App {
                     Side::Signatures => "Firmas",
                 };
                 let color = if self.side == side { t.accent } else { t.muted };
-                if hovered && self.side != side {
-                    c.round(r, self.px(6), Some(t.hover), None);
-                }
-                c.text(self.fonts.small, label, r, color, Align::Center);
+                let pill = inset(r, self.px(2));
                 if self.side == side {
-                    c.fill(
-                        rect(r.left + self.px(12), r.bottom - self.px(2), r.right - r.left - self.px(24), self.px(2)),
-                        t.accent,
-                    );
+                    c.shadow(pill, self.px(7), self.px(2), 18);
+                    c.round(pill, self.px(7), Some(if t.is_dark { t.hover } else { t.surface }), None);
+                } else if hovered {
+                    c.round(pill, self.px(7), Some(mix(t.raised, t.hover, 200)), None);
                 }
+                c.text(self.fonts.note, label, pill, color, Align::Center);
             }
-            Item::OpenBig => self.paint_button(c, r, "Abrir PDF", true, hovered),
+            Item::OpenBig => {
+                c.round(r, self.px(12), Some(if hovered { mix(t.accent, t.text, 40) } else { t.accent }), None);
+                let icon = RECT { left: r.left + self.px(12), right: r.left + self.px(38), ..r };
+                c.text(self.fonts.icons, "\u{E8E5}", icon, t.on_accent, Align::Center);
+                let text = RECT { left: icon.right + self.px(4), ..r };
+                c.text(self.fonts.bold, "Abrir PDF", text, t.on_accent, Align::Left);
+            }
             Item::Card(b) => {
-                c.round(r, self.px(12), Some(if hovered { t.hover } else { t.surface }), Some(t.border));
-                let icon = RECT { bottom: r.top + self.px(54), top: r.top + self.px(8), ..r };
-                self.paint_icon(c, b.icon, icon, t.accent);
-                c.text(self.fonts.small, b.label, RECT { top: r.top + self.px(52), ..r }, t.text, Align::Center);
+                if hovered {
+                    c.shadow(r, self.px(14), self.px(10), 40);
+                }
+                c.round(r, self.px(14), Some(t.surface), Some(if hovered { t.accent } else { t.border }));
+                let size = self.px(40);
+                let back = rect((r.left + r.right - size) / 2, r.top + self.px(12), size, size);
+                if matches!(b.icon, Icon::Glyph(_)) {
+                    c.round(back, self.px(12), Some(mix(t.surface, t.accent, 30)), None);
+                }
+                self.paint_icon(c, b.icon, back, t.accent);
+                let label =
+                    RECT { left: r.left + self.px(4), right: r.right - self.px(4), top: back.bottom + self.px(4), ..r };
+                c.text(self.fonts.note, b.label, label, t.text, Align::Center);
             }
             Item::Recent(i) => self.paint_recent(c, i, r, hovered),
             Item::Banner => self.paint_banner(c, r),
+            Item::Danger => self.paint_danger(c, r),
             Item::ToastOpen | Item::ToastShow | Item::ToastClose => {}
             Item::Doc(i) => {
                 let is_current = self.doc_at == i;
@@ -212,14 +240,23 @@ impl App {
                 let color = if is_current { t.accent } else { t.text };
                 let text = RECT { left: r.left + self.px(12), right: r.right - self.px(30), ..r };
                 let name = self.docs.get(i).map_or("", String::as_str);
-                c.text(if is_current { self.fonts.bold } else { self.fonts.text }, name, text, color, Align::Left);
+                c.plain(if is_current { self.fonts.bold } else { self.fonts.text }, name, text, color, Align::Left);
             }
-            Item::DocClose(_) => {
+            Item::DocClose(_) | Item::DangerClose => {
                 if hovered {
                     c.round(r, self.px(6), Some(t.hover), None);
                 }
                 c.text(self.fonts.icons, "\u{E711}", r, t.muted, Align::Center);
             }
+            Item::ChatClose
+            | Item::ChatClear
+            | Item::ChatSend
+            | Item::ChatStop
+            | Item::ChatSummary
+            | Item::ChatCopy(_)
+            | Item::ChatPage(..)
+            | Item::ChatModel(_)
+            | Item::ChatImport => self.paint_chat_item(c, hot, hovered),
             // Se dibujan con su cuadro.
             _ => {}
         }
@@ -276,7 +313,7 @@ impl App {
         }
     }
 
-    fn paint_button(&self, c: &Canvas, r: RECT, label: &str, primary: bool, hovered: bool) {
+    pub(super) fn paint_button(&self, c: &Canvas, r: RECT, label: &str, primary: bool, hovered: bool) {
         let t = &self.theme;
         if primary {
             let fill = if hovered { mix(t.accent, t.text, 40) } else { t.accent };
@@ -314,7 +351,11 @@ impl App {
                 ),
             );
         }
-        let who = if total == 1 { last.signer.clone() } else { format!("{total} firmas · {}", last.signer) };
+        let who = if total == 1 {
+            last.signer.clone()
+        } else {
+            tr(&format!("{total} firmas · {}", last.signer)).into_owned()
+        };
         if self.signatures.iter().any(|s| s.trust != Trust::Trusted) {
             return (
                 t.warn,
@@ -330,7 +371,7 @@ impl App {
         } else {
             ""
         };
-        (t.ok, format!("Firma digital válida · {who}{note}"))
+        (t.ok, tr(&format!("Firma digital válida · {who}")).into_owned() + &tr(note))
     }
 
     fn paint_banner(&self, c: &Canvas, r: RECT) {
@@ -350,6 +391,21 @@ impl App {
             Align::Left,
         );
         c.text(self.fonts.bold, note, RECT { left: r.right - end, ..r }, color, Align::Center);
+    }
+
+    /// Aviso de contenido peligroso.
+    fn paint_danger(&self, c: &Canvas, r: RECT) {
+        let t = &self.theme;
+        c.fill(r, mix(t.surface, t.warn, 30));
+        c.fill(RECT { top: r.bottom - 1, ..r }, mix(t.surface, t.warn, 90));
+        let icon = RECT { left: r.left + self.px(10), right: r.left + self.px(36), ..r };
+        c.text(self.fonts.icons, "\u{E7BA}", icon, t.warn, Align::Center);
+        let note = "Ver detalles";
+        let end = r.right - self.px(48);
+        let start = end - c.measure(self.fonts.bold, note);
+        let text = RECT { left: r.left + self.px(42), right: start - self.px(12), ..r };
+        c.text(self.fonts.text, &crate::threats::summary(&self.threats), text, t.text, Align::Left);
+        c.text(self.fonts.bold, note, RECT { left: start, right: end + self.px(4), ..r }, t.warn, Align::Left);
     }
 
     fn paint_signatures(&self, c: &Canvas, a: RECT) {
@@ -396,6 +452,8 @@ impl App {
         let (t, area, list) = (&self.theme, self.area(), self.side_area());
         c.fill(RECT { left: 0, right: area.left, ..area }, t.surface);
         c.fill(RECT { left: area.left - 1, right: area.left, ..area }, t.border);
+        let tabs = rect(self.px(6), area.top + self.px(4), area.left - self.px(12), self.px(32));
+        c.round(tabs, self.px(9), Some(mix(t.raised, t.border, 120)), None);
         c.clipped(RECT { right: list.right - 1, ..list }, || match self.side {
             Side::Thumbs => self.paint_thumbs(c, list),
             Side::Outline => self.paint_outline(c, list),
@@ -412,6 +470,7 @@ impl App {
             if is_marked {
                 c.round(inset(r, -self.px(7)), self.px(8), Some(mix(t.surface, t.accent, 50)), None);
             }
+            self.paint_sheet_shadow(c, r, if is_marked { mix(t.surface, t.accent, 50) } else { t.surface });
             c.fill(r, PAPER);
             if let Some((region, pixels)) = self.thumbs.get(&page) {
                 c.image(pixels, (region.w, region.h), r, true);
@@ -421,6 +480,15 @@ impl App {
             let label = rect(a.left, r.bottom + self.px(4), a.right - a.left, self.px(18));
             let color = if page == current { t.accent } else { t.muted };
             c.text(self.fonts.small, &(page + 1).to_string(), label, color, Align::Center);
+        }
+    }
+
+    /// Relieve de una hoja, con rellenos lisos: es lo que más se repite al desplazarse.
+    fn paint_sheet_shadow(&self, c: &Canvas, r: RECT, back: Color) {
+        for (d, strength) in [(4, 12), (3, 18), (2, 26), (1, 40)] {
+            let d = self.px(d);
+            let layer = RECT { left: r.left - d, top: r.top - d / 2, right: r.right + d, bottom: r.bottom + d + d / 2 };
+            c.fill(layer, mix(back, 0x0A_1020, if self.theme.is_dark { strength * 2 } else { strength }));
         }
     }
 
@@ -442,7 +510,7 @@ impl App {
                 let back = rect(a.left + self.px(6), y, a.right - a.left - self.px(12), row);
                 c.round(back, self.px(6), Some(mix(t.canvas, t.accent, 50)), None);
             }
-            c.text(self.fonts.small, title, rect(left, y, a.right - left - self.px(8), row), color, Align::Left);
+            c.plain(self.fonts.small, title, rect(left, y, a.right - left - self.px(8), row), color, Align::Left);
         }
     }
 
@@ -458,7 +526,7 @@ impl App {
         for page in self.visible_pages() {
             let Some(r) = self.layout.rect(page).map(|r| self.on_screen(r)) else { continue };
             let sheet = to_rect(r);
-            c.outline(sheet, mix(t.canvas, t.muted, 90), 1.0);
+            self.paint_sheet_shadow(c, sheet, t.canvas);
             c.fill(sheet, paper);
             if let Some(b) = self.bitmaps.get(&page).filter(|b| b.region.rotation == turns) {
                 // Con otro zoom se estira la imagen anterior hasta que llega la nueva.
@@ -571,14 +639,23 @@ impl App {
         match &self.state {
             State::Loading | State::Password { .. } => {}
             _ => {
-                let Some(open) = self.hots.iter().find(|h| h.item == Item::OpenBig).map(|h| h.rect) else { return };
-                let line = |top: i32, height: i32| rect(open.left, open.top + top, area.right - open.left, height);
-                c.text(self.fonts.title, "RustPDF", line(self.px(-78), self.px(36)), t.text, Align::Left);
+                let hero = self.hero();
+                c.shadow(hero, self.px(18), self.px(10), 12);
+                c.round(hero, self.px(18), Some(t.surface), Some(t.border));
+                let badge = rect(hero.left + self.px(28), hero.top + self.px(30), self.px(56), self.px(56));
+                c.round(badge, self.px(16), Some(t.accent), None);
+                c.text(self.fonts.ribbon, "\u{EA90}", badge, t.on_accent, Align::Center);
+                let open = self.hots.iter().find(|h| h.item == Item::OpenBig).map_or(hero.right, |h| h.rect.left);
+                let text = RECT { left: badge.right + self.px(20), right: open - self.px(20), ..hero };
+                let first = RECT { top: hero.top + self.px(22), bottom: hero.top + self.px(58), ..text };
+                c.text(self.fonts.title, "RustPDF", first, t.text, Align::Left);
                 let color = if matches!(self.state, State::Failed(_)) { t.error } else { t.muted };
-                c.text(self.fonts.text, &self.start_message(), line(self.px(-40), self.px(24)), color, Align::Left);
-                c.text(self.fonts.bold, "Crear un PDF", line(self.px(58), self.px(24)), t.text, Align::Left);
+                let second = RECT { top: first.bottom + self.px(2), bottom: hero.bottom - self.px(8), ..text };
+                c.text(self.fonts.text, &self.start_message(), second, color, Align::Wrap);
+                let line = |top: i32| rect(hero.left, hero.bottom + top, hero.right - hero.left, self.px(24));
+                c.text(self.fonts.heading, "Crear un PDF", line(self.px(16)), t.text, Align::Left);
                 if !self.settings.borrow().recent.is_empty() {
-                    c.text(self.fonts.bold, "Recientes", line(self.px(186), self.px(24)), t.text, Align::Left);
+                    c.text(self.fonts.heading, "Recientes", line(self.px(156)), t.text, Align::Left);
                 }
                 return;
             }
@@ -597,26 +674,24 @@ impl App {
         let t = &self.theme;
         let settings = self.settings.borrow();
         let Some(recent) = settings.recent.get(i) else { return };
-        if hovered {
-            c.round(r, self.px(8), Some(t.hover), None);
-        }
-        let icon = RECT { right: r.left + self.px(40), ..r };
+        c.round(r, self.px(11), Some(if hovered { t.hover } else { t.surface }), Some(t.border));
+        let icon = RECT { left: r.left + self.px(6), right: r.left + self.px(44), ..r };
         c.text(self.fonts.ribbon, "\u{EA90}", icon, t.accent, Align::Center);
         let name = recent.path.file_name().unwrap_or_default().to_string_lossy();
         let folder = recent.path.parent().map(|p| p.display().to_string()).unwrap_or_default();
         let half = (r.top + r.bottom) / 2;
-        let text = RECT { left: r.left + self.px(46), right: r.right - self.px(10), ..r };
-        c.text(
+        let text = RECT { left: r.left + self.px(50), right: r.right - self.px(12), ..r };
+        c.plain(
             self.fonts.text,
             &name,
-            RECT { top: r.top + self.px(3), bottom: half + self.px(2), ..text },
+            RECT { top: r.top + self.px(5), bottom: half + self.px(2), ..text },
             t.text,
             Align::Left,
         );
-        c.text(
+        c.plain(
             self.fonts.small,
             &folder,
-            RECT { top: half, bottom: r.bottom - self.px(2), ..text },
+            RECT { top: half, bottom: r.bottom - self.px(4), ..text },
             t.muted,
             Align::Left,
         );
@@ -627,8 +702,10 @@ impl App {
     fn paint_toast(&self, c: &Canvas) {
         let Some(toast) = &self.toast else { return };
         let (t, r) = (&self.theme, self.toast_rect());
-        c.round(r, self.px(12), Some(t.popover), Some(t.border));
-        let icon = rect(r.left + self.px(10), r.top + self.px(8), self.px(28), self.px(28));
+        c.shadow(r, self.px(14), self.px(16), 60);
+        c.round(r, self.px(14), Some(t.popover), Some(t.border));
+        let icon = rect(r.left + self.px(12), r.top + self.px(10), self.px(24), self.px(24));
+        c.ellipse(icon, Some(mix(t.popover, t.ok, 40)), None);
         c.text(self.fonts.icons, "\u{E73E}", icon, t.ok, Align::Center);
         let text = rect(r.left + self.px(42), r.top + self.px(8), r.right - r.left - self.px(82), self.px(28));
         c.text(self.fonts.bold, &toast.text, text, t.text, Align::Left);
@@ -647,11 +724,15 @@ impl App {
         let Some((text, is_warning)) = &self.notice else { return };
         let t = &self.theme;
         let bottom = if self.toast.is_some() { self.toast_rect().top + self.px(4) } else { area.bottom };
-        let width = (c.measure(self.fonts.text, text) + self.px(32)).min(area.right - area.left - self.px(20));
-        let r = rect((area.left + area.right - width) / 2, bottom - self.px(48), width, self.px(34));
+        let width = (c.measure(self.fonts.text, text) + self.px(62)).min(area.right - area.left - self.px(20));
+        let r = rect((area.left + area.right - width) / 2, bottom - self.px(56), width, self.px(40));
         let color = if *is_warning { t.warn } else { t.accent };
-        c.round(r, self.px(10), Some(mix(t.popover, color, 24)), Some(mix(t.popover, color, 130)));
-        c.text(self.fonts.text, text, inset(r, self.px(6)), t.text, Align::Center);
+        c.shadow(r, self.px(12), self.px(12), 50);
+        c.round(r, self.px(12), Some(t.popover), Some(mix(t.popover, color, 120)));
+        let icon = RECT { left: r.left + self.px(10), right: r.left + self.px(38), ..r };
+        c.text(self.fonts.icons, if *is_warning { "\u{E7BA}" } else { "\u{E946}" }, icon, color, Align::Center);
+        let inner = RECT { left: icon.right + self.px(6), right: r.right - self.px(10), ..r };
+        c.text(self.fonts.text, text, inner, t.text, Align::Left);
     }
 
     /// Ayuda del botón bajo el ratón, o contenido de una nota.
@@ -661,8 +742,9 @@ impl App {
             let height = self.px(16 * lines.min(12) as i32 + 20);
             let left = (x + self.px(14)).min(w - width - self.px(8));
             let r = rect(left, (y + self.px(14)).min(h - height - self.px(8)), width, height);
-            c.round(r, self.px(8), Some(0xFF_F6CC), Some(0xE5_D48A));
-            c.text(self.fonts.small, text, inset(r, self.px(10)), 0x3A_3216, Align::Wrap);
+            c.shadow(r, self.px(10), self.px(10), 50);
+            c.round(r, self.px(10), Some(0xFF_F6CC), Some(0xE5_D48A));
+            c.plain(self.fonts.small, text, inset(r, self.px(10)), 0x3A_3216, Align::Wrap);
             return;
         }
         // La ayuda sirve igual para quien usa el teclado.
@@ -677,82 +759,12 @@ impl App {
         let below = hot.rect.bottom + self.px(6);
         let top = if below + height > h { hot.rect.top - height - self.px(6) } else { below };
         let r = rect(left, top, width, height);
-        c.round(r, self.px(6), Some(t.text), None);
+        c.round(r, self.px(8), Some(t.text), None);
         c.text(self.fonts.small, b.hint, r, t.surface, Align::Center);
     }
 
-    fn paint_modal(&self, c: &Canvas, w: i32, h: i32) {
-        let (t, m) = (&self.theme, self.modal_rect());
-        c.tint(rect(0, 0, w, h), 0x00_0000, 90);
-        c.round(m, self.px(14), Some(t.popover), Some(t.border));
-        let title = rect(m.left + self.px(20), m.top + self.px(12), m.right - m.left - self.px(40), self.px(32));
-        let name = match &self.modal {
-            Some(Modal::Text { title, .. }) => title,
-            Some(Modal::Form(form)) => form.title,
-            _ => "Dibuja tu firma",
-        };
-        c.text(self.fonts.bold, name, title, t.text, Align::Left);
-        match &self.modal {
-            Some(Modal::Form(form)) => self.paint_form(c, form),
-            Some(Modal::Signature { strokes, saved, keep }) => {
-                let pad = self.pad();
-                c.round(pad, self.px(8), Some(PAPER), Some(t.border));
-                let y = pad.bottom - self.px(50);
-                c.fill(rect(pad.left + self.px(40), y, pad.right - pad.left - self.px(80), 1), 0xC4_CCDA);
-                let (pw, ph) = ((pad.right - pad.left) as f32, (pad.bottom - pad.top) as f32);
-                for s in strokes {
-                    let points: Vec<_> =
-                        s.iter().map(|p| (pad.left as f32 + p.0 * pw, pad.top as f32 + p.1 * ph)).collect();
-                    c.line(&points, rgb(SIGNATURE_INK), 2.4 * self.dpi as f32 / 96.0);
-                }
-                self.paint_saved(c, saved, *keep);
-            }
-            _ => {
-                let field = RECT {
-                    left: m.left + self.px(20),
-                    top: m.top + self.px(54),
-                    right: m.right - self.px(20),
-                    bottom: m.bottom - self.px(62),
-                };
-                c.round(field, self.px(8), Some(t.raised), Some(t.border));
-            }
-        }
-        for hot in &self.hots {
-            let hovered = self.hover == Some(hot.item);
-            match hot.item {
-                Item::ModalOk => self.paint_button(c, hot.rect, self.accept_label(), true, hovered),
-                Item::ModalCancel => self.paint_button(c, hot.rect, "Cancelar", false, hovered),
-                Item::ModalClear => self.paint_button(c, hot.rect, "Limpiar", false, hovered),
-                _ => {}
-            }
-        }
-    }
-
-    fn paint_form(&self, c: &Canvas, form: &Form) {
-        let (t, l) = (&self.theme, self.form_layout(form));
-        let color = if form.error.is_some() { t.error } else { t.muted };
-        c.text(self.fonts.small, &form.message(), l.note, color, Align::Wrap);
-        for (i, (field, (label, r))) in form.fields.iter().zip(&l.fields).enumerate() {
-            let is_active = i == form.active;
-            c.text(self.fonts.text, field.label, *label, t.text, Align::Left);
-            c.round(*r, self.px(8), Some(t.raised), Some(if is_active { t.accent } else { t.muted }));
-            if !is_active {
-                let inner = RECT { left: r.left + self.px(9), right: r.right - self.px(8), ..*r };
-                c.text(self.fonts.text, &field.text, inner, t.text, Align::Left);
-            }
-        }
-        for (row, r) in form.rows.iter().zip(&l.labels) {
-            c.text(self.fonts.text, row.label, *r, t.text, Align::Left);
-        }
-        for (row, option, r) in l.options {
-            let Some(data) = form.rows.get(row) else { continue };
-            let (is_chosen, hovered) = (data.chosen == option, self.hover == Some(Item::Choice(row, option)));
-            self.paint_button(c, r, data.options.get(option).map_or("", String::as_str), is_chosen, hovered);
-        }
-    }
-
     /// Casilla para guardar la firma y las que ya están guardadas.
-    fn paint_saved(&self, c: &Canvas, saved: &[(Saved, Preview)], keep: bool) {
+    pub(super) fn paint_saved(&self, c: &Canvas, saved: &[(Saved, Preview)], keep: bool) {
         let t = &self.theme;
         for hot in &self.hots {
             let (r, hovered) = (hot.rect, self.hover == Some(hot.item));
@@ -760,10 +772,7 @@ impl App {
                 Item::ModalKeep => {
                     let size = self.px(18);
                     let check = rect(r.left, (r.top + r.bottom - size) / 2, size, size);
-                    c.round(check, self.px(4), Some(if keep { t.accent } else { t.raised }), Some(t.muted));
-                    if keep {
-                        c.text(self.fonts.small, "✓", check, t.on_accent, Align::Center);
-                    }
+                    self.paint_check(c, check, keep);
                     let text = RECT { left: check.right + self.px(8), ..r };
                     c.text(self.fonts.text, "Guardar para reutilizarla (solo tu usuario)", text, t.text, Align::Left);
                 }

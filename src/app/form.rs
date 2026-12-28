@@ -8,10 +8,14 @@ use crate::convert::megabytes;
 use crate::details::{Details, HIDDEN, Hidden, Properties};
 use crate::dossier::{Bookmark, Dossier, display_name};
 use crate::finder::Results;
+use crate::i18n;
+use crate::languages::{self, LANGUAGES};
 use crate::lots::MAX_SHEETS;
 use crate::orders::saved;
 use crate::pdfium::{Folio, Place};
 use crate::resize::Resize;
+use crate::seals::{self, Draft};
+use crate::threats::Threat;
 
 pub(super) enum FormKind {
     Folio,
@@ -40,6 +44,17 @@ pub(super) enum FormKind {
     Compress {
         sizes: Option<(u64, [u64; LEVELS.len()])>,
     },
+    Seal,
+    /// Contenido peligroso, y si se puede quitar.
+    Threats {
+        found: Vec<Threat>,
+        can_remove: bool,
+    },
+    /// Idiomas del reconocimiento, con los bytes que falta descargar de cada uno.
+    OcrLanguages {
+        missing: Vec<u64>,
+    },
+    Language,
 }
 
 /// Campo de texto. Solo uno a la vez se escribe de verdad; los demás se dibujan.
@@ -54,10 +69,45 @@ impl Field {
     }
 }
 
+/// Aspecto pedido para una fila; `Auto` elige según lo que quepa.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Look {
+    Auto,
+    /// Sí o no. La primera opción es «sí».
+    Switch,
+    /// Fichas con explicación.
+    Cards,
+    /// Una opción por línea, para nombres largos.
+    List,
+    /// Se pueden marcar varias.
+    Checks,
+    /// Solo informa: no se elige nada.
+    Facts,
+}
+
+#[derive(Default)]
+pub(super) struct Choice {
+    pub title: String,
+    pub detail: String,
+    /// Dato corto a la derecha.
+    pub tag: String,
+    /// Es un nombre propio o un dato: no se traduce.
+    pub is_literal: bool,
+}
+
 pub(super) struct Row {
     pub label: &'static str,
-    pub options: Vec<String>,
+    pub options: Vec<Choice>,
     pub chosen: usize,
+    /// Opciones marcadas, si se admiten varias.
+    pub marks: Vec<usize>,
+    pub look: Look,
+}
+
+impl Row {
+    pub fn is_marked(&self, option: usize) -> bool {
+        self.marks.contains(&option)
+    }
 }
 
 pub(super) struct Form {
@@ -69,6 +119,8 @@ pub(super) struct Form {
     pub active: usize,
     pub rows: Vec<Row>,
     pub error: Option<&'static str>,
+    /// Cuánto se ha desplazado el contenido, si no cabe.
+    pub scroll: i32,
 }
 
 impl Form {
@@ -81,25 +133,67 @@ impl Form {
     pub fn message(&self) -> String {
         match (self.error, &self.kind) {
             (Some(e), _) => e.to_owned(),
-            (None, FormKind::Compress { sizes }) => {
-                let (_, name, about) = LEVELS[self.chosen(0).min(LEVELS.len() - 1)];
-                let state = match sizes {
-                    None => "Calculando cuánto ocuparía…".to_owned(),
-                    Some((now, _)) => format!("Ahora ocupa {}.", megabytes(*now)),
-                };
-                format!("{name}. {about}. {state}")
-            }
+            (None, FormKind::Compress { sizes }) => match sizes {
+                None => "Se creará una copia más ligera. Calculando cuánto ocuparía con cada nivel…".to_owned(),
+                Some((now, _)) => {
+                    format!("Se creará una copia más ligera. Ahora ocupa {}.", megabytes(*now))
+                }
+            },
             (None, FormKind::Found(found)) => {
-                let mut text =
-                    format!("«{}» está en {} de {} archivos", found.query, found.found.len(), found.searched);
+                let text = format!("«{}» está en {} de {} archivos", found.query, found.found.len(), found.searched);
+                let mut text = i18n::tr(&text).into_owned();
                 if found.found.len() > MAX_FOUND {
-                    text.push_str(&format!("; se muestran los {MAX_FOUND} con más coincidencias"));
+                    text.push_str(&i18n::tr(&format!("; se muestran los {MAX_FOUND} con más coincidencias")));
                 }
                 text.push_str(&found.pending());
                 text
             }
+            (None, FormKind::OcrLanguages { missing }) => {
+                let chosen = |i: &usize| self.rows.first().is_some_and(|r| r.is_marked(*i));
+                match (0..missing.len()).filter(chosen).map(|i| missing[i]).sum() {
+                    0 => self.note.to_owned(),
+                    size => format!("Se descargarán {} de la página oficial de Tesseract.", megabytes(size)),
+                }
+            }
             _ => self.note.to_owned(),
         }
+    }
+}
+
+impl Form {
+    /// Icono de la cabecera.
+    pub fn icon(&self) -> &'static str {
+        match self.kind {
+            FormKind::Folio => "\u{E9D5}",
+            FormKind::Protect => "\u{E72E}",
+            FormKind::Batch(_) => "\u{E8B7}",
+            FormKind::Scan => "\u{E8FE}",
+            FormKind::Clean => "\u{E771}",
+            FormKind::Dossier(_) => "\u{E8F1}",
+            FormKind::Resize => "\u{E7A8}",
+            FormKind::SplitLot => "\u{E8C6}",
+            FormKind::Sheets => "\u{ED14}",
+            FormKind::Search(_) | FormKind::Found(_) => "\u{E721}",
+            FormKind::Watch(_) => "\u{E890}",
+            FormKind::AddBookmark { .. } | FormKind::RenameBookmark { .. } => "\u{E8A4}",
+            FormKind::Properties(_) => "\u{E946}",
+            FormKind::Attachments(_) => "\u{E723}",
+            FormKind::Hidden(_) => "\u{ED1A}",
+            FormKind::Compress { .. } => "\u{E73F}",
+            FormKind::Seal => "\u{E73A}",
+            FormKind::Threats { .. } => "\u{E7BA}",
+            FormKind::OcrLanguages { .. } => "\u{F2B7}",
+            FormKind::Language => "\u{E774}",
+        }
+    }
+
+    pub fn is_warning(&self) -> bool {
+        matches!(self.kind, FormKind::Threats { .. })
+    }
+
+    /// Muestra cómo quedará el sello.
+    pub fn has_preview(&self) -> bool {
+        matches!(self.kind, FormKind::Seal)
     }
 }
 
@@ -114,25 +208,25 @@ fn task(task: usize, level: usize) -> Task {
     }
 }
 
-/// Nombre recortado para que quepa en un botón.
-fn short(name: &str) -> String {
-    const MAX: usize = 48;
-    if name.chars().count() <= MAX { name.to_owned() } else { name.chars().take(MAX - 1).chain(['…']).collect() }
+fn named(title: &str) -> Choice {
+    Choice { title: title.to_owned(), ..Choice::default() }
 }
 
-/// Posición de cada parte del cuadro.
-#[derive(Default)]
-pub(super) struct FormLayout {
-    pub all: RECT,
-    pub note: RECT,
-    /// Nombre y recuadro de cada campo.
-    pub fields: Vec<(RECT, RECT)>,
-    pub labels: Vec<RECT>,
-    pub options: Vec<(usize, usize, RECT)>,
+fn literal(title: &str) -> Choice {
+    Choice { is_literal: true, ..named(title) }
+}
+
+fn choices<S: Into<String>>(titles: impl IntoIterator<Item = S>) -> Vec<Choice> {
+    titles.into_iter().map(|t| Choice { title: t.into(), ..Choice::default() }).collect()
 }
 
 fn row(label: &'static str, options: &[&'static str]) -> Row {
-    Row { label, options: options.iter().map(|o| (*o).to_owned()).collect(), chosen: 0 }
+    Row { label, options: choices(options.iter().copied()), chosen: 0, marks: Vec::new(), look: Look::Auto }
+}
+
+/// Interruptor. `chosen` vale 0 cuando está encendido.
+fn switch(label: &'static str, is_on: bool) -> Row {
+    Row { look: Look::Switch, chosen: usize::from(!is_on), ..row(label, &["Sí"]) }
 }
 
 const PLACES: [(Place, &str); 4] = [
@@ -145,6 +239,18 @@ const PLACES: [(Place, &str); 4] = [
 /// Nivel de compresión que se propone, dentro de [`LEVELS`].
 const MEDIUM: usize = 2;
 
+fn seal_draft(form: &Form) -> Draft {
+    let value = |i: usize| form.fields.get(i).map_or("", |f| f.text.trim()).to_owned();
+    Draft {
+        title: value(0),
+        office: value(1),
+        person: value(2),
+        number: value(3),
+        has_date: form.chosen(3) == 0,
+        color: form.chosen(1),
+    }
+}
+
 impl App {
     pub(super) fn open_form(&mut self, kind: FormKind) {
         self.close_inline();
@@ -156,7 +262,7 @@ impl App {
                 vec![
                     row("Posición", &PLACES.map(|p| p.1)),
                     row("Orden", &["De la primera a la última", "De la última a la primera"]),
-                    row("En letras", &["No", "Sí"]),
+                    switch("Añadir debajo el número en letras", false),
                 ],
             ),
             FormKind::Protect => (
@@ -178,17 +284,17 @@ impl App {
                 "Escanear a PDF",
                 "Elegirás el escáner en la ventana de Windows. Con texto buscable tarda unos segundos más por hoja.",
                 Vec::new(),
-                vec![row("Texto buscable", &["Sí", "No"])],
+                vec![switch("Reconocer el texto de las hojas", true)],
             ),
             FormKind::Clean => (
                 "Limpiar escaneo",
                 "Solo cambia las hojas escaneadas. Puedes deshacerlo con Ctrl+Z.",
                 Vec::new(),
                 vec![
-                    row("En blanco", &["Quitar", "Dejar"]),
-                    row("Torcidas", &["Enderezar", "Dejar"]),
-                    row("Giradas", &["Poner del derecho", "Dejar"]),
-                    row("Caras", &["Como están", "Intercalar reversos", "Intercalar, reversos en orden"]),
+                    switch("Quitar las hojas en blanco", true),
+                    switch("Enderezar las hojas torcidas", true),
+                    switch("Poner del derecho las hojas giradas", true),
+                    row("Orden de las caras", &["Como están", "Intercalar reversos", "Intercalar, reversos en orden"]),
                 ],
             ),
             FormKind::Dossier(files) => (
@@ -201,7 +307,7 @@ impl App {
                     Field::new("Primer folio", "000001"),
                 ],
                 vec![
-                    row("Índice", &["Sí", "No"]),
+                    switch("Crear un índice de los archivos", true),
                     row("Foliar", &["De la primera a la última", "De la última a la primera", "No"]),
                 ],
             ),
@@ -220,7 +326,7 @@ impl App {
             FormKind::Sheets => (
                 "Crear hojas separadoras",
                 "Una hoja por nombre, separados por punto y coma. Se colocan delante de cada documento al escanear.",
-                vec![Field::new("Nombres", "Documento 1; Documento 2; Documento 3")],
+                vec![Field::new("Nombres", &i18n::tr("Documento 1; Documento 2; Documento 3"))],
                 Vec::new(),
             ),
             FormKind::Search(_) => (
@@ -234,14 +340,15 @@ impl App {
                 "",
                 Vec::new(),
                 vec![Row {
-                    label: "Abrir",
+                    label: "",
                     options: found
                         .found
                         .iter()
                         .take(MAX_FOUND)
-                        .map(|f| format!("{} · {}", short(&display_name(&f.path)), f.hits))
+                        .map(|f| Choice { tag: f.hits.to_string(), ..literal(&display_name(&f.path)) })
                         .collect(),
-                    chosen: 0,
+                    look: Look::List,
+                    ..row("", &[])
                 }],
             ),
             FormKind::Watch(_) => (
@@ -256,7 +363,7 @@ impl App {
             FormKind::AddBookmark { page } => (
                 "Añadir marcador",
                 "Aparecerá en el panel «Índice» y llevará a la página actual.",
-                vec![Field::new("Nombre", &format!("Página {}", page + 1))],
+                vec![Field::new("Nombre", &i18n::tr(&format!("Página {}", page + 1)))],
                 Vec::new(),
             ),
             FormKind::RenameBookmark { at } => (
@@ -288,7 +395,11 @@ impl App {
                 Vec::new(),
                 vec![
                     row("Acción", &["Guardar", "Quitar", "Agregar otro"]),
-                    Row { label: "Archivo", options: names.iter().map(|n| short(n)).collect(), chosen: 0 },
+                    Row {
+                        options: names.iter().map(|n| literal(n)).collect(),
+                        look: Look::List,
+                        ..row("Archivo", &[])
+                    },
                 ],
             ),
             FormKind::Hidden(found) => (
@@ -299,21 +410,74 @@ impl App {
                     "Esto lleva el documento además de lo que se lee. Puedes deshacerlo antes de guardar."
                 },
                 Vec::new(),
-                HIDDEN
-                    .iter()
-                    .filter(|(h, _)| found.hidden.contains(h))
-                    .map(|(_, name)| row(name, &["Quitar", "Dejar"]))
-                    .collect(),
+                HIDDEN.iter().filter(|(h, _)| found.hidden.contains(h)).map(|(_, name)| switch(name, true)).collect(),
             ),
             FormKind::Compress { .. } => {
-                ("Comprimir PDF", "", Vec::new(), vec![Row { chosen: MEDIUM, ..row("Nivel", &LEVELS.map(|l| l.1)) }])
+                let levels = LEVELS.iter().map(|(_, name, about)| Choice { detail: (*about).into(), ..named(name) });
+                let row = Row { options: levels.collect(), chosen: MEDIUM, look: Look::Cards, ..row("", &[]) };
+                ("Comprimir PDF", "", Vec::new(), vec![row])
+            }
+            FormKind::Seal => {
+                let draft = self.settings.borrow().seal.clone().unwrap_or_else(Draft::first);
+                let model = seals::MODELS.iter().position(|m| i18n::tr(m.1) == draft.title);
+                (
+                    "Poner un sello",
+                    "Es una marca visible con tus datos; no reemplaza a la firma. Después haz clic donde quieras ponerlo.",
+                    vec![
+                        Field::new("Texto", &draft.title),
+                        Field::new("Oficina", &draft.office),
+                        Field::new("Responsable", &draft.person),
+                        Field::new("Número", &draft.number),
+                    ],
+                    vec![
+                        Row { chosen: model.unwrap_or(usize::MAX), ..row("Modelo", &seals::MODELS.map(|m| m.0)) },
+                        Row { chosen: draft.color, ..row("Color", &seals::COLORS.map(|c| c.0)) },
+                        row("Páginas", &["Donde haga clic", "En todas"]),
+                        switch("Incluir la fecha y la hora", draft.has_date),
+                    ],
+                )
+            }
+            FormKind::Threats { found, can_remove } => (
+                "Contenido que puede ser peligroso",
+                if *can_remove {
+                    "RustPDF no ejecuta nada de esto, pero otros programas sí podrían. Puedes quitarlo sin tocar las páginas."
+                } else {
+                    "RustPDF no ejecuta nada de esto, pero otros programas sí podrían. No se puede quitar porque está firmado."
+                },
+                Vec::new(),
+                vec![Row {
+                    options: found.iter().map(|t| Choice { detail: t.detail(), ..named(t.title()) }).collect(),
+                    look: Look::Facts,
+                    ..row("", &[])
+                }],
+            ),
+            FormKind::OcrLanguages { missing } => {
+                let options = LANGUAGES.iter().zip(missing).map(|(l, &size)| Choice {
+                    tag: if size > 0 { megabytes(size) } else { String::new() },
+                    ..named(l.name)
+                });
+                let chosen = &self.settings.borrow().ocr;
+                let marks = (0..LANGUAGES.len()).filter(|&i| chosen.iter().any(|c| c == LANGUAGES[i].code)).collect();
+                let row = Row { options: options.collect(), marks, look: Look::Checks, ..row("", &[]) };
+                (
+                    "Idiomas del reconocimiento de texto",
+                    "Marca solo los que uses: con más idiomas tarda más y se equivoca más.",
+                    Vec::new(),
+                    vec![row],
+                )
+            }
+            FormKind::Language => {
+                let options = i18n::LANGUAGES.iter().map(|l| literal(l.1)).collect();
+                let row = Row { options, chosen: i18n::current(), ..row("", &[]) };
+                ("Idioma del programa", "Cambia los menús y los mensajes, no tus documentos.", Vec::new(), vec![row])
             }
         };
         let has_field = !fields.is_empty();
         // El foco empieza en lo que ya está elegido.
-        let first = rows.first().map(|r| Item::Choice(0, r.chosen));
+        let first = rows.first().filter(|r| r.look != Look::Facts).map(|r| Item::Choice(0, r.chosen));
         let text = fields.first().map(|f| f.text.clone()).unwrap_or_default();
-        self.modal = Some(Modal::Form(Box::new(Form { kind, title, note, fields, active: 0, rows, error: None })));
+        self.modal =
+            Some(Modal::Form(Box::new(Form { kind, title, note, fields, active: 0, rows, error: None, scroll: 0 })));
         self.focused = None;
         self.put(self.controls.input, &text);
         self.place();
@@ -324,44 +488,6 @@ impl App {
             self.focus_document();
             self.redraw();
         }
-    }
-
-    pub(super) fn form_layout(&self, form: &Form) -> FormLayout {
-        let (w, h) = self.client();
-        let (width, pad, line) = (self.px(560), self.px(22), self.px(32));
-        let inner = width - pad * 2;
-        let label_w = self.px(110);
-        let mut l = FormLayout { note: rect(pad, self.px(50), inner, self.px(38)), ..FormLayout::default() };
-        let mut y = self.px(100);
-        for _ in &form.fields {
-            l.fields.push((rect(pad, y, label_w, line), rect(pad + label_w, y, inner - label_w, line)));
-            y += line + self.px(12);
-        }
-        for (r, row) in form.rows.iter().enumerate() {
-            l.labels.push(rect(pad, y, label_w, line));
-            let mut x = pad + label_w;
-            for (o, option) in row.options.iter().enumerate() {
-                let size = self.px(option.chars().count() as i32 * 7 + 24);
-                if x + size > pad + inner && x > pad + label_w {
-                    x = pad + label_w;
-                    y += line + self.px(6);
-                }
-                l.options.push((r, o, rect(x, y, size, line)));
-                x += size + self.px(6);
-            }
-            y += line + self.px(14);
-        }
-        let height = y + self.px(56);
-        let (dx, dy) = ((w - width) / 2, (h - height) / 2);
-        let shift = |r: &mut RECT| {
-            *r = RECT { left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy };
-        };
-        shift(&mut l.note);
-        l.fields.iter_mut().for_each(|(a, b)| [a, b].into_iter().for_each(shift));
-        l.labels.iter_mut().for_each(shift);
-        l.options.iter_mut().for_each(|o| shift(&mut o.2));
-        l.all = rect(dx, dy, width, height);
-        l
     }
 
     /// Aplica el cuadro. Si falta algo, vuelve a mostrarlo con la explicación.
@@ -382,7 +508,7 @@ impl App {
                         digits,
                         place: PLACES[chosen(0).min(PLACES.len() - 1)].0,
                         descending: chosen(1) == 1,
-                        in_words: chosen(2) == 1,
+                        in_words: chosen(2) == 0,
                     }));
                     return None;
                 }
@@ -498,12 +624,114 @@ impl App {
                 return None;
             }
             FormKind::Scan => return Some(Action::Scan { with_text: chosen(0) == 0 }),
+            FormKind::Seal if value(0).is_empty() => "Escribe el texto del sello.",
+            FormKind::Seal => {
+                let draft = seal_draft(&form);
+                self.settings.borrow_mut().seal = Some(draft.clone());
+                self.settings.borrow().save();
+                self.set_tool(Tool::Place);
+                self.seal = Some((draft, chosen(2) == 1));
+                self.tell("Haz clic en la página donde quieras el sello");
+                return None;
+            }
+            FormKind::Threats { can_remove, .. } => {
+                if *can_remove {
+                    self.is_disarming = true;
+                    self.worker.order(Order::Disarm);
+                }
+                return None;
+            }
+            FormKind::OcrLanguages { .. } => {
+                let codes: Vec<String> = form.rows.first().map_or_else(Vec::new, |r| {
+                    LANGUAGES
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| r.is_marked(*i))
+                        .map(|(_, l)| l.code.to_owned())
+                        .collect()
+                });
+                if codes.is_empty() {
+                    "Marca al menos un idioma."
+                } else {
+                    if languages::missing_size(&codes) > 0 {
+                        self.progress = Some("Conectando…".into());
+                        self.worker.install_languages(codes);
+                    } else {
+                        self.use_languages(codes);
+                    }
+                    return None;
+                }
+            }
+            FormKind::Language => {
+                i18n::set(chosen(0));
+                self.settings.borrow_mut().language = i18n::current();
+                self.settings.borrow().save();
+                return None;
+            }
         };
         form.error = Some(error);
         self.modal = Some(Modal::Form(form));
         self.place();
         self.focus(self.controls.input);
         None
+    }
+
+    /// Pone en uso idiomas ya instalados y los recuerda.
+    pub(super) fn use_languages(&mut self, codes: Vec<String>) {
+        match languages::activate(&codes) {
+            Ok(()) => {
+                self.settings.borrow_mut().ocr = codes;
+                self.settings.borrow().save();
+                self.tell("Idiomas del reconocimiento guardados");
+            }
+            Err(e) => self.warn(&e),
+        }
+    }
+
+    /// Sello tal como va quedando mientras se escribe.
+    pub(super) fn seal_preview(&self, form: &Form) -> seals::Seal {
+        let mut draft = seal_draft(form);
+        if self.is_shown {
+            let now = get_text(self.controls.input).trim().to_owned();
+            match form.active {
+                0 => draft.title = now,
+                1 => draft.office = now,
+                2 => draft.person = now,
+                _ => draft.number = now,
+            }
+        }
+        draft.seal()
+    }
+
+    /// Lo escrito en el cuadro cambió.
+    pub fn input_changed(&self) {
+        if matches!(&self.modal, Some(Modal::Form(f)) if f.has_preview()) {
+            self.redraw();
+        }
+    }
+
+    /// Elige o desmarca una opción de un cuadro.
+    pub(super) fn choose(&mut self, at: usize, option: usize) {
+        let Some(Modal::Form(form)) = &mut self.modal else { return };
+        let Some(row) = form.rows.get_mut(at) else { return };
+        match row.look {
+            Look::Switch => row.chosen = 1 - row.chosen.min(1),
+            Look::Checks if row.is_marked(option) => row.marks.retain(|m| *m != option),
+            Look::Checks => row.marks.push(option),
+            _ => row.chosen = option,
+        }
+        // El modelo de sello propone su texto, que después se puede cambiar.
+        if at == 0
+            && form.has_preview()
+            && let (Some((_, text)), Some(field)) = (seals::MODELS.get(option), form.fields.first_mut())
+        {
+            let text = i18n::tr(text);
+            field.text = text.clone().into_owned();
+            if form.active == 0 {
+                self.put(self.controls.input, &text);
+            }
+        }
+        self.place();
     }
 
     /// Pasa a escribir en otro campo del cuadro.
@@ -557,14 +785,12 @@ impl App {
         match result {
             Ok(found) => {
                 *sizes = Some((now, found));
-                row.options = LEVELS
-                    .iter()
-                    .zip(found)
-                    .map(|((_, name, _), size)| match saved(now, size) {
-                        0 => format!("{name} · no reduce"),
-                        less => format!("{name} · ≈ {} (−{less} %)", megabytes(size)),
-                    })
-                    .collect();
+                for (option, size) in row.options.iter_mut().zip(found) {
+                    option.tag = match saved(now, size) {
+                        0 => "No reduce".to_owned(),
+                        less => format!("≈ {}  (−{less} %)", megabytes(size)),
+                    };
+                }
             }
             Err(e) => crate::log::error("estimación", &e),
         }
@@ -582,7 +808,7 @@ impl App {
     pub(super) fn show_found(&mut self, found: Results) {
         if found.found.is_empty() {
             let state = if found.was_cancelled { "Búsqueda cancelada" } else { "Sin resultados" };
-            let text = format!("{state} en {} archivos{}", found.searched, found.pending());
+            let text = i18n::tr(&format!("{state} en {} archivos", found.searched)).into_owned() + &found.pending();
             self.tell(&text);
         } else if self.modal.is_none() {
             self.open_form(FormKind::Found(found));

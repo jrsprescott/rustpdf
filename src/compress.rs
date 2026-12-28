@@ -6,12 +6,13 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Cursor;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use fax::{Color, VecWriter, decoder, encoder};
 use image::{DynamicImage, ImageFormat, ImageReader, imageops::FilterType};
-use lopdf::content::Content;
+use lopdf::content::{Content, Operation};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 
 use crate::objects::{self, MAX_STREAM, dict_entry, entry, follow, inherited, numbers};
@@ -81,13 +82,39 @@ struct Found<'w> {
     usages: HashMap<ObjectId, Usage>,
     /// Bytes que aún se pueden recorrer: un archivo malicioso puede repetir un bloque sin fin.
     budget: usize,
+    /// Bloques pequeños ya interpretados, con su tamaño: se repiten mucho (logotipos, membretes).
+    blocks: HashMap<ObjectId, Block>,
     watch: Watch<'w>,
+}
+
+type Block = (Rc<[Operation]>, usize);
+
+fn decoded(content: &[u8]) -> Rc<[Operation]> {
+    Content::decode(content).map_or_else(|_| Rc::from([]), |c| c.operations.into())
+}
+
+/// Interpreta un bloque, o lo recuerda.
+fn block(found: &mut Found<'_>, id: ObjectId, stream: &Stream) -> Option<Block> {
+    const MAX_KEPT: usize = 64 << 10;
+    if let Some(known) = found.blocks.get(&id) {
+        return Some(known.clone());
+    }
+    let data = stream.get_plain_content_with_limit(MAX_STREAM).ok()?;
+    if found.budget < data.len() {
+        found.budget = 0;
+        return None;
+    }
+    let new = (decoded(&data), data.len());
+    if data.len() <= MAX_KEPT {
+        found.blocks.insert(id, new.clone());
+    }
+    Some(new)
 }
 
 /// Recorre un contenido y anota el tamaño con que se dibuja cada imagen.
 fn trace(
     doc: &Document,
-    content: &[u8],
+    (operations, size): Block,
     resources: &Dictionary,
     base: Matrix,
     area: f64,
@@ -98,16 +125,15 @@ fn trace(
     const MAX_DEPTH: usize = 6;
     /// Coste de cada bloque, aunque esté casi vacío.
     const STEP: usize = 1000;
-    let cost = content.len() + STEP;
+    let cost = size + STEP;
     if found.budget < cost || !(found.watch)(0, 0) {
         found.budget = 0;
         return;
     }
     found.budget -= cost;
-    let Ok(content) = Content::decode(content) else { return };
     let objects = dict_entry(doc, resources, b"XObject");
     let (mut now, mut stack) = (base, Vec::new());
-    for op in &content.operations {
+    for op in &*operations {
         match op.operator.as_str() {
             "q" => stack.push(now),
             "Q" => now = stack.pop().unwrap_or(base),
@@ -127,14 +153,14 @@ fn trace(
                 if stream.dict.has_type(b"Form")
                     || stream.dict.get(b"Subtype").and_then(Object::as_name).is_ok_and(|n| n == b"Form")
                 {
-                    if depth >= MAX_DEPTH {
+                    if depth >= MAX_DEPTH || found.budget == 0 {
                         continue;
                     }
                     let inner = entry(doc, &stream.dict, b"Matrix").and_then(|o| matrix(&numbers(doc, o)));
                     let inner = inner.map_or(now, |m| multiply(m, now));
                     let own = dict_entry(doc, &stream.dict, b"Resources").unwrap_or(resources);
-                    if let Ok(data) = stream.get_plain_content_with_limit(MAX_STREAM) {
-                        trace(doc, &data, own, inner, area, depth + 1, found);
+                    if let Some(inside) = block(found, id, stream) {
+                        trace(doc, inside, own, inner, area, depth + 1, found);
                     }
                 } else {
                     let (width, height) = (now[0].hypot(now[1]), now[2].hypot(now[3]));
@@ -151,14 +177,15 @@ fn trace(
 
 /// Las que no se lleguen a encontrar conservan su resolución.
 fn usages(doc: &Document, watch: Watch<'_>) -> HashMap<ObjectId, Usage> {
-    let mut found = Found { usages: HashMap::new(), budget: MAX_STREAM, watch };
+    let mut found = Found { usages: HashMap::new(), budget: MAX_STREAM, blocks: HashMap::new(), watch };
     let empty = Dictionary::new();
     for page in objects::pages(doc) {
         let Ok(content) = doc.get_page_content_with_limit(page, MAX_STREAM) else { continue };
         let resources = inherited(doc, page, b"Resources").and_then(|o| o.as_dict().ok()).unwrap_or(&empty);
         let size = inherited(doc, page, b"MediaBox").map(|o| numbers(doc, o)).unwrap_or_default();
         let area = if let [x0, y0, x1, y1] = size[..] { ((x1 - x0) * (y1 - y0)).abs().max(1.0) } else { 595.0 * 842.0 };
-        trace(doc, &content, resources, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], area, 0, &mut found);
+        let content = (decoded(&content), content.len());
+        trace(doc, content, resources, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], area, 0, &mut found);
     }
     found.usages
 }

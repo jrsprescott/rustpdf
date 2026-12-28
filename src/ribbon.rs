@@ -76,6 +76,16 @@ pub enum Cmd {
     Folio,
     Protect,
     Unlock,
+    /// Colocar un sello de oficina.
+    Seal,
+    /// Buscar contenido peligroso.
+    Review,
+    /// Mostrar u ocultar el asistente.
+    Assistant,
+    /// Idiomas del reconocimiento de texto.
+    OcrLanguages,
+    /// Idioma de la interfaz.
+    Language,
     RedactHits,
     RedactPersonal,
     RedactClear,
@@ -139,6 +149,8 @@ impl Cmd {
                 | Self::FindInFolder
                 | Self::Watch
                 | Self::Batch
+                | Self::OcrLanguages
+                | Self::Language
                 | Self::ShowLog
                 | Self::CloseTab
                 | Self::NextTab
@@ -166,6 +178,7 @@ impl Cmd {
             | Self::RemoveBookmark
             | Self::HiddenData
             | Self::Folio
+            | Self::Seal
             | Self::RedactHits
             | Self::RedactPersonal
             | Self::RedactClear
@@ -284,6 +297,7 @@ pub static QUICK: [Button; 5] = [
     button(Cmd::Redo, "\u{E7A6}", "", "Rehacer (Ctrl+Y)"),
 ];
 pub static THEME: Button = button(Cmd::Theme, "\u{E793}", "", "Cambiar entre tema claro y oscuro");
+pub static LANGUAGE: Button = button(Cmd::Language, "\u{E774}", "", "Idioma del programa · Language");
 pub static HITS: [Button; 2] = [
     button(Cmd::PrevHit, "\u{E70E}", "", "Coincidencia anterior (Mayús+F3)"),
     button(Cmd::NextHit, "\u{E70D}", "", "Coincidencia siguiente (F3)"),
@@ -299,7 +313,7 @@ pub static STATUS_RIGHT: [Button; 4] = [
     button(Cmd::ZoomIn, "\u{E710}", "", "Acercar (Ctrl++)"),
 ];
 
-static HOME: [Cell; 17] = [
+static HOME: [Cell; 20] = [
     tool(Tool::Hand, "\u{E815}", "Mano", "Arrastrar para desplazarse"),
     tool(Tool::Select, "\u{E8D3}", "Seleccionar", "Seleccionar y copiar texto"),
     Cell::Separator,
@@ -310,6 +324,7 @@ static HOME: [Cell; 17] = [
     Cell::Separator,
     glyph(Cmd::SignDraw, "\u{EE56}", "Dibujar firma", "Dibujar la firma y colocarla en la página"),
     glyph(Cmd::SignImage, "\u{E8B9}", "Firma imagen", "Colocar una firma guardada como imagen"),
+    glyph(Cmd::Seal, "\u{E73A}", "Sello", "Poner un sello con fecha, número y responsable"),
     Cell::Separator,
     glyph(Cmd::FindInFolder, "\u{E721}", "En carpeta", "Buscar un texto en los PDF de una carpeta (Ctrl+Mayús+F)"),
     glyph(Cmd::Ocr, "\u{E8C1}", "Reconocer texto", "Permite buscar y copiar en documentos escaneados"),
@@ -317,6 +332,8 @@ static HOME: [Cell; 17] = [
     glyph(Cmd::Compress, "\u{E73F}", "Comprimir", "Crear una copia que ocupe menos"),
     cell(Cmd::ToOffice(Kind::Word), Icon::Badge("W", WORD), "A Word", "Convertir a Word"),
     cell(Cmd::ToOffice(Kind::Excel), Icon::Badge("X", EXCEL), "A Excel", "Convertir a Excel"),
+    Cell::Separator,
+    glyph(Cmd::Assistant, "\u{E99A}", "Asistente", "Resumir el documento y hacerle preguntas, sin enviarlo a Internet"),
 ];
 
 static COMMENT: [Cell; 20] = [
@@ -342,13 +359,14 @@ static COMMENT: [Cell; 20] = [
     Cell::Widths,
 ];
 
-static EDIT: [Cell; 15] = [
+static EDIT: [Cell; 16] = [
     tool(Tool::EditText, "\u{E8AC}", "Editar texto", "Cambiar una línea del documento"),
     tool(Tool::TextBox, "\u{E8D2}", "Agregar texto", "Escribir en la página"),
     glyph(Cmd::InsertImage, "\u{E8B9}", "Imagen", "Insertar una imagen"),
     tool(Tool::EditObject, "\u{E7C2}", "Mover objeto", "Mover, cambiar de tamaño o borrar (Supr)"),
     Cell::Separator,
     glyph(Cmd::SignDraw, "\u{EE56}", "Firma", "Dibujar la firma y colocarla en la página"),
+    glyph(Cmd::Seal, "\u{E73A}", "Sello", "Poner un sello con fecha, número y responsable"),
     Cell::Separator,
     glyph(Cmd::Watermark, "\u{EB42}", "Marca de agua", "Añadir un texto a todas las páginas"),
     glyph(Cmd::NumberPages, "\u{E8EC}", "Numerar", "Numerar todas las páginas"),
@@ -409,10 +427,11 @@ static CONVERT: [Cell; 17] = [
     glyph(Cmd::Ocr, "\u{E8C1}", "Reconocer texto", "Permite buscar y copiar en documentos escaneados"),
 ];
 
-static SCANS: [Cell; 8] = [
+static SCANS: [Cell; 9] = [
     glyph(Cmd::Scan, "\u{E8FE}", "Escanear", "Digitalizar hojas a un PDF"),
     glyph(Cmd::CleanScan, "\u{E771}", "Limpiar", "Quitar hojas en blanco, enderezar e intercalar caras"),
     glyph(Cmd::Ocr, "\u{E8C1}", "Reconocer texto", "Permite buscar y copiar en documentos escaneados"),
+    glyph(Cmd::OcrLanguages, "\u{F2B7}", "Idiomas", "Elegir o descargar los idiomas que se reconocen"),
     Cell::Separator,
     glyph(Cmd::SplitLot, "\u{E8C6}", "Separar por QR", "Repartir un lote escaneado en archivos"),
     glyph(Cmd::Sheets, "\u{ED14}", "Hojas QR", "Crear hojas separadoras para imprimir"),
@@ -437,7 +456,7 @@ static DOSSIER: [Cell; 14] = [
     glyph(Cmd::Audit, "\u{E776}", "Accesibilidad", "Informe de lo que impide leerlo con un lector de pantalla"),
 ];
 
-static PROTECT: [Cell; 8] = [
+static PROTECT: [Cell; 10] = [
     tool(Tool::Redact, "\u{E7E6}", "Marcar zona", "Arrastra sobre lo que quieras borrar para siempre"),
     glyph(Cmd::RedactHits, "\u{E721}", "Marcar búsqueda", "Marcar todas las coincidencias del buscador"),
     glyph(Cmd::RedactPersonal, "\u{E77B}", "Datos personales", "Marcar posibles DNI, celulares y correos"),
@@ -446,9 +465,11 @@ static PROTECT: [Cell; 8] = [
     Cell::Separator,
     glyph(Cmd::Protect, "\u{E72E}", "Poner contraseña", "Crear una copia que pida contraseña"),
     glyph(Cmd::Unlock, "\u{E785}", "Quitar contraseña", "Crear una copia sin contraseña"),
+    Cell::Separator,
+    glyph(Cmd::Review, "\u{EA18}", "Revisar seguridad", "Buscar programas, enlaces engañosos y otros peligros"),
 ];
 
-static VIEW: [Cell; 16] = [
+static VIEW: [Cell; 17] = [
     glyph(Cmd::FitWidth, "\u{E8AB}", "Ancho", "Ajustar al ancho (Ctrl+2)"),
     glyph(Cmd::FitPage, "\u{E9A6}", "Página", "Página completa (Ctrl+0)"),
     glyph(Cmd::ActualSize, "\u{E8A3}", "Tamaño real", "Ver al 100 % (Ctrl+1)"),
@@ -464,6 +485,7 @@ static VIEW: [Cell; 16] = [
     glyph(Cmd::AutoScroll, "\u{EC8F}", "Desplazar solo", "Desplazamiento automático"),
     glyph(Cmd::FullScreen, "\u{E740}", "Modo lectura", "Pantalla completa (F11)"),
     Cell::Separator,
+    glyph(Cmd::Language, "\u{E774}", "Idioma", "Elegir el idioma del programa"),
     glyph(Cmd::ShowLog, "\u{E7BA}", "Registro", "Ver los errores anotados en este equipo"),
 ];
 

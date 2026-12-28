@@ -1,0 +1,851 @@
+{t}… · Esc cancela	{t}… · Esc cancels	{t}… · Esc cancela	{t}… · Échap pour annuler	{t}… · Esc bricht ab	{t}… · Esc annulla
+{t}: {} de {}… · Esc cancela	{t}: {} of {}… · Esc cancels	{t}: {} de {}… · Esc cancela	{t} : {} sur {}… · Échap pour annuler	{t}: {} von {}… · Esc bricht ab	{t}: {} di {}… · Esc annulla
+{t}: {t}	{t}: {t}	{t}: {t}	{t} : {t}	{t}: {t}	{t}: {t}
+Pestaña {t}	{t} tab	Guia {t}	Onglet {t}	Registerkarte {t}	Scheda {t}
+Color {t}	{t} color	Cor {t}	Couleur {t}	Farbe {t}	Colore {t}
+«{}»: {t}	“{}”: {t}	«{}»: {t}	« {} » : {t}	„{}“: {t}	«{}»: {t}
+{t} Se usó una fuente parecida.	{t} A similar font was used.	{t} Foi usada uma fonte parecida.	{t} Une police similaire a été utilisée.	{t} Eine ähnliche Schriftart wurde verwendet.	{t} È stato usato un carattere simile.
+Carpeta vigilada: «{}» no se pudo procesar. {t}	Watched folder: “{}” could not be processed. {t}	Pasta monitorada: não foi possível processar «{}». {t}	Dossier surveillé : « {} » n’a pas pu être traité. {t}	Überwachter Ordner: „{}“ konnte nicht verarbeitet werden. {t}	Cartella monitorata: non è stato possibile elaborare «{}». {t}
+Firmado por {t} · sin cambios, pero no se pudo confirmar el certificado. Mira el panel Firmas	Signed by {t} · unchanged, but the certificate could not be confirmed. See the Signatures panel	Assinado por {t} · sem alterações, mas não foi possível confirmar o certificado. Veja o painel Assinaturas	Signé par {t} · aucune modification, mais le certificat n’a pas pu être confirmé. Consultez le panneau Signatures	Signiert von {t} · unverändert, aber das Zertifikat konnte nicht bestätigt werden. Siehe Bereich Signaturen	Firmato da {t} · nessuna modifica, ma non è stato possibile confermare il certificato. Controlla il pannello Firme
+Este PDF lleva contenido que puede ser peligroso: {t}	This PDF has content that could be dangerous: {t}	Este PDF contém algo que pode ser perigoso: {t}	Ce PDF contient des éléments potentiellement dangereux : {t}	Dieses PDF enthält möglicherweise gefährliche Inhalte: {t}	Questo PDF ha contenuti che possono essere pericolosi: {t}
+{} páginas en A4	{} pages resized to A4	{} páginas em A4	{} pages au format A4	{} Seiten in A4	{} pagine in A4
+{} páginas recortadas	{} pages cropped	{} páginas cortadas	{} pages rognées	{} Seiten zugeschnitten	{} pagine ritagliate
+Informe de accesibilidad	Accessibility report	Relatório de acessibilidade	Rapport d’accessibilité	Barrierefreiheitsbericht	Rapporto di accessibilità
+Documento: {}	Document: {}	Documento: {}	Document : {}	Dokument: {}	Documento: {}
+Comprobación	Check	Verificação	Vérification	Prüfung	Controllo
+Resultado	Result	Resultado	Résultat	Ergebnis	Risultato
+Detalle	Detail	Detalhe	Détail	Detail	Dettaglio
+Es una ayuda para encontrar lo más común. No certifica que cumpla una norma como PDF/UA.	It helps find the most common problems. It does not certify compliance with a standard such as PDF/UA.	É uma ajuda para encontrar os problemas mais comuns. Não certifica a conformidade com uma norma como PDF/UA.	Cet outil aide à repérer les problèmes les plus courants. Il ne certifie pas la conformité à une norme telle que PDF/UA.	Eine Hilfe, um die häufigsten Probleme zu finden. Es bescheinigt nicht die Einhaltung einer Norm wie PDF/UA.	È un aiuto per trovare i problemi più comuni. Non certifica la conformità a standard come PDF/UA.
+{} página en blanco quitada	{} blank page removed	{} página em branco removida	{} page vierge supprimée	{} leere Seite entfernt	{} pagina vuota rimossa
+{} páginas en blanco quitadas	{} blank pages removed	{} páginas em branco removidas	{} pages vierges supprimées	{} leere Seiten entfernt	{} pagine vuote rimosse
+{} página enderezada	{} page straightened	{} página endireitada	{} page redressée	{} Seite begradigt	{} pagina raddrizzata
+{} páginas enderezadas	{} pages straightened	{} páginas endireitadas	{} pages redressées	{} Seiten begradigt	{} pagine raddrizzate
+{} página girada	{} page rotated	{} página girada	{} page pivotée	{} Seite gedreht	{} pagina ruotata
+{} páginas giradas	{} pages rotated	{} páginas giradas	{} pages pivotées	{} Seiten gedreht	{} pagine ruotate
+página	page	página	page	Seite	pagina
+sin contraseña	no password	sem senha	sans mot de passe	ohne Passwort	senza password
+varias por hoja	multiple per sheet	várias por folha	plusieurs par feuille	mehrere pro Blatt	più per foglio
+Emisor: {}	Issuer: {}	Emissor: {}	Émetteur : {}	Aussteller: {}	Autorità emittente: {}
+Motivo: {}	Reason: {}	Motivo: {}	Motif : {}	Grund: {}	Motivo: {}
+Sin resultados en {} archivos	No results in {} files	Nenhum resultado em {} arquivos	Aucun résultat dans {} fichiers	Keine Treffer in {} Dateien	Nessun risultato in {} file
+Búsqueda cancelada en {} archivos	Search canceled in {} files	Pesquisa cancelada em {} arquivos	Recherche annulée après {} fichiers	Suche nach {} Dateien abgebrochen	Ricerca annullata in {} file
+y {} más	and {} more	e mais {}	et {} de plus	und {} weitere	e altri {}
+Falló la impresión de la página {}.	Printing page {} failed.	Falha ao imprimir a página {}.	Échec de l’impression de la page {}.	Drucken der Seite {} fehlgeschlagen.	Stampa della pagina {} non riuscita.
+Carpeta con los archivos	Folder with the files	Pasta com os arquivos	Dossier contenant les fichiers	Ordner mit den Dateien	Cartella con i file
+Escaneos	Scans	Digitalizações	Numérisations	Scans	Scansioni
+Archivo de texto	Text file	Arquivo de texto	Fichier texte	Textdatei	File di testo
+Páginas	Pages	Páginas	Pages	Seiten	Pagine
+Oficina	Office	Office	Bureau	Office	Ufficio
+Amarillo	Yellow	Amarelo	Jaune	Gelb	Giallo
+Verde	Green	Verde	Vert	Grün	Verde
+Celeste	Light blue	Azul-claro	Bleu ciel	Hellblau	Celeste
+Rosado	Pink	Rosa	Rose	Rosa	Rosa
+Rojo	Red	Vermelho	Rouge	Rot	Rosso
+Azul	Blue	Azul	Bleu	Blau	Blu
+Negro	Black	Preto	Noir	Schwarz	Nero
+Color	Color	Cor	Couleur	Farbe	Colore
+Abrir PDF	Open PDF	Abrir PDF	Ouvrir PDF	PDF öffnen	Apri PDF
+Grosor {} puntos	Thickness {} points	Espessura {} pontos	Épaisseur {} points	Stärke {} Punkt	Spessore {} punti
+Letra de {} puntos	{}-point font	Fonte de {} pontos	Police de {} points	Schriftgröße {} Punkt	Carattere da {} punti
+Panel de páginas	Pages panel	Painel de páginas	Volet des pages	Seitenbereich	Riquadro pagine
+Panel de índice	Bookmarks panel	Painel de índice	Volet des signets	Inhaltsbereich	Riquadro indice
+Panel de firmas	Signatures panel	Painel de assinaturas	Volet des signatures	Signaturbereich	Riquadro firme
+Reciente: {}	Recent: {}	Recente: {}	Récent : {}	Zuletzt verwendet: {}	Recente: {}
+Documento {}	Document {}	Documento {}	Document {}	Dokument {}	Documento {}
+Cerrar {}	Close {}	Fechar {}	Fermer {}	{} schließen	Chiudi {}
+Cerrar el cuadro	Close the box	Fechar a caixa	Fermer la boîte de dialogue	Dialog schließen	Chiudi la finestra
+Ocultar el aviso	Hide the notice	Ocultar o aviso	Masquer l’avis	Hinweis ausblenden	Nascondi l'avviso
+Limpiar	Clear	Limpar	Effacer	Leeren	Cancella
+Guardar esta firma para reutilizarla	Save this signature for reuse	Salvar esta assinatura para reutilizar	Enregistrer cette signature pour la réutiliser	Diese Unterschrift zur Wiederverwendung speichern	Salva questa firma per riutilizzarla
+Usar la firma guardada {}	Use saved signature {}	Usar a assinatura salva {}	Utiliser la signature enregistrée {}	Gespeicherte Unterschrift {} verwenden	Usa la firma salvata {}
+Borrar la firma guardada {}	Delete saved signature {}	Excluir a assinatura salva {}	Supprimer la signature enregistrée {}	Gespeicherte Unterschrift {} löschen	Elimina la firma salvata {}
+Abrir el resultado	Open the result	Abrir o resultado	Ouvrir le résultat	Ergebnis öffnen	Apri il risultato
+Mostrar en carpeta	Show in folder	Mostrar na pasta	Afficher dans le dossier	Im Ordner anzeigen	Mostra nella cartella
+Cerrar el aviso	Close the notice	Fechar o aviso	Fermer l’avis	Hinweis schließen	Chiudi l'avviso
+{}, página {} de {}	{}, page {} of {}	{}, página {} de {}	{}, page {} sur {}	{}, Seite {} von {}	{}, pagina {} di {}
+Esta página no tiene texto. Si es un escaneo, usa «Reconocer texto».	This page has no text. If it is a scan, use “Recognize Text”.	Esta página não tem texto. Se for uma digitalização, use «Reconhecer texto».	Cette page ne contient pas de texte. S’il s’agit d’une numérisation, utilisez « Reconnaître le texte ».	Diese Seite hat keinen Text. Falls es ein Scan ist, verwenden Sie „Text erkennen“.	Questa pagina non ha testo. Se è una scansione, usa «Riconosci testo».
+Dibuja tu firma con el ratón	Draw your signature with the mouse	Desenhe sua assinatura com o mouse	Dessinez votre signature avec la souris	Unterschreiben Sie mit der Maus	Disegna la tua firma con il mouse
+Pág. {}	Page {}	Pág. {}	Page {}	S. {}	Pag. {}
+Detener	Stop	Parar	Arrêter	Stopp	Interrompi
+Resumir el documento	Summarize the document	Resumir o documento	Résumer le document	Dokument zusammenfassen	Riassumi il documento
+Espera a que termine el trabajo en curso	Wait for the current task to finish	Aguarde o término da tarefa em andamento	Attendez la fin de la tâche en cours	Warten Sie, bis der laufende Vorgang beendet ist	Attendi il completamento dell'operazione in corso
+Preparando el asistente… · Esc cancela	Preparing the assistant… · Esc cancels	Preparando o assistente… · Esc cancela	Préparation de l’assistant… · Échap pour annuler	Assistent wird vorbereitet… · Esc bricht ab	Preparazione dell'assistente… · Esc annulla
+Respondiendo… · Esc cancela	Answering… · Esc cancels	Respondendo… · Esc cancela	Réponse en cours… · Échap pour annuler	Antwort wird erstellt… · Esc bricht ab	Risposta in corso… · Esc annulla
+Respuesta copiada	Answer copied	Resposta copiada	Réponse copiée	Antwort kopiert	Risposta copiata
+Conectando…	Connecting…	Conectando…	Connexion…	Verbindung wird hergestellt…	Connessione in corso…
+Cerrar el asistente	Close the assistant	Fechar o assistente	Fermer l’assistant	Assistent schließen	Chiudi l'assistente
+Borrar la conversación	Delete the conversation	Apagar a conversa	Effacer la conversation	Unterhaltung löschen	Cancella la conversazione
+Enviar la pregunta	Send the question	Enviar a pergunta	Envoyer la question	Frage senden	Invia la domanda
+Copiar la respuesta	Copy the answer	Copiar a resposta	Copier la réponse	Antwort kopieren	Copia la risposta
+Ir a la página {}	Go to page {}	Ir para a página {}	Aller à la page {}	Zu Seite {} gehen	Vai alla pagina {}
+Descargar el modelo {} · {}	Download the {} model · {}	Baixar o modelo {} · {}	Télécharger le modèle {} · {}	Modell {} herunterladen · {}	Scarica il modello {} · {}
+Usar un modelo ya descargado	Use an already downloaded model	Usar um modelo já baixado	Utiliser un modèle déjà téléchargé	Vorhandenes Modell verwenden	Usa un modello già scaricato
+Resume el documento y responde preguntas sobre él, siempre con la página de donde sale cada dato.\n\nTodo ocurre en esta PC: el documento no se envía a ningún sitio. Solo hace falta descargar una vez un modelo; después funciona sin Internet.	It summarizes the document and answers questions about it, always showing the page each fact comes from.\n\nEverything happens on this PC: the document is not sent anywhere. You only need to download a model once; after that it works without Internet.	Resume o documento e responde a perguntas sobre ele, sempre indicando a página de onde vem cada informação.\n\nTudo acontece neste PC: o documento não é enviado a lugar nenhum. Só é preciso baixar um modelo uma vez; depois funciona sem Internet.	Il résume le document et répond aux questions à son sujet, toujours en indiquant la page d’où provient chaque information.\n\nTout se passe sur ce PC : le document n’est envoyé nulle part. Il suffit de télécharger un modèle une seule fois ; ensuite, tout fonctionne sans Internet.	Fasst das Dokument zusammen und beantwortet Fragen dazu, immer mit Angabe der Seite, von der die Information stammt.\n\nAlles geschieht auf diesem PC: Das Dokument wird nirgendwohin gesendet. Nur einmal muss ein Modell heruntergeladen werden; danach funktioniert es ohne Internet.	Riassume il documento e risponde alle domande su di esso, indicando sempre la pagina da cui proviene ogni dato.\n\nTutto avviene su questo PC: il documento non viene inviato da nessuna parte. Basta scaricare un modello una sola volta; dopo funziona senza Internet.
+Asistente	Assistant	Assistente	Assistant	Assistent	Assistente
+Puede equivocarse: comprueba lo importante en la página citada.	It can make mistakes: check important details on the cited page.	Pode cometer erros: confira o que for importante na página citada.	Il peut se tromper : vérifiez les points importants à la page citée.	Der Assistent kann sich irren: Prüfen Sie Wichtiges auf der angegebenen Seite.	Può sbagliare: verifica le informazioni importanti nella pagina citata.
+Pregunta algo sobre el documento, por ejemplo «¿Cuál es el plazo de entrega?», o pide un resumen.	Ask something about the document, for example “What is the delivery deadline?”, or ask for a summary.	Pergunte algo sobre o documento, por exemplo «Qual é o prazo de entrega?», ou peça um resumo.	Posez une question sur le document, par exemple « Quel est le délai de livraison ? », ou demandez un résumé.	Fragen Sie etwas zum Dokument, z. B. „Wie lang ist die Lieferfrist?“, oder bitten Sie um eine Zusammenfassung.	Chiedi qualcosa sul documento, ad esempio «Qual è il termine di consegna?», oppure chiedi un riassunto.
+Dibuja tu firma	Draw your signature	Desenhe sua assinatura	Dessinez votre signature	Unterschreiben Sie	Disegna la tua firma
+Se creará una copia más ligera. Calculando cuánto ocuparía con cada nivel…	A smaller copy will be created. Calculating the size at each level…	Será criada uma cópia mais leve. Calculando quanto ela ocuparia em cada nível…	Une copie plus légère va être créée. Calcul de la taille obtenue avec chaque niveau…	Es wird eine kleinere Kopie erstellt. Die Größe je Stufe wird berechnet…	Verrà creata una copia più leggera. Calcolo della dimensione con ogni livello…
+Se creará una copia más ligera. Ahora ocupa {}.	A smaller copy will be created. It is currently {}.	Será criada uma cópia mais leve. Agora ocupa {}.	Une copie plus légère va être créée. Taille actuelle : {}.	Es wird eine kleinere Kopie erstellt. Aktuelle Größe: {}.	Verrà creata una copia più leggera. Ora occupa {}.
+«{}» está en {} de {} archivos	“{}” is in {} of {} files	«{}» está em {} de {} arquivos	« {} » figure dans {} fichiers sur {}	„{}“ kommt in {} von {} Dateien vor	«{}» è in {} di {} file
+; se muestran los {} con más coincidencias	; showing the {} with the most matches	; são mostrados os {} com mais ocorrências	; seuls les {} contenant le plus d’occurrences sont affichés	; angezeigt werden die {} mit den meisten Treffern	; vengono mostrati i {} con più corrispondenze
+Se descargarán {} de la página oficial de Tesseract.	{} will be downloaded from the official Tesseract page.	Serão baixados {} da página oficial do Tesseract.	{} vont être téléchargés depuis le site officiel de Tesseract.	{} werden von der offiziellen Tesseract-Seite heruntergeladen.	Verranno scaricati {} dalla pagina ufficiale di Tesseract.
+Sí	Yes	Sim	Oui	Ja	Sì
+Arriba derecha	Top right	Superior direito	En haut à droite	Oben rechts	In alto a destra
+Arriba izquierda	Top left	Superior esquerdo	En haut à gauche	Oben links	In alto a sinistra
+Abajo derecha	Bottom right	Inferior direito	En bas à droite	Unten rechts	In basso a destra
+Abajo centro	Bottom center	Inferior central	En bas au centre	Unten Mitte	In basso al centro
+Foliar el documento	Number the document's folios	Numerar as folhas do documento	Folioter le document	Dokument foliieren	Numera i fogli del documento
+Escribe el primer folio tal como debe verse: con ceros o con una palabra delante, por ejemplo «Folio 12».	Type the first folio exactly as it should look: with leading zeros or with a word in front, for example “Folio 12”.	Escreva o primeiro número de folha como deve aparecer: com zeros ou com uma palavra antes, por exemplo «Folha 12».	Saisissez le premier folio tel qu’il doit apparaître : avec des zéros ou précédé d’un mot, par exemple « Folio 12 ».	Geben Sie das erste Blatt so ein, wie es erscheinen soll: mit Nullen oder einem Wort davor, z. B. „Blatt 12“.	Scrivi il primo numero di foglio come deve apparire: con zeri o con una parola davanti, ad esempio «Foglio 12».
+Primer folio	First folio	Primeira folha	Premier folio	Erstes Blatt	Primo numero
+Posición	Position	Posição	Position	Position	Posizione
+Orden	Order	Ordem	Ordre	Reihenfolge	Ordine
+De la primera a la última	First to last	Da primeira à última	De la première à la dernière	Vom ersten zum letzten	Dalla prima all'ultima
+De la última a la primera	Last to first	Da última à primeira	De la dernière à la première	Vom letzten zum ersten	Dall'ultima alla prima
+Añadir debajo el número en letras	Add the number in words below	Adicionar abaixo o número por extenso	Ajouter le nombre en lettres en dessous	Zahl darunter in Worten ergänzen	Aggiungi sotto il numero in lettere
+Poner contraseña	Set password	Definir senha	Ajouter un mot de passe	Passwort festlegen	Imposta password
+Se creará una copia cifrada que pide esta contraseña. Si la olvidas, no hay forma de recuperarla.	An encrypted copy that asks for this password will be created. If you forget it, there is no way to recover it.	Será criada uma cópia criptografada que pede esta senha. Se você esquecê-la, não há como recuperá-la.	Une copie chiffrée protégée par ce mot de passe sera créée. Si vous l’oubliez, il sera impossible de le récupérer.	Es wird eine verschlüsselte Kopie erstellt, die dieses Passwort verlangt. Wenn Sie es vergessen, lässt es sich nicht wiederherstellen.	Verrà creata una copia crittografata che richiede questa password. Se la dimentichi, non sarà possibile recuperarla.
+Contraseña	Password	Senha	Mot de passe	Passwort	Password
+Trabajo por lotes	Batch processing	Processamento em lote	Traitement par lots	Stapelverarbeitung	Elaborazione in serie
+Se aplicará a los archivos de la carpeta. Los resultados van a una carpeta nueva; los originales no se tocan.	It will be applied to the files in the folder. Results go to a new folder; the originals are not changed.	Será aplicado aos arquivos da pasta. Os resultados vão para uma pasta nova; os originais não são alterados.	La tâche sera appliquée aux fichiers du dossier. Les résultats vont dans un nouveau dossier ; les originaux restent intacts.	Wird auf die Dateien im Ordner angewendet. Die Ergebnisse kommen in einen neuen Ordner; die Originale bleiben unverändert.	Verrà applicata ai file della cartella. I risultati vanno in una nuova cartella; gli originali non vengono modificati.
+Tarea	Task	Tarefa	Tâche	Aufgabe	Attività
+Al comprimir	Compression	Ao compactar	Pour la compression	Beim Komprimieren	Durante la compressione
+Escanear a PDF	Scan to PDF	Digitalizar para PDF	Numériser en PDF	In PDF scannen	Scansiona in PDF
+Elegirás el escáner en la ventana de Windows. Con texto buscable tarda unos segundos más por hoja.	You will choose the scanner in the Windows dialog. With searchable text it takes a few more seconds per sheet.	Você escolherá o scanner na janela do Windows. Com texto pesquisável, leva alguns segundos a mais por folha.	Vous choisirez le scanner dans la fenêtre Windows. Avec texte interrogeable, comptez quelques secondes de plus par feuille.	Den Scanner wählen Sie im Windows-Fenster. Mit durchsuchbarem Text dauert es pro Blatt einige Sekunden länger.	Sceglierai lo scanner nella finestra di Windows. Con il testo ricercabile ci vuole qualche secondo in più per foglio.
+Reconocer el texto de las hojas	Recognize the text on the sheets	Reconhecer o texto das folhas	Reconnaître le texte des feuilles	Text der Blätter erkennen	Riconosci il testo dei fogli
+Limpiar escaneo	Clean up scan	Limpar digitalização	Nettoyer la numérisation	Scan bereinigen	Pulisci scansione
+Solo cambia las hojas escaneadas. Puedes deshacerlo con Ctrl+Z.	Only scanned sheets are changed. You can undo it with Ctrl+Z.	Altera apenas as folhas digitalizadas. Você pode desfazer com Ctrl+Z.	Seules les feuilles numérisées sont modifiées. Vous pouvez annuler avec Ctrl+Z.	Ändert nur gescannte Blätter. Mit Strg+Z können Sie es rückgängig machen.	Modifica solo i fogli scansionati. Puoi annullare con Ctrl+Z.
+Quitar las hojas en blanco	Remove blank sheets	Remover as folhas em branco	Supprimer les feuilles vierges	Leere Blätter entfernen	Rimuovi i fogli vuoti
+Enderezar las hojas torcidas	Straighten crooked sheets	Endireitar as folhas tortas	Redresser les feuilles de travers	Schiefe Blätter begradigen	Raddrizza i fogli storti
+Poner del derecho las hojas giradas	Turn rotated sheets upright	Corrigir as folhas viradas	Remettre à l’endroit les feuilles pivotées	Gedrehte Blätter richtig ausrichten	Orienta correttamente i fogli ruotati
+Orden de las caras	Side order	Ordem dos lados	Ordre des faces	Seitenfolge	Ordine delle facciate
+Como están	As is	Como estão	Telles quelles	Unverändert	Come sono
+Intercalar reversos	Interleave backs	Intercalar versos	Intercaler les versos	Rückseiten einsortieren	Alterna i retro
+Intercalar, reversos en orden	Interleave, backs in order	Intercalar, versos em ordem	Intercaler, versos dans l’ordre	Einsortieren, Rückseiten in Folge	Alterna, retro in ordine
+Armar expediente	Build case file	Montar dossiê	Constituer un dossier	Akte zusammenstellen	Crea fascicolo
+Los archivos se unen por el orden de su nombre. Deja vacío lo que no quieras en la carátula.	Files are merged in order of their names. Leave blank anything you don't want on the cover page.	Os arquivos são unidos pela ordem dos nomes. Deixe vazio o que não quiser na capa.	Les fichiers sont réunis dans l’ordre de leurs noms. Laissez vide ce qui ne doit pas figurer sur la page de garde.	Die Dateien werden nach ihrem Namen sortiert zusammengefügt. Lassen Sie leer, was nicht auf das Deckblatt soll.	I file vengono uniti in ordine di nome. Lascia vuoto ciò che non vuoi sul frontespizio.
+Título	Title	Título	Titre	Titel	Titolo
+Expediente	Case file	Dossiê	Dossier	Akte	Fascicolo
+Crear un índice de los archivos	Create a table of contents of the files	Criar um índice dos arquivos	Créer un sommaire des fichiers	Inhaltsverzeichnis der Dateien erstellen	Crea un indice dei file
+Foliar	Number folios	Numerar folhas	Folioter	Foliieren	Numera i fogli
+No	No	Não	Non	Nein	No
+Ajustar páginas	Adjust pages	Ajustar páginas	Ajuster les pages	Seiten anpassen	Adatta pagine
+Recortar solo oculta los márgenes; no borra nada. Varias por hoja crea un archivo nuevo.	Cropping only hides the margins; nothing is deleted. Multiple per sheet creates a new file.	Cortar apenas oculta as margens; não apaga nada. Várias por folha cria um arquivo novo.	Le rognage masque seulement les marges ; il n’efface rien. « Plusieurs par feuille » crée un nouveau fichier.	Zuschneiden blendet nur die Ränder aus; nichts wird gelöscht. Mehrere pro Blatt erstellt eine neue Datei.	Ritaglia nasconde solo i margini; non cancella nulla. Più pagine per foglio crea un nuovo file.
+Qué hacer	What to do	O que fazer	Que faire	Aktion	Cosa fare
+Todas en A4	All to A4	Todas em A4	Tout en A4	Alle auf A4	Tutte in A4
+Recortar márgenes	Crop margins	Cortar margens	Rogner les marges	Ränder zuschneiden	Ritaglia margini
+2 por hoja	2 per sheet	2 por folha	2 par feuille	2 pro Blatt	2 per foglio
+4 por hoja	4 per sheet	4 por folha	4 par feuille	4 pro Blatt	4 per foglio
+Separar un lote por códigos QR	Split a batch by QR codes	Separar um lote por códigos QR	Séparer un lot par codes QR	Stapel nach QR-Codes trennen	Separa un gruppo con codici QR
+El nombre puede llevar {codigo}, {archivo}, {n}, {fecha} y {año}. Después elegirás la carpeta.	The name can include {codigo}, {archivo}, {n}, {fecha} and {año}. You will choose the folder next.	O nome pode conter {codigo}, {archivo}, {n}, {fecha} e {año}. Depois você escolherá a pasta.	Le nom peut contenir {codigo}, {archivo}, {n}, {fecha} et {año}. Vous choisirez ensuite le dossier.	Der Name kann {codigo}, {archivo}, {n}, {fecha} und {año} enthalten. Danach wählen Sie den Ordner.	Il nome può contenere {codigo}, {archivo}, {n}, {fecha} e {año}. Poi sceglierai la cartella.
+Nombre	Name	Nome	Nom	Name	Nome
+Separar en	Split at	Separar em	Séparer en	Trennen bei	Separa in corrispondenza di
+Hojas separadoras	Separator sheets	Folhas separadoras	Feuilles de séparation	Trennblättern	Fogli separatori
+Toda página con un QR	Every page with a QR code	Toda página com um QR	Toute page avec un QR	Jeder Seite mit QR	Ogni pagina con un QR
+Crear hojas separadoras	Create separator sheets	Criar folhas separadoras	Créer des feuilles de séparation	Trennblätter erstellen	Crea fogli separatori
+Una hoja por nombre, separados por punto y coma. Se colocan delante de cada documento al escanear.	One sheet per name, separated by semicolons. Place each one in front of its document when scanning.	Uma folha por nome, separados por ponto e vírgula. Coloque-as antes de cada documento ao digitalizar.	Une feuille par nom, les noms étant séparés par des points-virgules. Placez-les devant chaque document lors de la numérisation.	Ein Blatt je Name, durch Semikolon getrennt. Beim Scannen kommen sie vor das jeweilige Dokument.	Un foglio per nome, separati da punto e virgola. Si mettono davanti a ogni documento durante la scansione.
+Nombres	Names	Nomes	Noms	Namen	Nomi
+Documento 1; Documento 2; Documento 3	Document 1; Document 2; Document 3	Documento 1; Documento 2; Documento 3	Document 1; Document 2; Document 3	Dokument 1; Dokument 2; Dokument 3	Documento 1; Documento 2; Documento 3
+Buscar en una carpeta	Search in a folder	Pesquisar em uma pasta	Rechercher dans un dossier	In einem Ordner suchen	Cerca in una cartella
+Busca en todos sus PDF y subcarpetas, sin distinguir mayúsculas ni tildes. Los escaneos necesitan texto reconocido.	Searches all its PDFs and subfolders, ignoring case and accents. Scans need recognized text.	Pesquisa em todos os PDFs e subpastas, sem diferenciar maiúsculas nem acentos. As digitalizações precisam ter texto reconhecido.	Recherche dans tous ses PDF et sous-dossiers, sans tenir compte de la casse ni des accents. Les numérisations nécessitent une reconnaissance de texte préalable.	Durchsucht alle PDFs und Unterordner, ohne Groß-/Kleinschreibung oder Akzente zu beachten. Scans benötigen erkannten Text.	Cerca in tutti i PDF e nelle sottocartelle, senza distinguere maiuscole o accenti. Le scansioni richiedono il testo riconosciuto.
+Texto	Text	Texto	Texte	Text	Testo
+Resultados de la búsqueda	Search results	Resultados da pesquisa	Résultats de la recherche	Suchergebnisse	Risultati della ricerca
+Vigilar carpeta	Watch folder	Monitorar pasta	Surveiller un dossier	Ordner überwachen	Monitora cartella
+Solo mientras RustPDF esté abierto. Los originales no se tocan; los resultados van a «Procesados».	Only while RustPDF is open. Originals are not changed; results go to “Procesados”.	Somente enquanto o RustPDF estiver aberto. Os originais não são alterados; os resultados vão para «Procesados».	Uniquement tant que RustPDF est ouvert. Les originaux restent intacts ; les résultats vont dans « Procesados ».	Nur solange RustPDF geöffnet ist. Die Originale bleiben unverändert; die Ergebnisse kommen nach „Procesados“.	Solo mentre RustPDF è aperto. Gli originali non vengono modificati; i risultati vanno in «Procesados».
+Añadir marcador	Add bookmark	Adicionar marcador	Ajouter un signet	Lesezeichen hinzufügen	Aggiungi segnalibro
+Aparecerá en el panel «Índice» y llevará a la página actual.	It will appear in the “Bookmarks” panel and lead to the current page.	Aparecerá no painel «Índice» e levará à página atual.	Il apparaîtra dans le volet « Signets » et mènera à la page actuelle.	Es erscheint im Bereich „Inhalt“ und führt zur aktuellen Seite.	Comparirà nel riquadro «Indice» e porterà alla pagina corrente.
+Página {}	Page {}	Página {}	Page {}	Seite {}	Pagina {}
+Renombrar marcador	Rename bookmark	Renomear marcador	Renommer le signet	Lesezeichen umbenennen	Rinomina segnalibro
+Solo cambia el nombre en el panel «Índice».	Only changes the name in the “Bookmarks” panel.	Muda apenas o nome no painel «Índice».	Seul le nom dans le volet « Signets » change.	Ändert nur den Namen im Bereich „Inhalt“.	Cambia solo il nome nel riquadro «Indice».
+Propiedades del documento	Document properties	Propriedades do documento	Propriétés du document	Dokumenteigenschaften	Proprietà del documento
+Son los datos que muestran Windows y los buscadores. Vacía un campo para quitarlo.	This is the information shown by Windows and search tools. Clear a field to remove it.	São os dados exibidos pelo Windows e pelos buscadores. Esvazie um campo para removê-lo.	Ce sont les informations affichées par Windows et les moteurs de recherche. Videz un champ pour le supprimer.	Diese Daten zeigen Windows und Suchmaschinen an. Leeren Sie ein Feld, um es zu entfernen.	Sono i dati mostrati da Windows e dai motori di ricerca. Svuota un campo per rimuoverlo.
+Autor	Author	Autor	Auteur	Autor	Autore
+Asunto	Subject	Assunto	Objet	Betreff	Oggetto
+Palabras clave	Keywords	Palavras-chave	Mots-clés	Stichwörter	Parole chiave
+Archivos adjuntos	Attachments	Arquivos anexos	Pièces jointes	Anlagen	File allegati
+Este documento no tiene archivos adjuntos. Puedes agregar uno.	This document has no attachments. You can add one.	Este documento não tem arquivos anexos. Você pode adicionar um.	Ce document ne contient aucune pièce jointe. Vous pouvez en ajouter une.	Dieses Dokument hat keine Anlagen. Sie können eine hinzufügen.	Questo documento non ha file allegati. Puoi aggiungerne uno.
+Guarda solo adjuntos de quien confíes: pueden ser cualquier tipo de archivo.	Save attachments only from people you trust: they can be any type of file.	Salve apenas anexos de quem você confia: podem ser qualquer tipo de arquivo.	N’enregistrez que les pièces jointes de sources fiables : il peut s’agir de n’importe quel type de fichier.	Speichern Sie nur Anlagen aus vertrauenswürdiger Quelle: Es kann jede Art von Datei sein.	Salva solo allegati di persone fidate: possono essere file di qualsiasi tipo.
+Acción	Action	Ação	Action	Aktion	Azione
+Guardar	Save	Salvar	Enregistrer	Speichern	Salva
+Quitar	Remove	Remover	Retirer	Entfernen	Rimuovi
+Agregar otro	Add another	Adicionar outro	Ajouter une autre	Weitere hinzufügen	Aggiungi un altro
+Archivo	File	Arquivo	Fichier	Datei	File
+Quitar datos ocultos	Remove hidden data	Remover dados ocultos	Supprimer les données cachées	Verborgene Daten entfernen	Rimuovi dati nascosti
+También hay capas, que pueden estar apagadas y no se quitan aquí: revísalas y usa «Marcar zona».	There are also layers, which may be turned off and are not removed here: review them and use “Mark Area”.	Também há camadas, que podem estar desativadas e não são removidas aqui: revise-as e use «Marcar área».	Il y a aussi des calques, qui peuvent être désactivés et ne sont pas supprimés ici : vérifiez-les et utilisez « Marquer zone ».	Es gibt auch Ebenen, die ausgeblendet sein können und hier nicht entfernt werden: Prüfen Sie diese und verwenden Sie „Bereich markieren“.	Ci sono anche livelli, che possono essere disattivati e non vengono rimossi qui: controllali e usa «Segna area».
+Esto lleva el documento además de lo que se lee. Puedes deshacerlo antes de guardar.	The document carries this besides what you can read. You can undo it before saving.	Isto é o que o documento contém além do que se lê. Você pode desfazer antes de salvar.	Voici ce que le document contient en plus de ce qui se lit. Vous pouvez annuler avant d’enregistrer.	Das enthält das Dokument außer dem, was man liest. Vor dem Speichern können Sie es rückgängig machen.	Il documento contiene questo oltre a ciò che si legge. Puoi annullare prima di salvare.
+Comprimir PDF	Compress PDF	Compactar PDF	Compresser le PDF	PDF komprimieren	Comprimi PDF
+Poner un sello	Add a stamp	Inserir um carimbo	Apposer un tampon	Stempel setzen	Apponi un timbro
+Es una marca visible con tus datos; no reemplaza a la firma. Después haz clic donde quieras ponerlo.	It is a visible mark with your details; it does not replace a signature. Then click where you want to place it.	É uma marca visível com seus dados; não substitui a assinatura. Depois, clique onde quiser colocá-lo.	C’est une marque visible avec vos informations ; elle ne remplace pas la signature. Cliquez ensuite à l’endroit voulu.	Ein sichtbarer Vermerk mit Ihren Angaben; er ersetzt keine Unterschrift. Klicken Sie danach auf die gewünschte Stelle.	È un segno visibile con i tuoi dati; non sostituisce la firma. Poi fai clic dove vuoi apporlo.
+Responsable	Person in charge	Responsável	Responsable	Verantwortlich	Responsabile
+Número	Number	Número	Numéro	Nummer	Numero
+Modelo	Template	Modelo	Modèle	Vorlage	Modello
+Donde haga clic	Where I click	Onde clicar	À l’endroit du clic	Am Klickpunkt	Dove faccio clic
+En todas	All pages	Em todas	Sur toutes	Auf allen	Su tutte
+Incluir la fecha y la hora	Include date and time	Incluir a data e a hora	Inclure la date et l’heure	Datum und Uhrzeit einfügen	Includi data e ora
+Contenido que puede ser peligroso	Potentially dangerous content	Conteúdo que pode ser perigoso	Contenu potentiellement dangereux	Möglicherweise gefährlicher Inhalt	Contenuti potenzialmente pericolosi
+RustPDF no ejecuta nada de esto, pero otros programas sí podrían. Puedes quitarlo sin tocar las páginas.	RustPDF does not run any of this, but other programs might. You can remove it without changing the pages.	O RustPDF não executa nada disto, mas outros programas poderiam. Você pode removê-lo sem alterar as páginas.	RustPDF n’exécute rien de tout cela, mais d’autres programmes pourraient le faire. Vous pouvez le supprimer sans toucher aux pages.	RustPDF führt nichts davon aus, andere Programme aber möglicherweise schon. Sie können es entfernen, ohne die Seiten zu ändern.	RustPDF non esegue nulla di tutto ciò, ma altri programmi potrebbero farlo. Puoi rimuoverlo senza modificare le pagine.
+RustPDF no ejecuta nada de esto, pero otros programas sí podrían. No se puede quitar porque está firmado.	RustPDF does not run any of this, but other programs might. It cannot be removed because the document is signed.	O RustPDF não executa nada disto, mas outros programas poderiam. Não é possível removê-lo porque está assinado.	RustPDF n’exécute rien de tout cela, mais d’autres programmes pourraient le faire. Impossible de le supprimer, car le document est signé.	RustPDF führt nichts davon aus, andere Programme aber möglicherweise schon. Entfernen ist nicht möglich, da das Dokument signiert ist.	RustPDF non esegue nulla di tutto ciò, ma altri programmi potrebbero farlo. Non si può rimuovere perché il documento è firmato.
+Idiomas del reconocimiento de texto	Text recognition languages	Idiomas do reconhecimento de texto	Langues de la reconnaissance de texte	Sprachen der Texterkennung	Lingue del riconoscimento testo
+Marca solo los que uses: con más idiomas tarda más y se equivoca más.	Check only the ones you use: more languages take longer and cause more errors.	Marque apenas os que você usa: com mais idiomas, demora mais e erra mais.	Cochez uniquement celles que vous utilisez : plus il y a de langues, plus c’est lent et plus il y a d’erreurs.	Wählen Sie nur die benötigten: Mehr Sprachen bedeuten längere Dauer und mehr Fehler.	Seleziona solo quelle che usi: con più lingue è più lento e sbaglia di più.
+Idioma del programa	Program language	Idioma do programa	Langue du programme	Programmsprache	Lingua del programma
+Cambia los menús y los mensajes, no tus documentos.	Changes menus and messages, not your documents.	Muda os menus e as mensagens, não os seus documentos.	Change les menus et les messages, pas vos documents.	Ändert Menüs und Meldungen, nicht Ihre Dokumente.	Cambia i menu e i messaggi, non i tuoi documenti.
+El primer folio debe terminar en un número, por ejemplo 000125.	The first folio must end in a number, for example 000125.	O primeiro número de folha deve terminar em um número, por exemplo 000125.	Le premier folio doit se terminer par un nombre, par exemple 000125.	Das erste Blatt muss auf eine Zahl enden, z. B. 000125.	Il primo numero di foglio deve terminare con un numero, ad esempio 000125.
+Escribe una contraseña.	Type a password.	Digite uma senha.	Saisissez un mot de passe.	Geben Sie ein Passwort ein.	Scrivi una password.
+La contraseña es demasiado larga.	The password is too long.	A senha é longa demais.	Le mot de passe est trop long.	Das Passwort ist zu lang.	La password è troppo lunga.
+Preparando los archivos…	Preparing the files…	Preparando os arquivos…	Préparation des fichiers…	Dateien werden vorbereitet…	Preparazione dei file…
+El primer folio debe terminar en un número, por ejemplo 000001.	The first folio must end in a number, for example 000001.	O primeiro número de folha deve terminar em um número, por exemplo 000001.	Le premier folio doit se terminer par un nombre, par exemple 000001.	Das erste Blatt muss auf eine Zahl enden, z. B. 000001.	Il primo numero di foglio deve terminare con un numero, ad esempio 000001.
+Escribe cómo se llamarán los archivos.	Type how the files will be named.	Digite como os arquivos serão nomeados.	Indiquez comment nommer les fichiers.	Geben Sie ein, wie die Dateien heißen sollen.	Scrivi come si chiameranno i file.
+Escribe al menos un nombre.	Type at least one name.	Digite pelo menos um nome.	Saisissez au moins un nom.	Geben Sie mindestens einen Namen ein.	Scrivi almeno un nome.
+Son demasiados nombres: el máximo es 200.	Too many names: the maximum is 200.	Há nomes demais: o máximo é 200.	Trop de noms : le maximum est de 200.	Zu viele Namen: höchstens 200.	Sono troppi nomi: il massimo è 200.
+Escribe qué quieres buscar.	Type what you want to search for.	Digite o que deseja pesquisar.	Saisissez ce que vous recherchez.	Geben Sie einen Suchbegriff ein.	Scrivi cosa vuoi cercare.
+Buscando en la carpeta… · Esc cancela	Searching the folder… · Esc cancels	Pesquisando na pasta… · Esc cancela	Recherche dans le dossier… · Échap pour annuler	Ordner wird durchsucht… · Esc bricht ab	Ricerca nella cartella… · Esc annulla
+Escribe un nombre para el marcador.	Type a name for the bookmark.	Digite um nome para o marcador.	Saisissez un nom pour le signet.	Geben Sie einen Namen für das Lesezeichen ein.	Scrivi un nome per il segnalibro.
+Escribe el texto del sello.	Type the stamp text.	Digite o texto do carimbo.	Saisissez le texte du tampon.	Geben Sie den Stempeltext ein.	Scrivi il testo del timbro.
+Haz clic en la página donde quieras el sello	Click on the page where you want the stamp	Clique na página onde quer o carimbo	Cliquez sur la page à l’endroit où placer le tampon	Klicken Sie auf die Stelle der Seite, an die der Stempel soll	Fai clic sulla pagina dove vuoi il timbro
+Marca al menos un idioma.	Check at least one language.	Marque pelo menos um idioma.	Cochez au moins une langue.	Wählen Sie mindestens eine Sprache.	Seleziona almeno una lingua.
+Idiomas del reconocimiento guardados	Recognition languages saved	Idiomas do reconhecimento salvos	Langues de reconnaissance enregistrées	Erkennungssprachen gespeichert	Lingue del riconoscimento salvate
+No tiene archivos adjuntos	It has no attachments	Não tem arquivos anexos	Aucune pièce jointe	Keine Anlagen vorhanden	Non ha file allegati
+No se encontraron datos ocultos	No hidden data found	Nenhum dado oculto encontrado	Aucune donnée cachée trouvée	Keine verborgenen Daten gefunden	Nessun dato nascosto trovato
+No reduce	No reduction	Não reduz	Aucun gain	Keine Ersparnis	Nessuna riduzione
+Búsqueda cancelada	Search canceled	Pesquisa cancelada	Recherche annulée	Suche abgebrochen	Ricerca annullata
+Sin resultados	No results	Nenhum resultado	Aucun résultat	Keine Treffer	Nessun risultato
+Documento con firma digital: solo lectura. Puedes imprimirlo, extraer páginas o convertirlo.	Digitally signed document: read-only. You can print it, extract pages or convert it.	Documento com assinatura digital: somente leitura. Você pode imprimir, extrair páginas ou convertê-lo.	Document signé numériquement : lecture seule. Vous pouvez l’imprimer, en extraire des pages ou le convertir.	Digital signiertes Dokument: schreibgeschützt. Sie können es drucken, Seiten extrahieren oder es konvertieren.	Documento con firma digitale: sola lettura. Puoi stamparlo, estrarre pagine o convertirlo.
+Ya hay una impresión en curso	A print job is already in progress	Já há uma impressão em andamento	Une impression est déjà en cours	Es läuft bereits ein Druckauftrag	C'è già una stampa in corso
+Haz clic en la línea que quieras cambiar. Intro aplica y Esc cancela	Click the line you want to change. Enter applies and Esc cancels	Clique na linha que deseja alterar. Enter aplica e Esc cancela	Cliquez sur la ligne à modifier. Entrée applique, Échap annule	Klicken Sie auf die zu ändernde Zeile. Eingabe übernimmt, Esc bricht ab	Fai clic sulla riga che vuoi modificare. Invio applica ed Esc annulla
+Arrastra sobre lo que quieras tapar. Un clic en una marca la quita	Drag over what you want to redact. Click a mark to remove it	Arraste sobre o que deseja tarjar. Um clique em uma marca a remove	Faites glisser sur ce que vous voulez masquer. Un clic sur une marque la retire	Ziehen Sie über das, was Sie schwärzen möchten. Ein Klick auf eine Markierung entfernt sie	Trascina su ciò che vuoi coprire. Un clic su un segno lo rimuove
+Arrastra desde lo que quieres señalar hasta donde irá el texto	Drag from what you want to point at to where the text will go	Arraste do que você quer apontar até onde ficará o texto	Faites glisser depuis ce que vous voulez désigner jusqu’à l’emplacement du texte	Ziehen Sie vom Objekt, auf das Sie zeigen möchten, bis zur Stelle für den Text	Trascina da ciò che vuoi indicare fino a dove andrà il testo
+Buscando datos personales…	Searching for personal data…	Procurando dados pessoais…	Recherche de données personnelles…	Personenbezogene Daten werden gesucht…	Ricerca di dati personali…
+Preparando el reconocimiento de texto…	Preparing text recognition…	Preparando o reconhecimento de texto…	Préparation de la reconnaissance de texte…	Texterkennung wird vorbereitet…	Preparazione del riconoscimento testo…
+Marca de agua	Watermark	Marca-d'água	Filigrane	Wasserzeichen	Filigrana
+BORRADOR	DRAFT	RASCUNHO	BROUILLON	ENTWURF	BOZZA
+Los comentarios y campos quedarán integrados en la página y ya no se podrán mover ni rellenar.\n\n¿Continuar?	Comments and fields will become part of the page and can no longer be moved or filled in.\n\nContinue?	Os comentários e campos serão integrados à página e não poderão mais ser movidos nem preenchidos.\n\nContinuar?	Les commentaires et les champs seront intégrés à la page et ne pourront plus être déplacés ni remplis.\n\nContinuer ?	Kommentare und Felder werden fest in die Seite integriert und können nicht mehr verschoben oder ausgefüllt werden.\n\nFortfahren?	I commenti e i campi saranno integrati nella pagina e non si potranno più spostare né compilare.\n\nContinuare?
+La copia no conservará la firma digital. Pulsa otra vez para continuar	The copy will not keep the digital signature. Press again to continue	A cópia não manterá a assinatura digital. Clique novamente para continuar	La copie ne conservera pas la signature numérique. Cliquez à nouveau pour continuer	Die Kopie behält die digitale Signatur nicht. Zum Fortfahren erneut klicken	La copia non manterrà la firma digitale. Premi di nuovo per continuare
+Elige primero un marcador en el panel «Índice»	First choose a bookmark in the “Bookmarks” panel	Primeiro escolha um marcador no painel «Índice»	Choisissez d’abord un signet dans le volet « Signets »	Wählen Sie zuerst ein Lesezeichen im Bereich „Inhalt“	Scegli prima un segnalibro nel riquadro «Indice»
+Cancelando…	Canceling…	Cancelando…	Annulation…	Wird abgebrochen…	Annullamento…
+Sin datos	No data	Sem dados	Aucune donnée	Keine Daten	Nessun dato
+Nota nueva	New note	Nova nota	Nouvelle note	Neue Notiz	Nuova nota
+Un momento: se está aplicando el cambio anterior	One moment: the previous change is being applied	Um momento: a alteração anterior está sendo aplicada	Un instant : la modification précédente est en cours d’application	Einen Moment: Die vorherige Änderung wird noch angewendet	Un momento: è in corso l'applicazione della modifica precedente
+Aquí no hay texto. Si es un escaneo, usa «Reconocer texto» o agrega texto encima	There is no text here. If it is a scan, use “Recognize Text” or add text on top	Não há texto aqui. Se for uma digitalização, use «Reconhecer texto» ou adicione texto por cima	Il n’y a pas de texte ici. S’il s’agit d’une numérisation, utilisez « Reconnaître le texte » ou ajoutez du texte par-dessus	Hier ist kein Text. Falls es ein Scan ist, verwenden Sie „Text erkennen“ oder fügen Sie Text darüber ein	Qui non c'è testo. Se è una scansione, usa «Riconosci testo» o aggiungi del testo sopra
+Arrástrala para moverla o usa las esquinas para cambiar el tamaño	Drag it to move it or use the corners to resize it	Arraste para mover ou use os cantos para redimensionar	Faites-la glisser pour la déplacer ou utilisez les coins pour la redimensionner	Zum Verschieben ziehen oder an den Ecken die Größe ändern	Trascinala per spostarla o usa gli angoli per ridimensionarla
+Editar nota	Edit note	Editar nota	Modifier la note	Notiz bearbeiten	Modifica nota
+El documento cambió y se está buscando de nuevo. Pulsa otra vez «Marcar búsqueda»	The document changed and is being searched again. Press “Mark Search” again	O documento mudou e a pesquisa está sendo refeita. Clique novamente em «Marcar pesquisa»	Le document a changé et la recherche est relancée. Cliquez à nouveau sur « Marquer résultats »	Das Dokument wurde geändert und wird neu durchsucht. Klicken Sie erneut auf „Suche markieren“	Il documento è cambiato e la ricerca è in corso di nuovo. Premi ancora «Segna ricerca»
+Espera a que termine la búsqueda	Wait for the search to finish	Aguarde o término da pesquisa	Attendez la fin de la recherche	Warten Sie, bis die Suche beendet ist	Attendi il completamento della ricerca
+Escribe antes en el buscador lo que quieras censurar, por ejemplo un nombre	First type in the search box what you want to redact, for example a name	Antes, digite na pesquisa o que deseja tarjar, por exemplo um nome	Saisissez d’abord dans la zone de recherche ce que vous voulez caviarder, par exemple un nom	Geben Sie zuerst im Suchfeld ein, was Sie schwärzen möchten, z. B. einen Namen	Scrivi prima nella casella di ricerca ciò che vuoi oscurare, ad esempio un nome
+{} coincidencias marcadas. Revísalas y pulsa «Aplicar censura»	{} matches marked. Review them and press “Apply Redaction”	{} ocorrências marcadas. Revise-as e clique em «Aplicar tarjas»	{} occurrences marquées. Vérifiez-les et cliquez sur « Caviarder »	{} Treffer markiert. Prüfen Sie sie und klicken Sie auf „Schwärzen“	{} corrispondenze segnate. Controllale e premi «Applica oscuramento»
+Inicio	Home	Início	Accueil	Start	Home
+Guardando…	Saving…	Salvando…	Enregistrement…	Wird gespeichert…	Salvataggio…
+Imprimiendo {} de {}…	Printing {} of {}…	Imprimindo {} de {}…	Impression de {} sur {}…	{} von {} wird gedruckt…	Stampa di {} di {}…
+Enviado a la impresora	Sent to the printer	Enviado para a impressora	Envoyé à l’imprimante	An den Drucker gesendet	Inviato alla stampante
+El asistente está listo	The assistant is ready	O assistente está pronto	L’assistant est prêt	Der Assistent ist bereit	L'assistente è pronto
+Documento recuperado. Guárdalo para conservar los cambios	Document recovered. Save it to keep the changes	Documento recuperado. Salve-o para manter as alterações	Document récupéré. Enregistrez-le pour conserver les modifications	Dokument wiederhergestellt. Speichern Sie es, um die Änderungen zu behalten	Documento recuperato. Salvalo per conservare le modifiche
+No se encontró contenido peligroso	No dangerous content found	Nenhum conteúdo perigoso encontrado	Aucun contenu dangereux trouvé	Keine gefährlichen Inhalte gefunden	Nessun contenuto pericoloso trovato
+Guardado	Saved	Salvo	Enregistré	Gespeichert	Salvato
+Se quitaron las marcas de censura porque el documento cambió	Redaction marks were removed because the document changed	As marcas de tarja foram removidas porque o documento mudou	Les marques de caviardage ont été retirées, car le document a changé	Die Schwärzungsmarkierungen wurden entfernt, weil sich das Dokument geändert hat	I segni di oscuramento sono stati rimossi perché il documento è cambiato
+Censura aplicada. Usa «Guardar como» si quieres conservar también el original	Redaction applied. Use “Save As” if you also want to keep the original	Tarjas aplicadas. Use «Salvar como» se quiser manter também o original	Caviardage appliqué. Utilisez « Enregistrer sous » si vous voulez aussi conserver l’original	Geschwärzt. Verwenden Sie „Speichern unter“, um auch das Original zu behalten	Oscuramento applicato. Usa «Salva con nome» se vuoi conservare anche l'originale
+Usar firma	Use signature	Usar assinatura	Utiliser la signature	Verwenden	Usa firma
+Crear copia	Create copy	Criar cópia	Créer une copie	Kopie erstellen	Crea copia
+Agregar	Add	Adicionar	Ajouter	Hinzufügen	Aggiungi
+Escanear	Scan	Digitalizar	Numériser	Scannen	Scansiona
+Empezar	Start	Começar	Commencer	Starten	Inizia
+Buscar	Search	Pesquisar	Rechercher	Suchen	Cerca
+Abrir	Open	Abrir	Ouvrir	Öffnen	Apri
+Colocar	Place	Colocar	Placer	Platzieren	Posiziona
+Quitarlo	Remove it	Removê-lo	Le retirer	Entfernen	Rimuovilo
+Entendido	Got it	Entendi	Compris	Verstanden	Ho capito
+Aceptar	OK	OK	OK	OK	OK
+Ahora no	Not now	Agora não	Pas maintenant	Jetzt nicht	Non ora
+Cerrar	Close	Fechar	Fermer	Schließen	Chiudi
+Cancelar	Cancel	Cancelar	Annuler	Abbrechen	Annulla
+No se pudo guardar la firma.	The signature could not be saved.	Não foi possível salvar a assinatura.	Impossible d’enregistrer la signature.	Die Unterschrift konnte nicht gespeichert werden.	Impossibile salvare la firma.
+No se encontraron DNI, celulares ni correos. Las páginas escaneadas sin texto no se revisan	No ID numbers, mobile numbers or emails found. Scanned pages without text are not checked	Nenhum documento de identidade, celular ou e-mail encontrado. Páginas digitalizadas sem texto não são verificadas	Aucun numéro d’identité, téléphone portable ni e-mail trouvé. Les pages numérisées sans texte ne sont pas examinées	Keine Ausweisnummern, Handynummern oder E-Mails gefunden. Gescannte Seiten ohne Text werden nicht geprüft	Nessun documento d'identità, cellulare o indirizzo email trovato. Le pagine scansionate senza testo non vengono controllate
+{} posibles datos marcados. Revisa todas las páginas antes de aplicar la censura	{} possible items marked. Review all pages before applying the redaction	{} possíveis dados marcados. Revise todas as páginas antes de aplicar as tarjas	{} données possibles marquées. Vérifiez toutes les pages avant d’appliquer le caviardage	{} mögliche Daten markiert. Prüfen Sie alle Seiten, bevor Sie schwärzen	{} possibili dati segnati. Controlla tutte le pagine prima di applicare l'oscuramento
+No se censuró nada: espera a que termine el trabajo en curso y vuelve a aplicarla	Nothing was redacted: wait for the current task to finish and apply it again	Nada foi tarjado: aguarde o término da tarefa em andamento e aplique novamente	Rien n’a été caviardé : attendez la fin de la tâche en cours et appliquez à nouveau	Nichts wurde geschwärzt: Warten Sie, bis der laufende Vorgang beendet ist, und schwärzen Sie erneut	Nulla è stato oscurato: attendi il completamento dell'operazione in corso e applica di nuovo
+No se censuró nada: el documento cambió. Marca de nuevo lo que quieras tapar	Nothing was redacted: the document changed. Mark again what you want to redact	Nada foi tarjado: o documento mudou. Marque novamente o que deseja tarjar	Rien n’a été caviardé : le document a changé. Marquez à nouveau ce que vous voulez masquer	Nichts wurde geschwärzt: Das Dokument wurde geändert. Markieren Sie erneut, was Sie schwärzen möchten	Nulla è stato oscurato: il documento è cambiato. Segna di nuovo ciò che vuoi coprire
+Censurando…	Redacting…	Aplicando tarjas…	Caviardage…	Wird geschwärzt…	Oscuramento in corso…
+La firma está vacía	The signature is empty	A assinatura está vazia	La signature est vide	Die Unterschrift ist leer	La firma è vuota
+Haz clic en la página donde quieras colocarla	Click on the page where you want to place it	Clique na página onde quer colocá-la	Cliquez sur la page à l’endroit où la placer	Klicken Sie auf die Stelle der Seite, an der sie platziert werden soll	Fai clic sulla pagina dove vuoi posizionarla
+de {}	of {}	de {}	sur {}	von {}	di {}
+{} páginas marcadas	{} pages selected	{} páginas marcadas	{} pages marquées	{} Seiten markiert	{} pagine segnate
+Índice	Bookmarks	Índice	Signets	Inhalt	Indice
+Firmas	Signatures	Assinaturas	Signatures	Signaturen	Firme
+Comprobando la firma digital…	Checking the digital signature…	Verificando a assinatura digital…	Vérification de la signature numérique…	Digitale Signatur wird geprüft…	Verifica della firma digitale…
+Firma digital NO VÁLIDA: el documento cambió después de firmarse	Digital signature NOT VALID: the document changed after it was signed	Assinatura digital INVÁLIDA: o documento mudou depois de assinado	Signature numérique NON VALIDE : le document a été modifié après sa signature	Digitale Signatur UNGÜLTIG: Das Dokument wurde nach dem Signieren geändert	Firma digitale NON VALIDA: il documento è cambiato dopo la firma
+El certificado de la firma fue REVOCADO por su entidad emisora · {}	The signing certificate was REVOKED by its issuer · {}	O certificado da assinatura foi REVOGADO pela entidade emissora · {}	Le certificat de la signature a été RÉVOQUÉ par son autorité émettrice · {}	Das Signaturzertifikat wurde von der ausstellenden Stelle GESPERRT · {}	Il certificato della firma è stato REVOCATO dalla sua autorità emittente · {}
+Se añadió contenido después de la firma de {}: lo que ves puede no ser lo firmado	Content was added after {}'s signature: what you see may not be what was signed	Foi adicionado conteúdo após a assinatura de {}: o que você vê pode não ser o que foi assinado	Du contenu a été ajouté après la signature de {} : ce que vous voyez peut différer de ce qui a été signé	Nach der Signatur von {} wurde Inhalt hinzugefügt: Was Sie sehen, ist möglicherweise nicht das Signierte	È stato aggiunto contenuto dopo la firma di {}: ciò che vedi potrebbe non essere ciò che è stato firmato
+{} firmas · {}	{} signatures · {}	{} assinaturas · {}	{} signatures · {}	{} Signaturen · {}	{} firme · {}
+ · consultando si el certificado sigue vigente…	 · checking whether the certificate is still valid…	 · consultando se o certificado continua válido…	 · vérification de la validité du certificat…	 · Gültigkeit des Zertifikats wird abgefragt…	 · verifica in corso della validità del certificato…
+ · no se pudo consultar si fue revocado	 · could not check whether it was revoked	 · não foi possível consultar se foi revogado	 · impossible de vérifier s’il a été révoqué	 · Sperrstatus konnte nicht abgefragt werden	 · impossibile verificare se è stato revocato
+Firma digital válida · {}	Valid digital signature · {}	Assinatura digital válida · {}	Signature numérique valide · {}	Digitale Signatur gültig · {}	Firma digitale valida · {}
+Solo lectura	Read-only	Somente leitura	Lecture seule	Nur Lesen	Sola lettura
+Ver detalles	View details	Ver detalhes	Voir les détails	Details	Mostra dettagli
+No válida	Not valid	Inválida	Non valide	Ungültig	Non valida
+Certificado revocado	Certificate revoked	Certificado revogado	Certificat révoqué	Zertifikat gesperrt	Certificato revocato
+Válida hasta su firma	Valid up to its signature	Válida até a assinatura	Valide jusqu’à sa signature	Bis Signatur gültig	Valida fino alla sua firma
+Válida	Valid	Válida	Valide	Gültig	Valida
+No apto para firmar	Not for signing	Não apto para assinar	Inapte à la signature	Nicht zum Signieren	Non adatto alla firma
+Certificado no vigente	Certificate not current	Certificado fora da validade	Certificat hors validité	Zertifikat abgelaufen	Certificato non in corso di validità
+Emisor no reconocido	Unknown issuer	Emissor não reconhecido	Émetteur non reconnu	Aussteller unbekannt	Autorità non riconosciuta
+Sin fecha declarada	No date stated	Sem data declarada	Aucune date déclarée	Ohne Datumsangabe	Nessuna data dichiarata
+Revocación: consultando…	Revocation: checking…	Revogação: consultando…	Révocation : vérification…	Sperrstatus: wird abgefragt…	Revoca: verifica in corso…
+Revocación: no figura como revocado.	Revocation: not listed as revoked.	Revogação: não consta como revogado.	Révocation : ne figure pas comme révoqué.	Sperrstatus: nicht als gesperrt geführt.	Revoca: non risulta revocato.
+Revocación: REVOCADO.	Revocation: REVOKED.	Revogação: REVOGADO.	Révocation : RÉVOQUÉ.	Sperrstatus: GESPERRT.	Revoca: REVOCATO.
+Revocación: revocado después de la fecha declarada de la firma.	Revocation: revoked after the signature's stated date.	Revogação: revogado após a data declarada da assinatura.	Révocation : révoqué après la date de signature déclarée.	Sperrstatus: nach dem angegebenen Signaturdatum gesperrt.	Revoca: revocato dopo la data dichiarata della firma.
+Revocación: no se pudo consultar.	Revocation: could not be checked.	Revogação: não foi possível consultar.	Révocation : vérification impossible.	Sperrstatus: konnte nicht abgefragt werden.	Revoca: impossibile verificare.
+Después se añadió contenido (por ejemplo, otra firma).	Content was added afterward (for example, another signature).	Depois foi adicionado conteúdo (por exemplo, outra assinatura).	Du contenu a été ajouté ensuite (par exemple, une autre signature).	Danach wurde Inhalt hinzugefügt (z. B. eine weitere Signatur).	In seguito è stato aggiunto contenuto (ad esempio un'altra firma).
+Este documento no tiene índice.	This document has no bookmarks.	Este documento não tem índice.	Ce document n’a pas de signets.	Dieses Dokument hat kein Inhaltsverzeichnis.	Questo documento non ha un indice.
+Abriendo…	Opening…	Abrindo…	Ouverture…	Wird geöffnet…	Apertura…
+Este PDF está protegido. Escribe la contraseña y pulsa Intro.	This PDF is protected. Type the password and press Enter.	Este PDF está protegido. Digite a senha e pressione Enter.	Ce PDF est protégé. Saisissez le mot de passe et appuyez sur Entrée.	Dieses PDF ist geschützt. Geben Sie das Passwort ein und drücken Sie die Eingabetaste.	Questo PDF è protetto. Scrivi la password e premi Invio.
+Contraseña incorrecta. Inténtalo de nuevo.	Incorrect password. Try again.	Senha incorreta. Tente novamente.	Mot de passe incorrect. Réessayez.	Falsches Passwort. Versuchen Sie es erneut.	Password errata. Riprova.
+Lee, firma, comenta, edita y convierte. También puedes arrastrar un PDF aquí.	Read, sign, comment, edit and convert. You can also drag a PDF here.	Leia, assine, comente, edite e converta. Você também pode arrastar um PDF para cá.	Lisez, signez, commentez, modifiez et convertissez. Vous pouvez aussi faire glisser un PDF ici.	Lesen, signieren, kommentieren, bearbeiten und konvertieren. Sie können auch ein PDF hierher ziehen.	Leggi, firma, commenta, modifica e converti. Puoi anche trascinare qui un PDF.
+Crear un PDF	Create a PDF	Criar um PDF	Créer un PDF	PDF erstellen	Crea un PDF
+Recientes	Recent	Recentes	Récents	Zuletzt verwendet	Recenti
+Guardar para reutilizarla (solo tu usuario)	Save for reuse (your user only)	Salvar para reutilizar (somente seu usuário)	Enregistrer pour réutiliser (votre compte uniquement)	Zur Wiederverwendung speichern (nur Ihr Benutzer)	Salva per riutilizzarla (solo il tuo utente)
+El documento tiene firma digital y convertirlo la anularía. Archívalo tal como está.	The document has a digital signature and converting it would invalidate it. Archive it as is.	O documento tem assinatura digital e convertê-lo a anularia. Arquive-o como está.	Le document est signé numériquement et la conversion annulerait la signature. Archivez-le tel quel.	Das Dokument ist digital signiert, eine Konvertierung würde die Signatur ungültig machen. Archivieren Sie es unverändert.	Il documento ha una firma digitale e la conversione la annullerebbe. Archivialo così com'è.
+PDF/A no admite estos archivos adjuntos. Guárdalos aparte y quítalos en «Adjuntos».	PDF/A does not allow these attachments. Save them separately and remove them in “Attachments”.	O PDF/A não aceita estes arquivos anexos. Salve-os à parte e remova-os em «Anexos».	PDF/A n’accepte pas ces pièces jointes. Enregistrez-les à part et retirez-les dans « Pièces jointes ».	PDF/A lässt diese Anlagen nicht zu. Speichern Sie sie separat und entfernen Sie sie unter „Anlagen“.	PDF/A non ammette questi file allegati. Salvali a parte e rimuovili in «Allegati».
+El documento tiene capas, que pueden ocultar contenido. Aplánalas en el programa de origen.	The document has layers, which can hide content. Flatten them in the source program.	O documento tem camadas, que podem ocultar conteúdo. Achate-as no programa de origem.	Le document contient des calques, qui peuvent masquer du contenu. Aplatissez-les dans le programme d’origine.	Das Dokument hat Ebenen, die Inhalte verbergen können. Reduzieren Sie sie im Ursprungsprogramm.	Il documento ha livelli, che possono nascondere contenuti. Appiattiscili nel programma di origine.
+Convirtiendo a PDF/A	Converting to PDF/A	Convertendo para PDF/A	Conversion en PDF/A	Konvertierung in PDF/A	Conversione in PDF/A
+La fuente «{}» no viene dentro del documento. Vuelve a crearlo desde el programa de origen incrustando las fuentes, o usa allí «Guardar como PDF/A».	The font “{}” is not included in the document. Create it again from the source program with fonts embedded, or use “Save as PDF/A” there.	A fonte «{}» não está incorporada ao documento. Crie-o novamente no programa de origem incorporando as fontes, ou use lá «Salvar como PDF/A».	La police « {} » n’est pas incluse dans le document. Recréez-le depuis le programme d’origine en incorporant les polices, ou utilisez-y « Enregistrer en PDF/A ».	Die Schriftart „{}“ ist nicht im Dokument enthalten. Erstellen Sie es im Ursprungsprogramm mit eingebetteten Schriften neu oder verwenden Sie dort „Als PDF/A speichern“.	Il carattere «{}» non è incluso nel documento. Crealo di nuovo dal programma di origine incorporando i caratteri, oppure usa lì «Salva come PDF/A».
+Falta la fuente «{}» en Windows y PDF/A exige incrustarla.	The font “{}” is missing in Windows and PDF/A requires it to be embedded.	A fonte «{}» não está no Windows e o PDF/A exige que seja incorporada.	La police « {} » est absente de Windows et PDF/A impose de l’incorporer.	Die Schriftart „{}“ fehlt in Windows, und PDF/A verlangt, sie einzubetten.	In Windows manca il carattere «{}» e PDF/A richiede di incorporarlo.
+El documento usa colores de imprenta (CMYK) y esta conversión solo admite colores de pantalla. Vuelve a crearlo desde el programa de origen como PDF/A.	The document uses print colors (CMYK) and this conversion only supports screen colors. Create it again from the source program as PDF/A.	O documento usa cores de impressão (CMYK) e esta conversão só aceita cores de tela. Crie-o novamente no programa de origem como PDF/A.	Le document utilise des couleurs d’impression (CMJN) et cette conversion n’accepte que les couleurs d’écran. Recréez-le en PDF/A depuis le programme d’origine.	Das Dokument verwendet Druckfarben (CMYK), diese Konvertierung unterstützt nur Bildschirmfarben. Erstellen Sie es im Ursprungsprogramm neu als PDF/A.	Il documento usa colori di stampa (CMYK) e questa conversione ammette solo colori per lo schermo. Crealo di nuovo dal programma di origine come PDF/A.
+No se pudo comprobar el contenido de una página: {}	The content of a page could not be checked: {}	Não foi possível verificar o conteúdo de uma página: {}	Impossible de vérifier le contenu d’une page : {}	Der Inhalt einer Seite konnte nicht geprüft werden: {}	Impossibile controllare il contenuto di una pagina: {}
+El documento usa una compresión que esta conversión no admite. Prueba antes «Comprimir», nivel «Ligera», y convierte esa copia.	The document uses a compression this conversion does not support. First try “Compress” at the “Light” level, then convert that copy.	O documento usa uma compactação que esta conversão não aceita. Primeiro tente «Compactar», nível «Leve», e converta essa cópia.	Le document utilise une compression que cette conversion n’accepte pas. Essayez d’abord « Compresser », niveau « Légère », puis convertissez cette copie.	Das Dokument verwendet eine nicht unterstützte Komprimierung. Verwenden Sie zuerst „Komprimieren“, Stufe „Leicht“, und konvertieren Sie diese Kopie.	Il documento usa una compressione che questa conversione non ammette. Prova prima «Comprimi», livello «Leggera», e converti quella copia.
+El documento depende de contenido externo y no puede ser PDF/A.	The document depends on external content and cannot be PDF/A.	O documento depende de conteúdo externo e não pode ser PDF/A.	Le document dépend d’un contenu externe et ne peut pas être au format PDF/A.	Das Dokument hängt von externen Inhalten ab und kann nicht PDF/A sein.	Il documento dipende da contenuti esterni e non può essere PDF/A.
+Responde antes. Para PC con 8 GB de memoria	Answers sooner. For PCs with 8 GB of memory	Responde mais rápido. Para PCs com 8 GB de memória	Répond plus vite. Pour les PC avec 8 Go de mémoire	Antwortet schneller. Für PCs mit 8 GB Arbeitsspeicher	Risponde prima. Per PC con 8 GB di memoria
+Más cuidadoso y más lento. Para PC con 16 GB de memoria	More careful and slower. For PCs with 16 GB of memory	Mais cuidadoso e mais lento. Para PCs com 16 GB de memória	Plus précis et plus lent. Pour les PC avec 16 Go de mémoire	Sorgfältiger und langsamer. Für PCs mit 16 GB Arbeitsspeicher	Più accurato e più lento. Per PC con 16 GB di memoria
+Ese modelo no existe.	That model does not exist.	Esse modelo não existe.	Ce modèle n’existe pas.	Dieses Modell existiert nicht.	Questo modello non esiste.
+No se encontró la carpeta del usuario.	The user folder was not found.	A pasta do usuário não foi encontrada.	Dossier de l’utilisateur introuvable.	Der Benutzerordner wurde nicht gefunden.	Cartella dell'utente non trovata.
+No se pudo copiar el modelo: {}	The model could not be copied: {}	Não foi possível copiar o modelo: {}	Impossible de copier le modèle : {}	Das Modell konnte nicht kopiert werden: {}	Impossibile copiare il modello: {}
+Ese archivo no es uno de los modelos que usa RustPDF.	That file is not one of the models RustPDF uses.	Esse arquivo não é um dos modelos usados pelo RustPDF.	Ce fichier n’est pas l’un des modèles utilisés par RustPDF.	Diese Datei ist keines der Modelle, die RustPDF verwendet.	Questo file non è uno dei modelli usati da RustPDF.
+Falta descargar el modelo del asistente.	The assistant model still needs to be downloaded.	Falta baixar o modelo do assistente.	Le modèle de l’assistant doit être téléchargé.	Das Assistentenmodell muss noch heruntergeladen werden.	Manca il download del modello dell'assistente.
+No hay memoria libre suficiente para el asistente. Cierra otros programas e inténtalo de nuevo.	Not enough free memory for the assistant. Close other programs and try again.	Não há memória livre suficiente para o assistente. Feche outros programas e tente novamente.	Mémoire libre insuffisante pour l’assistant. Fermez d’autres programmes et réessayez.	Nicht genügend freier Arbeitsspeicher für den Assistenten. Schließen Sie andere Programme und versuchen Sie es erneut.	Non c'è abbastanza memoria libera per l'assistente. Chiudi altri programmi e riprova.
+No se pudo iniciar el asistente (carpeta «ia»): {}	The assistant could not be started (“ia” folder): {}	Não foi possível iniciar o assistente (pasta «ia»): {}	Impossible de démarrer l’assistant (dossier « ia ») : {}	Der Assistent konnte nicht gestartet werden (Ordner „ia“): {}	Impossibile avviare l'assistente (cartella «ia»): {}
+No se pudo iniciar el asistente.	The assistant could not be started.	Não foi possível iniciar o assistente.	Impossible de démarrer l’assistant.	Der Assistent konnte nicht gestartet werden.	Impossibile avviare l'assistente.
+Preparando el asistente	Preparing the assistant	Preparando o assistente	Préparation de l’assistant	Assistent wird vorbereitet	Preparazione dell'assistente
+El asistente no pudo arrancar en este equipo.	The assistant could not start on this computer.	O assistente não conseguiu iniciar neste computador.	L’assistant n’a pas pu démarrer sur cet ordinateur.	Der Assistent konnte auf diesem Computer nicht starten.	L'assistente non è riuscito ad avviarsi su questo computer.
+El asistente tarda demasiado en arrancar.	The assistant is taking too long to start.	O assistente está demorando demais para iniciar.	L’assistant met trop de temps à démarrer.	Der Assistent braucht zu lange zum Starten.	L'assistente impiega troppo tempo ad avviarsi.
+Se perdió la conexión con el asistente.	The connection to the assistant was lost.	A conexão com o assistente foi perdida.	La connexion avec l’assistant a été perdue.	Die Verbindung zum Assistenten wurde unterbrochen.	La connessione con l'assistente è stata persa.
+Trabajo cancelado.	Task canceled.	Tarefa cancelada.	Tâche annulée.	Vorgang abgebrochen.	Operazione annullata.
+El asistente no respondió.	The assistant did not respond.	O assistente não respondeu.	L’assistant n’a pas répondu.	Der Assistent hat nicht geantwortet.	L'assistente non ha risposto.
+El asistente no dio ninguna respuesta. Prueba a preguntar de otra forma.	The assistant gave no answer. Try asking in a different way.	O assistente não deu nenhuma resposta. Tente perguntar de outra forma.	L’assistant n’a donné aucune réponse. Essayez de formuler la question autrement.	Der Assistent hat keine Antwort gegeben. Formulieren Sie die Frage anders.	L'assistente non ha dato alcuna risposta. Prova a chiedere in un altro modo.
+El asistente rechazó la petición (código {}).	The assistant rejected the request (code {}).	O assistente recusou a solicitação (código {}).	L’assistant a refusé la demande (code {}).	Der Assistent hat die Anfrage abgelehnt (Code {}).	L'assistente ha rifiutato la richiesta (codice {}).
+Leyendo el documento	Reading the document	Lendo o documento	Lecture du document	Dokument wird gelesen	Lettura del documento
+Este documento no tiene texto que leer. Si es un escaneo, usa antes «Reconocer texto».	This document has no text to read. If it is a scan, use “Recognize Text” first.	Este documento não tem texto para ler. Se for uma digitalização, use antes «Reconhecer texto».	Ce document ne contient pas de texte à lire. S’il s’agit d’une numérisation, utilisez d’abord « Reconnaître le texte ».	Dieses Dokument hat keinen lesbaren Text. Falls es ein Scan ist, verwenden Sie zuerst „Text erkennen“.	Questo documento non ha testo da leggere. Se è una scansione, usa prima «Riconosci testo».
+Esperando a otra pregunta	Waiting for another question	Aguardando outra pergunta	En attente d’une autre question	Wartet auf eine andere Frage	In attesa di un'altra domanda
+Buscando la respuesta	Looking for the answer	Procurando a resposta	Recherche de la réponse	Antwort wird gesucht	Ricerca della risposta
+Escribiendo el resumen	Writing the summary	Escrevendo o resumo	Rédaction du résumé	Zusammenfassung wird geschrieben	Scrittura del riassunto
+Leyendo el documento por partes	Reading the document in parts	Lendo o documento por partes	Lecture du document par parties	Dokument wird abschnittsweise gelesen	Lettura del documento a parti
+Solo se leyó hasta la página {} de {}.	Only read up to page {} of {}.	Só foi lido até a página {} de {}.	Lecture arrêtée à la page {} sur {}.	Nur bis Seite {} von {} gelesen.	È stato letto solo fino alla pagina {} di {}.
+Revisando accesibilidad	Checking accessibility	Verificando a acessibilidade	Vérification de l’accessibilité	Barrierefreiheit wird geprüft	Controllo dell'accessibilità
+ y {} más	 and {} more	 e mais {}	 et {} de plus	 und {} weitere	 e altri {}
+El texto se puede leer	The text can be read	O texto pode ser lido	Le texte est lisible	Der Text ist lesbar	Il testo si può leggere
+Todas las páginas con imágenes tienen texto.	All pages with images have text.	Todas as páginas com imagens têm texto.	Toutes les pages avec images contiennent du texte.	Alle Seiten mit Bildern enthalten Text.	Tutte le pagine con immagini hanno testo.
+Tiene título	Has a title	Tem título	Possède un titre	Hat einen Titel	Ha un titolo
+Un lector de pantalla anunciará el nombre del archivo. Escríbelo en «Propiedades».	A screen reader will announce the file name. Enter a title in “Properties”.	Um leitor de tela anunciará o nome do arquivo. Digite o título em «Propriedades».	Un lecteur d’écran annoncera le nom du fichier. Saisissez le titre dans « Propriétés ».	Ein Bildschirmleser liest den Dateinamen vor. Geben Sie den Titel unter „Eigenschaften“ ein.	Uno screen reader annuncerà il nome del file. Scrivilo in «Proprietà».
+Indica el idioma	Specifies the language	Indica o idioma	Indique la langue	Sprache angegeben	Indica la lingua
+Idioma: {}.	Language: {}.	Idioma: {}.	Langue : {}.	Sprache: {}.	Lingua: {}.
+La voz puede pronunciar mal el texto. Al crearlo desde Word, revisa el idioma del documento.	The voice may mispronounce the text. When creating it from Word, check the document language.	A voz pode pronunciar mal o texto. Ao criá-lo no Word, verifique o idioma do documento.	La synthèse vocale peut mal prononcer le texte. Si vous le créez depuis Word, vérifiez la langue du document.	Die Sprachausgabe kann den Text falsch aussprechen. Prüfen Sie beim Erstellen aus Word die Dokumentsprache.	La voce potrebbe pronunciare male il testo. Se lo crei da Word, controlla la lingua del documento.
+Tiene estructura	Has structure	Tem estrutura	Possède une structure	Hat eine Struktur	Ha una struttura
+Los títulos, párrafos y tablas están etiquetados.	Headings, paragraphs and tables are tagged.	Os títulos, parágrafos e tabelas estão marcados.	Les titres, paragraphes et tableaux sont balisés.	Überschriften, Absätze und Tabellen sind getaggt.	Titoli, paragrafi e tabelle sono provvisti di tag.
+No distingue títulos, listas ni tablas. En Word, usa estilos de título y guarda como PDF con «Etiquetas de la estructura del documento».	It does not distinguish headings, lists or tables. In Word, use heading styles and save as PDF with “Document structure tags”.	Não distingue títulos, listas nem tabelas. No Word, use estilos de título e salve como PDF com «Marcas de estrutura do documento».	Ne distingue ni titres, ni listes, ni tableaux. Dans Word, utilisez les styles de titre et enregistrez en PDF avec « Balises de structure de document ».	Überschriften, Listen und Tabellen werden nicht unterschieden. Verwenden Sie in Word Überschriftenformate und speichern Sie als PDF mit „Dokumentstrukturtags für Barrierefreiheit“.	Non distingue titoli, elenchi né tabelle. In Word, usa gli stili dei titoli e salva come PDF con «Tag di struttura del documento per l'accessibilità».
+Las imágenes tienen descripción	Images have descriptions	As imagens têm descrição	Les images ont une description	Bilder haben Beschreibungen	Le immagini hanno una descrizione
+{} imágenes descritas.	{} images described.	{} imagens descritas.	{} images décrites.	{} Bilder beschrieben.	{} immagini descritte.
+{} imágenes sin texto alternativo. Añádelo en Word antes de crear el PDF.	{} images without alternative text. Add it in Word before creating the PDF.	{} imagens sem texto alternativo. Adicione-o no Word antes de criar o PDF.	{} images sans texte de remplacement. Ajoutez-le dans Word avant de créer le PDF.	{} Bilder ohne Alternativtext. Ergänzen Sie ihn in Word, bevor Sie das PDF erstellen.	{} immagini senza testo alternativo. Aggiungilo in Word prima di creare il PDF.
+Tiene marcadores	Has bookmarks	Tem marcadores	Possède des signets	Hat Lesezeichen	Ha segnalibri
+Se puede saltar entre sus partes.	You can jump between its sections.	É possível saltar entre as partes.	On peut passer d’une partie à l’autre.	Man kann zwischen den Abschnitten springen.	Si può saltare tra le sue parti.
+Tiene {} páginas y ningún marcador. Añádelos en la pestaña «Expediente».	It has {} pages and no bookmarks. Add them on the “Case file” tab.	Tem {} páginas e nenhum marcador. Adicione-os na guia «Dossiê».	Contient {} pages et aucun signet. Ajoutez-en dans l’onglet « Dossier ».	{} Seiten und kein Lesezeichen. Fügen Sie welche auf der Registerkarte „Akte“ hinzu.	Ha {} pagine e nessun segnalibro. Aggiungili nella scheda «Fascicolo».
+Revisa a mano	Check manually	Verificar manualmente	À vérifier manuellement	Manuell prüfen	Controlla manualmente
+El contraste de los colores, el orden de lectura y si las descripciones de las imágenes explican lo importante.	Color contrast, reading order and whether image descriptions explain what matters.	O contraste das cores, a ordem de leitura e se as descrições das imagens explicam o que é importante.	Le contraste des couleurs, l’ordre de lecture et la pertinence des descriptions d’images.	Farbkontrast, Lesereihenfolge und ob die Bildbeschreibungen das Wesentliche erklären.	Il contrasto dei colori, l'ordine di lettura e se le descrizioni delle immagini spiegano l'essenziale.
+No se encontraron problemas en las comprobaciones automáticas.	No problems found in the automatic checks.	Nenhum problema encontrado nas verificações automáticas.	Aucun problème détecté par les vérifications automatiques.	Bei den automatischen Prüfungen wurden keine Probleme gefunden.	Nessun problema trovato nei controlli automatici.
+Se encontró 1 problema.	1 problem found.	Foi encontrado 1 problema.	1 problème a été détecté.	1 Problem gefunden.	È stato trovato 1 problema.
+Se encontraron {} problemas.	{} problems found.	Foram encontrados {} problemas.	{} problèmes ont été détectés.	{} Probleme gefunden.	Sono stati trovati {} problemi.
+Correcto	Passed	Correto	Correct	In Ordnung	Corretto
+Por mejorar	Needs work	A melhorar	À améliorer	Zu verbessern	Da migliorare
+Sin comprobar	Not checked	Não verificado	Non vérifié	Nicht geprüft	Non verificato
+Reconocer texto	Recognize Text	Reconhecer texto	Reconnaître le texte	Text erkennen	Riconosci testo
+Comprimir	Compress	Compactar	Compresser	Komprimieren	Comprimi
+PDF a Word	PDF to Word	PDF para Word	PDF en Word	PDF in Word	PDF in Word
+PDF a Excel	PDF to Excel	PDF para Excel	PDF en Excel	PDF in Excel	PDF in Excel
+PDF a texto	PDF to text	PDF para texto	PDF en texte	PDF in Text	PDF in testo
+Office e imágenes a PDF	Office and images to PDF	Office e imagens para PDF	Office et images en PDF	Office und Bilder in PDF	Office e immagini in PDF
+No se pudo leer la carpeta: {}	The folder could not be read: {}	Não foi possível ler a pasta: {}	Impossible de lire le dossier : {}	Der Ordner konnte nicht gelesen werden: {}	Impossibile leggere la cartella: {}
+La carpeta no tiene archivos para esta tarea.	The folder has no files for this task.	A pasta não tem arquivos para esta tarefa.	Le dossier ne contient aucun fichier pour cette tâche.	Der Ordner enthält keine Dateien für diese Aufgabe.	La cartella non contiene file per questa attività.
+No se pudo crear la carpeta de resultados: {}	The results folder could not be created: {}	Não foi possível criar a pasta de resultados: {}	Impossible de créer le dossier des résultats : {}	Der Ergebnisordner konnte nicht erstellt werden: {}	Impossibile creare la cartella dei risultati: {}
+Por lotes	Batch	Em lote	Par lots	Stapel	In serie
+{} de {} archivos listos	{} of {} files done	{} de {} arquivos prontos	{} fichiers prêts sur {}	{} von {} Dateien fertig	{} di {} file pronti
+, {} con error (mira resumen.txt)	, {} with errors (see resumen.txt)	, {} com erro (veja resumen.txt)	, {} en erreur (voir resumen.txt)	, {} mit Fehler (siehe resumen.txt)	, {} con errore (vedi resumen.txt)
+. Cancelado	. Canceled	. Cancelado	. Annulé	. Abgebrochen	. Annullato
+tiene firma digital y no se modificó	has a digital signature and was not changed	tem assinatura digital e não foi modificado	est signé numériquement et n’a pas été modifié	ist digital signiert und wurde nicht geändert	ha una firma digitale e non è stato modificato
+Digitalizando	Scanning	Digitalizando	Numérisation	Wird gescannt	Scansione in corso
+Digitalización cancelada	Scanning canceled	Digitalização cancelada	Numérisation annulée	Scan abgebrochen	Scansione annullata
+{} hojas digitalizadas	{} sheets scanned	{} folhas digitalizadas	{} feuilles numérisées	{} Blätter gescannt	{} fogli scansionati
+ (se interrumpió: revisa si faltan)	 (interrupted: check for missing sheets)	 (foi interrompida: verifique se faltam)	 (interrompue : vérifiez qu’il n’en manque pas)	 (unterbrochen: Prüfen Sie, ob welche fehlen)	 (interrotta: controlla se ne mancano)
+Reconociendo texto	Recognizing text	Reconhecendo texto	Reconnaissance du texte	Text wird erkannt	Riconoscimento testo in corso
+, pero no se pudo reconocer el texto	, but the text could not be recognized	, mas não foi possível reconhecer o texto	, mais le texte n’a pas pu être reconnu	, aber der Text konnte nicht erkannt werden	, ma non è stato possibile riconoscere il testo
+La página no se puede dibujar.	The page cannot be drawn.	A página não pode ser desenhada.	Impossible d’afficher la page.	Die Seite kann nicht dargestellt werden.	La pagina non si può disegnare.
+La página no tiene tamaño.	The page has no size.	A página não tem tamanho.	La page n’a pas de dimensions.	Die Seite hat keine Größe.	La pagina non ha dimensioni.
+El documento tiene {} páginas: para intercalar, debe haber tantos anversos como reversos.	The document has {} pages: to interleave, there must be as many fronts as backs.	O documento tem {} páginas: para intercalar, deve haver o mesmo número de frentes e versos.	Le document compte {} pages : pour intercaler, il faut autant de rectos que de versos.	Das Dokument hat {} Seiten: Zum Einsortieren braucht es gleich viele Vorder- und Rückseiten.	Il documento ha {} pagine: per alternarle, i fronte devono essere tanti quanti i retro.
+La lista de páginas del documento está dañada.	The document's page list is damaged.	A lista de páginas do documento está danificada.	La liste des pages du document est endommagée.	Die Seitenliste des Dokuments ist beschädigt.	L'elenco delle pagine del documento è danneggiato.
+Revisando páginas	Checking pages	Verificando páginas	Examen des pages	Seiten werden geprüft	Controllo delle pagine
+Todas las páginas parecen en blanco; no se quitó ninguna.	All pages appear blank; none were removed.	Todas as páginas parecem estar em branco; nenhuma foi removida.	Toutes les pages semblent vierges ; aucune n’a été supprimée.	Alle Seiten scheinen leer zu sein; keine wurde entfernt.	Tutte le pagine sembrano vuote; nessuna è stata rimossa.
+No hizo falta cambiar nada: las páginas ya están derechas y con contenido.	Nothing needed changing: the pages are already straight and have content.	Não foi preciso alterar nada: as páginas já estão retas e com conteúdo.	Aucune modification nécessaire : les pages sont déjà droites et ont du contenu.	Keine Änderung nötig: Die Seiten sind bereits gerade und haben Inhalt.	Non è stato necessario modificare nulla: le pagine sono già dritte e con contenuto.
+Uno de los documentos no tiene texto. Usa antes «Reconocer texto».	One of the documents has no text. Use “Recognize Text” first.	Um dos documentos não tem texto. Use antes «Reconhecer texto».	L’un des documents n’a pas de texte. Utilisez d’abord « Reconnaître le texte ».	Eines der Dokumente hat keinen Text. Verwenden Sie zuerst „Text erkennen“.	Uno dei documenti non ha testo. Usa prima «Riconosci testo».
+Los dos documentos tienen el mismo texto. No se creó ningún archivo.	Both documents have the same text. No file was created.	Os dois documentos têm o mesmo texto. Nenhum arquivo foi criado.	Les deux documents ont le même texte. Aucun fichier n’a été créé.	Beide Dokumente haben denselben Text. Es wurde keine Datei erstellt.	I due documenti hanno lo stesso testo. Non è stato creato alcun file.
+{} añadidos, {} quitados y {} cambiados	{} added, {} removed and {} changed	{} adicionados, {} removidos e {} alterados	{} ajoutés, {} supprimés et {} modifiés	{} hinzugefügt, {} entfernt und {} geändert	{} aggiunti, {} rimossi e {} modificati
+ ({} páginas sin texto no se compararon)	 ({} pages without text were not compared)	 ({} páginas sem texto não foram comparadas)	 ({} pages sans texte n’ont pas été comparées)	 ({} Seiten ohne Text wurden nicht verglichen)	 ({} pagine senza testo non confrontate)
+Se quitó	Removed	Removido	Supprimé	Entfernt	Rimosso
+Antes decía	Previously read	Antes dizia	Texte précédent	Vorher	Prima diceva
+Sin pérdida	Lossless	Sem perdas	Sans perte	Verlustfrei	Senza perdita
+Idéntico al original	Identical to the original	Idêntico ao original	Identique à l’original	Identisch mit dem Original	Identico all'originale
+Ligera	Light	Leve	Légère	Leicht	Leggera
+200 ppp: para imprimir	200 dpi: for printing	200 dpi: para imprimir	200 ppp : pour imprimer	200 dpi: zum Drucken	200 dpi: per stampare
+Recomendada	Recommended	Recomendada	Recommandée	Empfohlen	Consigliata
+150 ppp: se lee bien en pantalla e impreso	150 dpi: reads well on screen and in print	150 dpi: boa leitura na tela e impresso	150 ppp : lisible à l’écran comme à l’impression	150 dpi: gut lesbar am Bildschirm und gedruckt	150 dpi: si legge bene a schermo e stampato
+Fuerte	Strong	Forte	Forte	Stark	Forte
+110 ppp: para enviar; la letra muy pequeña pierde nitidez	110 dpi: for sending; very small text loses sharpness	110 dpi: para enviar; letras muito pequenas perdem nitidez	110 ppp : pour l’envoi ; les très petits caractères perdent en netteté	110 dpi: zum Versenden; sehr kleine Schrift wird unscharf	110 dpi: per l'invio; il testo molto piccolo perde nitidezza
+Blanco y negro	Black and white	Preto e branco	Noir et blanc	Schwarzweiß	Bianco e nero
+Texto nítido, pero sellos y fotos pierden el color	Sharp text, but stamps and photos lose their color	Texto nítido, mas carimbos e fotos perdem a cor	Texte net, mais les tampons et les photos perdent leurs couleurs	Scharfer Text, aber Stempel und Fotos verlieren die Farbe	Testo nitido, ma timbri e foto perdono il colore
+La ruta no es válida.	The path is not valid.	O caminho não é válido.	Le chemin n’est pas valide.	Der Pfad ist ungültig.	Il percorso non è valido.
+No se pudo guardar «{}»: {}	“{}” could not be saved: {}	Não foi possível salvar «{}»: {}	Impossible d’enregistrer « {} » : {}	„{}“ konnte nicht gespeichert werden: {}	Impossibile salvare «{}»: {}
+No se pudo leer la imagen «{}»: {}	The image “{}” could not be read: {}	Não foi possível ler a imagem «{}»: {}	Impossible de lire l’image « {} » : {}	Das Bild „{}“ konnte nicht gelesen werden: {}	Impossibile leggere l'immagine «{}»: {}
+Ya existe «{}». Elige otro nombre u otra carpeta.	“{}” already exists. Choose another name or folder.	«{}» já existe. Escolha outro nome ou outra pasta.	« {} » existe déjà. Choisissez un autre nom ou un autre dossier.	„{}“ ist bereits vorhanden. Wählen Sie einen anderen Namen oder Ordner.	«{}» esiste già. Scegli un altro nome o un'altra cartella.
+Se extrajeron {} páginas	{} pages extracted	{} páginas extraídas	{} pages extraites	{} Seiten extrahiert	{} pagine estratte
+La página no existe.	The page does not exist.	A página não existe.	La page n’existe pas.	Die Seite existiert nicht.	La pagina non esiste.
+No se pudo dibujar la página.	The page could not be drawn.	Não foi possível desenhar a página.	Impossible d’afficher la page.	Die Seite konnte nicht dargestellt werden.	Impossibile disegnare la pagina.
+Documento de Word creado	Word document created	Documento do Word criado	Document Word créé	Word-Dokument erstellt	Documento di Word creato
+Libro de Excel creado	Excel workbook created	Pasta de trabalho do Excel criada	Classeur Excel créé	Excel-Arbeitsmappe erstellt	Cartella di lavoro di Excel creata
+Presentación creada	Presentation created	Apresentação criada	Présentation créée	Präsentation erstellt	Presentazione creata
+Archivo de texto creado	Text file created	Arquivo de texto criado	Fichier texte créé	Textdatei erstellt	File di testo creato
+No se pudo proteger el documento; no se creó ningún archivo.	The document could not be protected; no file was created.	Não foi possível proteger o documento; nenhum arquivo foi criado.	Impossible de protéger le document ; aucun fichier n’a été créé.	Das Dokument konnte nicht geschützt werden; es wurde keine Datei erstellt.	Impossibile proteggere il documento; non è stato creato alcun file.
+Copia protegida con contraseña	Password-protected copy	Cópia protegida por senha	Copie protégée par mot de passe	Kennwortgeschützte Kopie	Copia protetta da password
+Copia sin contraseña	Copy without password	Cópia sem senha	Copie sans mot de passe	Kopie ohne Passwort	Copia senza password
+Se crearon {} archivos	{} files created	{} arquivos criados	{} fichiers créés	{} Dateien erstellt	{} file creati
+PDF creado con {} páginas	PDF created with {} pages	PDF criado com {} páginas	PDF de {} pages créé	PDF mit {} Seiten erstellt	PDF creato con {} pagine
+La estructura del documento no permite ponerle contraseña.	The document's structure does not allow setting a password.	A estrutura do documento não permite definir uma senha.	La structure du document ne permet pas d’ajouter un mot de passe.	Die Struktur des Dokuments lässt kein Passwort zu.	La struttura del documento non consente di impostare una password.
+Falló el cifrado de Windows (0x{}).	Windows encryption failed (0x{}).	Falha na criptografia do Windows (0x{}).	Échec du chiffrement Windows (0x{}).	Windows-Verschlüsselung fehlgeschlagen (0x{}).	Crittografia di Windows non riuscita (0x{}).
+La contraseña debe tener entre 1 y 127 caracteres.	The password must be 1 to 127 characters long.	A senha deve ter entre 1 e 127 caracteres.	Le mot de passe doit comporter entre 1 et 127 caractères.	Das Passwort muss 1 bis 127 Zeichen lang sein.	La password deve contenere da 1 a 127 caratteri.
+Autor y datos	Author and details	Autor e dados	Auteur et infos	Autor und Daten	Autore e dati
+Comentarios	Comments	Comentários	Commentaires	Kommentare	Commenti
+Adjuntos	Attachments	Anexos	Pièces jointes	Anlagen	Allegati
+Programas	Scripts	Programas	Programmes	Programme	Programmi
+No se pudo leer el archivo: {}	The file could not be read: {}	Não foi possível ler o arquivo: {}	Impossible de lire le fichier : {}	Die Datei konnte nicht gelesen werden: {}	Impossibile leggere il file: {}
+El archivo es demasiado grande para adjuntarlo (máximo {}).	The file is too large to attach (maximum {}).	O arquivo é grande demais para anexar (máximo {}).	Le fichier est trop volumineux pour être joint (maximum {}).	Die Datei ist zu groß zum Anhängen (maximal {}).	Il file è troppo grande per allegarlo (massimo {}).
+Ese adjunto ya no existe.	That attachment no longer exists.	Esse anexo não existe mais.	Cette pièce jointe n’existe plus.	Diese Anlage existiert nicht mehr.	Questo allegato non esiste più.
+El adjunto no trae el archivo.	The attachment does not contain the file.	O anexo não contém o arquivo.	La pièce jointe ne contient pas le fichier.	Die Anlage enthält die Datei nicht.	L'allegato non contiene il file.
+El adjunto está dañado: {}	The attachment is damaged: {}	O anexo está danificado: {}	La pièce jointe est endommagée : {}	Die Anlage ist beschädigt: {}	L'allegato è danneggiato: {}
+No se pudieron guardar los marcadores: {}	The bookmarks could not be saved: {}	Não foi possível salvar os marcadores: {}	Impossible d’enregistrer les signets : {}	Die Lesezeichen konnten nicht gespeichert werden: {}	Impossibile salvare i segnalibri: {}
+Ese marcador ya no existe.	That bookmark no longer exists.	Esse marcador não existe mais.	Ce signet n’existe plus.	Dieses Lesezeichen existiert nicht mehr.	Questo segnalibro non esiste più.
+Marcador añadido	Bookmark added	Marcador adicionado	Signet ajouté	Lesezeichen hinzugefügt	Segnalibro aggiunto
+Marcador renombrado	Bookmark renamed	Marcador renomeado	Signet renommé	Lesezeichen umbenannt	Segnalibro rinominato
+Marcador quitado	Bookmark removed	Marcador removido	Signet supprimé	Lesezeichen entfernt	Segnalibro rimosso
+Documentos: {}	Documents: {}	Documentos: {}	Documents : {}	Dokumente: {}	Documenti: {}
+Páginas: {}	Pages: {}	Páginas: {}	Pages : {}	Seiten: {}	Pagine: {}
+Folios	Folios	Folhas	Folios	Blätter	Fogli
+Documento	Document	Documento	Document	Dokument	Documento
+Armando el expediente	Building the case file	Montando o dossiê	Constitution du dossier	Akte wird zusammengestellt	Creazione del fascicolo
+Los archivos no tienen páginas.	The files have no pages.	Os arquivos não têm páginas.	Les fichiers n’ont aucune page.	Die Dateien haben keine Seiten.	I file non hanno pagine.
+Carátula	Cover page	Capa	Page de garde	Deckblatt	Frontespizio
+Expediente de {} documentos y {} páginas	Case file with {} documents and {} pages	Dossiê de {} documentos e {} páginas	Dossier de {} documents et {} pages	Akte mit {} Dokumenten und {} Seiten	Fascicolo di {} documenti e {} pagine
+. {} tenían firma digital: conserva los originales	. {} had a digital signature: keep the originals	. {} tinham assinatura digital: guarde os originais	. {} étaient signés numériquement : conservez les originaux	. {} waren digital signiert: Bewahren Sie die Originale auf	. {} avevano la firma digitale: conserva gli originali
+La descarga es demasiado grande.	The download is too large.	O download é grande demais.	Le téléchargement est trop volumineux.	Der Download ist zu groß.	Il download è troppo grande.
+No se pudo guardar la descarga: {}	The download could not be saved: {}	Não foi possível salvar o download: {}	Impossible d’enregistrer le téléchargement : {}	Der Download konnte nicht gespeichert werden: {}	Impossibile salvare il download: {}
+La carpeta no es válida.	The folder is not valid.	A pasta não é válida.	Le dossier n’est pas valide.	Der Ordner ist ungültig.	La cartella non è valida.
+La descarga no es la esperada.	The download is not what was expected.	O download não é o esperado.	Le téléchargement n’est pas celui attendu.	Der Download entspricht nicht dem erwarteten.	Il download non è quello previsto.
+El servidor no entregó el archivo (código {}).	The server did not deliver the file (code {}).	O servidor não entregou o arquivo (código {}).	Le serveur n’a pas fourni le fichier (code {}).	Der Server hat die Datei nicht geliefert (Code {}).	Il server non ha fornito il file (codice {}).
+No se pudo conectar. Revisa la conexión a Internet e inténtalo de nuevo.	Could not connect. Check your Internet connection and try again.	Não foi possível conectar. Verifique a conexão com a Internet e tente novamente.	Connexion impossible. Vérifiez la connexion Internet et réessayez.	Keine Verbindung möglich. Prüfen Sie die Internetverbindung und versuchen Sie es erneut.	Impossibile connettersi. Controlla la connessione a Internet e riprova.
+El archivo descargado no coincide con el original, así que se descartó.	The downloaded file does not match the original, so it was discarded.	O arquivo baixado não coincide com o original e foi descartado.	Le fichier téléchargé ne correspond pas à l’original ; il a été supprimé.	Die heruntergeladene Datei stimmt nicht mit dem Original überein und wurde verworfen.	Il file scaricato non corrisponde all'originale, quindi è stato scartato.
+. {} con páginas escaneadas sin texto: reconócelo antes	. {} with scanned pages without text: recognize it first	. {} com páginas digitalizadas sem texto: reconheça-o antes	. {} avec des pages numérisées sans texte : lancez d’abord la reconnaissance	. {} mit gescannten Seiten ohne Text: zuerst Text erkennen	. {} con pagine scansionate senza testo: esegui prima il riconoscimento
+. {} no se pudieron abrir	. {} could not be opened	. {} não puderam ser abertos	. {} impossibles à ouvrir	. {} ließen sich nicht öffnen	. {} non è stato possibile aprirli
+. {} subcarpetas sin permiso	. {} subfolders without permission	. {} subpastas sem permissão	. {} sous-dossiers sans autorisation	. {} Unterordner ohne Berechtigung	. {} sottocartelle senza autorizzazione
+. Hay más archivos de los que se pueden revisar: elige una carpeta más concreta	. There are more files than can be searched: choose a more specific folder	. Há mais arquivos do que é possível verificar: escolha uma pasta mais específica	. Il y a trop de fichiers pour tous les examiner : choisissez un dossier plus précis	. Es gibt mehr Dateien, als geprüft werden können: Wählen Sie einen engeren Ordner	. Ci sono più file di quanti se ne possano controllare: scegli una cartella più specifica
+. Búsqueda cancelada antes de terminar	. Search canceled before finishing	. Pesquisa cancelada antes de terminar	. Recherche annulée avant la fin	. Suche vor dem Ende abgebrochen	. Ricerca annullata prima del termine
+La carpeta no tiene archivos PDF.	The folder has no PDF files.	A pasta não tem arquivos PDF.	Le dossier ne contient aucun fichier PDF.	Der Ordner enthält keine PDF-Dateien.	La cartella non contiene file PDF.
+Buscando en la carpeta	Searching the folder	Pesquisando na pasta	Recherche dans le dossier	Ordner wird durchsucht	Ricerca nella cartella
+«{}» no está en Google Fonts.	“{}” is not on Google Fonts.	«{}» não está no Google Fonts.	« {} » n’est pas dans Google Fonts.	„{}“ ist nicht bei Google Fonts.	«{}» non è in Google Fonts.
+La fuente descargada no es válida.	The downloaded font is not valid.	A fonte baixada não é válida.	La police téléchargée n’est pas valide.	Die heruntergeladene Schriftart ist ungültig.	Il carattere scaricato non è valido.
+No se pudo conectar con Google Fonts.	Could not connect to Google Fonts.	Não foi possível conectar ao Google Fonts.	Connexion à Google Fonts impossible.	Keine Verbindung zu Google Fonts möglich.	Impossibile connettersi a Google Fonts.
+Esa fuente no está en Google Fonts.	That font is not on Google Fonts.	Essa fonte não está no Google Fonts.	Cette police n’est pas dans Google Fonts.	Diese Schriftart ist nicht bei Google Fonts.	Questo carattere non è in Google Fonts.
+Español	Spanish	Espanhol	Espagnol	Spanisch	Spagnolo
+Inglés	English	Inglês	Anglais	Englisch	Inglese
+Quechua	Quechua	Quíchua	Quechua	Quechua	Quechua
+Portugués	Portuguese	Português	Portugais	Portugiesisch	Portoghese
+Francés	French	Francês	Français	Französisch	Francese
+Italiano	Italian	Italiano	Italien	Italienisch	Italiano
+Alemán	German	Alemão	Allemand	Deutsch	Tedesco
+Catalán	Catalan	Catalão	Catalan	Katalanisch	Catalano
+Neerlandés	Dutch	Holandês	Néerlandais	Niederländisch	Olandese
+Polaco	Polish	Polonês	Polonais	Polnisch	Polacco
+Rumano	Romanian	Romeno	Roumain	Rumänisch	Rumeno
+Ruso	Russian	Russo	Russe	Russisch	Russo
+No se pudo preparar el idioma: {}	The language could not be prepared: {}	Não foi possível preparar o idioma: {}	Impossible de préparer la langue : {}	Die Sprache konnte nicht vorbereitet werden: {}	Impossibile preparare la lingua: {}
+Escribe entre 1 y {} nombres, separados por punto y coma.	Type 1 to {} names, separated by semicolons.	Digite de 1 a {} nomes, separados por ponto e vírgula.	Saisissez entre 1 et {} noms, séparés par des points-virgules.	Geben Sie 1 bis {} Namen ein, durch Semikolon getrennt.	Scrivi da 1 a {} nomi, separati da punto e virgola.
+El nombre «{}» es demasiado largo.	The name “{}” is too long.	O nome «{}» é longo demais.	Le nom « {} » est trop long.	Der Name „{}“ ist zu lang.	Il nome «{}» è troppo lungo.
+No se pudo crear la hoja.	The sheet could not be created.	Não foi possível criar a folha.	Impossible de créer la feuille.	Das Blatt konnte nicht erstellt werden.	Impossibile creare il foglio.
+HOJA SEPARADORA	SEPARATOR SHEET	FOLHA SEPARADORA	FEUILLE DE SÉPARATION	TRENNBLATT	FOGLIO SEPARATORE
+Documento siguiente	Next document	Próximo documento	Document suivant	Nächstes Dokument	Documento successivo
+Coloca esta hoja delante del documento antes de escanear.	Place this sheet in front of the document before scanning.	Coloque esta folha antes do documento ao digitalizar.	Placez cette feuille devant le document avant de numériser.	Legen Sie dieses Blatt vor dem Scannen vor das Dokument.	Metti questo foglio davanti al documento prima della scansione.
+Buscando códigos	Looking for codes	Procurando códigos	Recherche de codes	Codes werden gesucht	Ricerca dei codici
+No se encontró ninguna hoja con código QR. Crea las hojas con «Hojas QR» y ponlas entre los documentos antes de escanear.	No sheet with a QR code was found. Create the sheets with “QR Sheets” and put them between the documents before scanning.	Nenhuma folha com código QR foi encontrada. Crie as folhas com «Folhas QR» e coloque-as entre os documentos antes de digitalizar.	Aucune feuille avec code QR trouvée. Créez les feuilles avec « Feuilles QR » et placez-les entre les documents avant de numériser.	Kein Blatt mit QR-Code gefunden. Erstellen Sie die Blätter mit „QR-Blätter“ und legen Sie sie vor dem Scannen zwischen die Dokumente.	Nessun foglio con codice QR trovato. Crea i fogli con «Fogli QR» e inseriscili tra i documenti prima della scansione.
+El documento solo tiene hojas separadoras.	The document only has separator sheets.	O documento só tem folhas separadoras.	Le document ne contient que des feuilles de séparation.	Das Dokument enthält nur Trennblätter.	Il documento contiene solo fogli separatori.
+{} documentos guardados	{} documents saved	{} documentos salvos	{} documents enregistrés	{} Dokumente gespeichert	{} documenti salvati
+No se pudo crear la ventana.	The window could not be created.	Não foi possível criar a janela.	Impossible de créer la fenêtre.	Das Fenster konnte nicht erstellt werden.	Impossibile creare la finestra.
+Página	Page	Página	Page	Seite	Pagina
+Buscar en el documento	Search the document	Pesquisar no documento	Rechercher dans le document	Im Dokument suchen	Cerca nel documento
+Contraseña del PDF	PDF password	Senha do PDF	Mot de passe du PDF	PDF-Passwort	Password del PDF
+Pregunta para el asistente	Question for the assistant	Pergunta para o assistente	Question à l’assistant	Frage an den Assistenten	Domanda per l'assistente
+Documentos PDF	PDF documents	Documentos PDF	Documents PDF	PDF-Dokumente	Documenti PDF
+Elige otro nombre: ese archivo está abierto en otra pestaña.	Choose another name: that file is open in another tab.	Escolha outro nome: esse arquivo está aberto em outra guia.	Choisissez un autre nom : ce fichier est ouvert dans un autre onglet.	Wählen Sie einen anderen Namen: Diese Datei ist in einer anderen Registerkarte geöffnet.	Scegli un altro nome: questo file è aperto in un'altra scheda.
+Escaneo	Scan	Digitalização	Numérisation	Scan	Scansione
+Elige otro nombre: ese archivo está abierto en una pestaña.	Choose another name: that file is open in a tab.	Escolha outro nome: esse arquivo está aberto em uma guia.	Choisissez un autre nom : ce fichier est ouvert dans un onglet.	Wählen Sie einen anderen Namen: Diese Datei ist in einer Registerkarte geöffnet.	Scegli un altro nome: questo file è aperto in una scheda.
+Versión anterior del documento	Previous version of the document	Versão anterior do documento	Version précédente du document	Vorherige Version des Dokuments	Versione precedente del documento
+Elige otro nombre: ese archivo es uno de los originales.	Choose another name: that file is one of the originals.	Escolha outro nome: esse arquivo é um dos originais.	Choisissez un autre nom : ce fichier est l’un des originaux.	Wählen Sie einen anderen Namen: Diese Datei ist eines der Originale.	Scegli un altro nome: questo file è uno degli originali.
+Se borrará para siempre lo que hay bajo las marcas.\n\n• Las páginas marcadas pasan a ser una imagen; el texto que queda a la vista se podrá seguir buscando.\n• De todo el documento se quitan también el autor y demás propiedades, el índice, los adjuntos y los campos de formulario, porque podrían repetir el dato.\n\n¿Aplicar la censura?	What is under the marks will be permanently deleted.\n\n• Marked pages become an image; the text that remains visible can still be searched.\n• The author and other properties, bookmarks, attachments and form fields are also removed from the whole document, because they could repeat the information.\n\nApply the redaction?	O que está sob as marcas será apagado para sempre.\n\n• As páginas marcadas viram uma imagem; o texto que continuar visível ainda poderá ser pesquisado.\n• Do documento inteiro também são removidos o autor e demais propriedades, o índice, os anexos e os campos de formulário, pois poderiam repetir a informação.\n\nAplicar as tarjas?	Ce qui se trouve sous les marques sera effacé définitivement.\n\n• Les pages marquées deviennent des images ; le texte resté visible pourra toujours être recherché.\n• Sont aussi supprimés de tout le document l’auteur et les autres propriétés, les signets, les pièces jointes et les champs de formulaire, car ils pourraient répéter l’information.\n\nAppliquer le caviardage ?	Was unter den Markierungen liegt, wird endgültig gelöscht.\n\n• Markierte Seiten werden zu einem Bild; der sichtbar bleibende Text kann weiterhin durchsucht werden.\n• Aus dem gesamten Dokument werden auch Autor und übrige Eigenschaften, Inhaltsverzeichnis, Anlagen und Formularfelder entfernt, weil sie die Angabe wiederholen könnten.\n\nJetzt schwärzen?	Ciò che si trova sotto i segni verrà eliminato per sempre.\n\n• Le pagine segnate diventano un'immagine; il testo ancora visibile si potrà continuare a cercare.\n• Da tutto il documento vengono rimossi anche l'autore e le altre proprietà, l'indice, gli allegati e i campi modulo, perché potrebbero ripetere il dato.\n\nApplicare l'oscuramento?
+No hay errores anotados en este equipo	No errors logged on this computer	Não há erros registrados neste computador	Aucune erreur consignée sur cet ordinateur	Auf diesem Computer sind keine Fehler protokolliert	Nessun errore registrato su questo computer
+Imágenes	Images	Imagens	Images	Bilder	Immagini
+¿Guardar esta firma para reutilizarla?\n\nQuedará cifrada y solo podrá usarla tu usuario de Windows. No lo hagas si compartes la sesión con otras personas.	Save this signature for reuse?\n\nIt will be encrypted and only your Windows user will be able to use it. Don't do this if you share your session with other people.	Salvar esta assinatura para reutilizar?\n\nEla ficará criptografada e só poderá ser usada pelo seu usuário do Windows. Não faça isso se você compartilha a sessão com outras pessoas.	Enregistrer cette signature pour la réutiliser ?\n\nElle sera chiffrée et seul votre compte Windows pourra l’utiliser. Ne le faites pas si vous partagez la session avec d’autres personnes.	Diese Unterschrift zur Wiederverwendung speichern?\n\nSie wird verschlüsselt und kann nur von Ihrem Windows-Benutzer verwendet werden. Tun Sie dies nicht, wenn Sie die Sitzung mit anderen teilen.	Salvare questa firma per riutilizzarla?\n\nSarà crittografata e potrà usarla solo il tuo utente di Windows. Non farlo se condividi la sessione con altre persone.
+PDF, imágenes y Office	PDF, images and Office	PDF, imagens e Office	PDF, images et Office	PDF, Bilder und Office	PDF, immagini e Office
+Se dejó de vigilar «{}»	Stopped watching “{}”	«{}» deixou de ser monitorada	« {} » n’est plus surveillé	„{}“ wird nicht mehr überwacht	La cartella «{}» non è più monitorata
+Carpeta vigilada: los archivos que lleguen se guardarán en «Procesados»	Watched folder: incoming files will be saved to “Procesados”	Pasta monitorada: os arquivos que chegarem serão salvos em «Procesados»	Dossier surveillé : les fichiers qui arrivent seront enregistrés dans « Procesados »	Überwachter Ordner: Eingehende Dateien werden in „Procesados“ gespeichert	Cartella monitorata: i file in arrivo verranno salvati in «Procesados»
+Elige otro nombre: el archivo dañado se conserva tal como está.	Choose another name: the damaged file is kept as is.	Escolha outro nome: o arquivo danificado é mantido como está.	Choisissez un autre nom : le fichier endommagé est conservé tel quel.	Wählen Sie einen anderen Namen: Die beschädigte Datei bleibt unverändert erhalten.	Scegli un altro nome: il file danneggiato viene conservato così com'è.
+Todos los archivos	All files	Todos os arquivos	Tous les fichiers	Alle Dateien	Tutti i file
+Modelo del asistente	Assistant model	Modelo do assistente	Modèle de l’assistant	Assistentenmodell	Modello dell'assistente
+Archivo adjunto	Attachment	Arquivo anexo	Pièce jointe	Anlage	File allegato
+Documentos de Word	Word documents	Documentos do Word	Documents Word	Word-Dokumente	Documenti di Word
+Libros de Excel	Excel workbooks	Pastas de trabalho do Excel	Classeurs Excel	Excel-Arbeitsmappen	Cartelle di lavoro di Excel
+Presentaciones	Presentations	Apresentações	Présentations	Präsentationen	Presentazioni
+El documento no incluye todas las letras de la fuente «{}» y no está instalada en este equipo.\n\n¿Buscarla en Google Fonts e instalarla para tu usuario?\n\nSi eliges No, se usará una fuente parecida.	The document does not include all the characters of the font “{}” and it is not installed on this computer.\n\nSearch for it on Google Fonts and install it for your user?\n\nIf you choose No, a similar font will be used.	O documento não inclui todos os caracteres da fonte «{}» e ela não está instalada neste computador.\n\nProcurá-la no Google Fonts e instalá-la para o seu usuário?\n\nSe você escolher Não, será usada uma fonte parecida.	Le document n’inclut pas tous les caractères de la police « {} » et elle n’est pas installée sur cet ordinateur.\n\nLa rechercher dans Google Fonts et l’installer pour votre compte ?\n\nSi vous choisissez Non, une police similaire sera utilisée.	Das Dokument enthält nicht alle Zeichen der Schriftart „{}“, und sie ist auf diesem Computer nicht installiert.\n\nBei Google Fonts suchen und für Ihren Benutzer installieren?\n\nWenn Sie Nein wählen, wird eine ähnliche Schriftart verwendet.	Il documento non include tutte le lettere del carattere «{}», che non è installato su questo computer.\n\nCercarlo in Google Fonts e installarlo per il tuo utente?\n\nSe scegli No, verrà usato un carattere simile.
+Hay {} zonas marcadas para censurar que todavía NO se han censurado: su contenido seguirá visible.\n\n¿Continuar sin censurar?	There are {} areas marked for redaction that have NOT been redacted yet: their content will still be visible.\n\nContinue without redacting?	Há {} áreas marcadas para tarjar que AINDA NÃO foram tarjadas: o conteúdo continuará visível.\n\nContinuar sem tarjar?	{} zones marquées pour caviardage ne sont PAS encore caviardées : leur contenu restera visible.\n\nContinuer sans caviarder ?	{} Bereiche sind zum Schwärzen markiert, aber NOCH NICHT geschwärzt: Ihr Inhalt bleibt sichtbar.\n\nOhne Schwärzen fortfahren?	Ci sono {} aree segnate per l'oscuramento che NON sono ancora state oscurate: il loro contenuto resterà visibile.\n\nContinuare senza oscurare?
+Hay un trabajo en curso. Si cierras ahora, quedará incompleto.\n\n¿Cerrar de todos modos?	A task is in progress. If you close now, it will be left incomplete.\n\nClose anyway?	Há uma tarefa em andamento. Se você fechar agora, ela ficará incompleta.\n\nFechar mesmo assim?	Une tâche est en cours. Si vous fermez maintenant, elle restera inachevée.\n\nFermer quand même ?	Ein Vorgang läuft noch. Wenn Sie jetzt schließen, bleibt er unvollständig.\n\nTrotzdem schließen?	C'è un'operazione in corso. Se chiudi ora, resterà incompleta.\n\nChiudere comunque?
+¿Guardar los cambios de «{}»?	Save changes to “{}”?	Salvar as alterações de «{}»?	Enregistrer les modifications de « {} » ?	Änderungen an „{}“ speichern?	Salvare le modifiche a «{}»?
+Documento de Word	Word document	Documento do Word	Document Word	Word-Dokument	Documento di Word
+Libro de Excel	Excel workbook	Pasta de trabalho do Excel	Classeur Excel	Excel-Arbeitsmappe	Cartella di lavoro di Excel
+Presentación de PowerPoint	PowerPoint presentation	Apresentação do PowerPoint	Présentation PowerPoint	PowerPoint-Präsentation	Presentazione di PowerPoint
+Imágenes JPG	JPG images	Imagens JPG	Images JPG	JPG-Bilder	Immagini JPG
+Página web	Web page	Página da Web	Page web	Webseite	Pagina web
+Espera a que termine el trabajo en curso.	Wait for the current task to finish.	Aguarde o término da tarefa em andamento.	Attendez la fin de la tâche en cours.	Warten Sie, bis der laufende Vorgang beendet ist.	Attendi il completamento dell'operazione in corso.
+No se pudo leer «{}»: {}	“{}” could not be read: {}	Não foi possível ler «{}»: {}	Impossible de lire « {} » : {}	„{}“ konnte nicht gelesen werden: {}	Impossibile leggere «{}»: {}
+Este enlace no es una dirección web ni de correo, así que se bloqueó.	This link is not a web or email address, so it was blocked.	Este link não é um endereço da Web nem de e-mail, por isso foi bloqueado.	Ce lien n’est ni une adresse web ni une adresse e-mail ; il a donc été bloqué.	Dieser Link ist weder eine Web- noch eine E-Mail-Adresse und wurde daher blockiert.	Questo collegamento non è un indirizzo web né email, quindi è stato bloccato.
+¿Abrir este enlace?\n\n{}	Open this link?\n\n{}	Abrir este link?\n\n{}	Ouvrir ce lien ?\n\n{}	Diesen Link öffnen?\n\n{}	Aprire questo collegamento?\n\n{}
+Buscar (Ctrl+F)	Search (Ctrl+F)	Pesquisar (Ctrl+F)	Rechercher (Ctrl+F)	Suchen (Strg+F)	Cerca (Ctrl+F)
+Hay documentos sin guardar.	There are unsaved documents.	Há documentos não salvos.	Des documents ne sont pas enregistrés.	Es gibt nicht gespeicherte Dokumente.	Ci sono documenti non salvati.
+No se pudo leer la estructura del PDF: {}	The PDF structure could not be read: {}	Não foi possível ler a estrutura do PDF: {}	Impossible de lire la structure du PDF : {}	Die PDF-Struktur konnte nicht gelesen werden: {}	Impossibile leggere la struttura del PDF: {}
+El documento está cifrado.	The document is encrypted.	O documento está criptografado.	Le document est chiffré.	Das Dokument ist verschlüsselt.	Il documento è crittografato.
+No se pudo escribir el PDF: {}	The PDF could not be written: {}	Não foi possível gravar o PDF: {}	Impossible d’écrire le PDF : {}	Das PDF konnte nicht geschrieben werden: {}	Impossibile scrivere il PDF: {}
+La lista de páginas está dañada: {}	The page list is damaged: {}	A lista de páginas está danificada: {}	La liste des pages est endommagée : {}	Die Seitenliste ist beschädigt: {}	L'elenco delle pagine è danneggiato: {}
+No se encontró el reconocimiento de texto (carpeta «ocr»): {}	Text recognition was not found (“ocr” folder): {}	O reconhecimento de texto não foi encontrado (pasta «ocr»): {}	Reconnaissance de texte introuvable (dossier « ocr ») : {}	Die Texterkennung wurde nicht gefunden (Ordner „ocr“): {}	Riconoscimento testo non trovato (cartella «ocr»): {}
+No se pudo iniciar el reconocimiento.	Recognition could not be started.	Não foi possível iniciar o reconhecimento.	Impossible de démarrer la reconnaissance.	Die Erkennung konnte nicht gestartet werden.	Impossibile avviare il riconoscimento.
+Falló el reconocimiento: {}	Recognition failed: {}	Falha no reconhecimento: {}	Échec de la reconnaissance : {}	Erkennung fehlgeschlagen: {}	Riconoscimento non riuscito: {}
+Esta conversión necesita Microsoft Office, y no está instalado en este equipo.	This conversion requires Microsoft Office, which is not installed on this computer.	Esta conversão precisa do Microsoft Office, que não está instalado neste computador.	Cette conversion nécessite Microsoft Office, qui n’est pas installé sur cet ordinateur.	Für diese Konvertierung ist Microsoft Office nötig, das auf diesem Computer nicht installiert ist.	Questa conversione richiede Microsoft Office, che non è installato su questo computer.
+Office no pudo convertir el archivo. Comprueba que se abra bien y que no tenga contraseña.	Office could not convert the file. Check that it opens correctly and has no password.	O Office não conseguiu converter o arquivo. Verifique se ele abre corretamente e não tem senha.	Office n’a pas pu convertir le fichier. Vérifiez qu’il s’ouvre correctement et qu’il n’a pas de mot de passe.	Office konnte die Datei nicht konvertieren. Prüfen Sie, ob sie sich öffnen lässt und kein Passwort hat.	Office non è riuscito a convertire il file. Verifica che si apra correttamente e che non abbia una password.
+Office no respondió en 5 minutos y se canceló la conversión.	Office did not respond within 5 minutes and the conversion was canceled.	O Office não respondeu em 5 minutos e a conversão foi cancelada.	Office n’a pas répondu en 5 minutes et la conversion a été annulée.	Office hat 5 Minuten nicht geantwortet, die Konvertierung wurde abgebrochen.	Office non ha risposto entro 5 minuti e la conversione è stata annullata.
+Propiedades cambiadas	Properties changed	Propriedades alteradas	Propriétés modifiées	Eigenschaften geändert	Proprietà modificate
+Datos ocultos quitados	Hidden data removed	Dados ocultos removidos	Données cachées supprimées	Verborgene Daten entfernt	Dati nascosti rimossi
+Archivo adjuntado	File attached	Arquivo anexado	Fichier joint	Datei angehängt	File allegato aggiunto
+Adjunto quitado	Attachment removed	Anexo removido	Pièce jointe retirée	Anlage entfernt	Allegato rimosso
+Adjunto guardado	Attachment saved	Anexo salvo	Pièce jointe enregistrée	Anlage gespeichert	Allegato salvato
+Revisando la seguridad	Checking security	Verificando a segurança	Analyse de sécurité	Sicherheit wird geprüft	Controllo della sicurezza
+Contenido peligroso quitado	Dangerous content removed	Conteúdo perigoso removido	Contenu dangereux supprimé	Gefährlicher Inhalt entfernt	Contenuti pericolosi rimossi
+El encargo no empezó.	The job did not start.	A tarefa não foi iniciada.	La tâche n’a pas commencé.	Der Auftrag wurde nicht gestartet.	L'operazione non è iniziata.
+De {} a {} ({} % menos)	From {} to {} ({} % smaller)	De {} para {} ({} % menor)	De {} à {} ({} % de moins)	Von {} auf {} ({} % weniger)	Da {} a {} ({} % in meno)
+El archivo ya estaba optimizado; se guardó una copia	The file was already optimized; a copy was saved	O arquivo já estava otimizado; foi salva uma cópia	Le fichier était déjà optimisé ; une copie a été enregistrée	Die Datei war bereits optimiert; eine Kopie wurde gespeichert	Il file era già ottimizzato; è stata salvata una copia
+PDF/A no admite contraseña. Crea antes una copia con «Quitar contraseña».	PDF/A does not allow passwords. First create a copy with “Remove Password”.	O PDF/A não aceita senha. Crie antes uma cópia com «Remover senha».	PDF/A n’accepte pas de mot de passe. Créez d’abord une copie avec « Retirer le mot de passe ».	PDF/A lässt kein Passwort zu. Erstellen Sie zuerst eine Kopie mit „Passwort entfernen“.	PDF/A non ammette password. Crea prima una copia con «Rimuovi password».
+Copia PDF/A-2b guardada	PDF/A-2b copy saved	Cópia PDF/A-2b salva	Copie PDF/A-2b enregistrée	PDF/A-2b-Kopie gespeichert	Copia PDF/A-2b salvata
+Informe de accesibilidad guardado	Accessibility report saved	Relatório de acessibilidade salvo	Rapport d’accessibilité enregistré	Barrierefreiheitsbericht gespeichert	Rapporto di accessibilità salvato
+{} hojas creadas	{} sheets created	{} folhas criadas	{} feuilles créées	{} Blätter erstellt	{} fogli creati
+No se pudo crear la página.	The page could not be created.	Não foi possível criar a página.	Impossible de créer la page.	Die Seite konnte nicht erstellt werden.	Impossibile creare la pagina.
+No se pudo guardar: {}	Could not save: {}	Não foi possível salvar: {}	Impossible d’enregistrer : {}	Speichern fehlgeschlagen: {}	Impossibile salvare: {}
+No se pudo guardar el documento.	The document could not be saved.	Não foi possível salvar o documento.	Impossible d’enregistrer le document.	Das Dokument konnte nicht gespeichert werden.	Impossibile salvare il documento.
+No se pudieron copiar las páginas.	The pages could not be copied.	Não foi possível copiar as páginas.	Impossible de copier les pages.	Die Seiten konnten nicht kopiert werden.	Impossibile copiare le pagine.
+La fuente es demasiado grande.	The font is too large.	A fonte é grande demais.	La police est trop volumineuse.	Die Schriftart ist zu groß.	Il carattere è troppo grande.
+No se pudo cargar la fuente.	The font could not be loaded.	Não foi possível carregar a fonte.	Impossible de charger la police.	Die Schriftart konnte nicht geladen werden.	Impossibile caricare il carattere.
+No se pudo crear el texto.	The text could not be created.	Não foi possível criar o texto.	Impossible de créer le texte.	Der Text konnte nicht erstellt werden.	Impossibile creare il testo.
+La fuente no admite ese texto.	The font does not support that text.	A fonte não aceita esse texto.	La police ne prend pas en charge ce texte.	Die Schriftart unterstützt diesen Text nicht.	Il carattere non supporta questo testo.
+No se pudo borrar la anotación.	The annotation could not be deleted.	Não foi possível excluir a anotação.	Impossible de supprimer l’annotation.	Die Anmerkung konnte nicht gelöscht werden.	Impossibile eliminare l'annotazione.
+El documento debe conservar al menos una página.	The document must keep at least one page.	O documento deve manter pelo menos uma página.	Le document doit conserver au moins une page.	Das Dokument muss mindestens eine Seite behalten.	Il documento deve conservare almeno una pagina.
+No se pudo mover la página.	The page could not be moved.	Não foi possível mover a página.	Impossible de déplacer la page.	Die Seite konnte nicht verschoben werden.	Impossibile spostare la pagina.
+No se pudieron fijar los cambios.	The changes could not be flattened.	Não foi possível fixar as alterações.	Impossible d’intégrer les modifications.	Die Änderungen konnten nicht fixiert werden.	Impossibile rendere definitive le modifiche.
+No hay texto seleccionado.	No text is selected.	Não há texto selecionado.	Aucun texte sélectionné.	Kein Text ausgewählt.	Nessun testo selezionato.
+El trazo está vacío.	The stroke is empty.	O traço está vazio.	Le tracé est vide.	Der Strich ist leer.	Il tratto è vuoto.
+El texto está vacío.	The text is empty.	O texto está vazio.	Le texte est vide.	Der Text ist leer.	Il testo è vuoto.
+No se pudo dibujar el marco.	The frame could not be drawn.	Não foi possível desenhar a moldura.	Impossible de dessiner le cadre.	Der Rahmen konnte nicht gezeichnet werden.	Impossibile disegnare il riquadro.
+El tamaño no es válido.	The size is not valid.	O tamanho não é válido.	La taille n’est pas valide.	Die Größe ist ungültig.	La dimensione non è valida.
+Este objeto no se puede mover.	This object cannot be moved.	Este objeto não pode ser movido.	Cet objet ne peut pas être déplacé.	Dieses Objekt kann nicht verschoben werden.	Questo oggetto non si può spostare.
+Esta anotación no se puede mover.	This annotation cannot be moved.	Esta anotação não pode ser movida.	Cette annotation ne peut pas être déplacée.	Diese Anmerkung kann nicht verschoben werden.	Questa annotazione non si può spostare.
+Ahí ya no hay texto.	There is no longer any text there.	Aí não há mais texto.	Il n’y a plus de texte à cet endroit.	Dort ist kein Text mehr.	Lì non c'è più testo.
+Ahí no hay texto.	There is no text there.	Aí não há texto.	Il n’y a pas de texte à cet endroit.	Dort ist kein Text.	Lì non c'è testo.
+La página tiene un tamaño no válido.	The page has an invalid size.	A página tem um tamanho inválido.	Les dimensions de la page ne sont pas valides.	Die Seite hat eine ungültige Größe.	La pagina ha dimensioni non valide.
+No se pudo leer el texto.	The text could not be read.	Não foi possível ler o texto.	Impossible de lire le texte.	Der Text konnte nicht gelesen werden.	Impossibile leggere il testo.
+No se pudo crear la anotación.	The annotation could not be created.	Não foi possível criar a anotação.	Impossible de créer l’annotation.	Die Anmerkung konnte nicht erstellt werden.	Impossibile creare l'annotazione.
+La anotación ya no existe.	The annotation no longer exists.	A anotação não existe mais.	L’annotation n’existe plus.	Die Anmerkung existiert nicht mehr.	L'annotazione non esiste più.
+El objeto ya no existe.	The object no longer exists.	O objeto não existe mais.	L’objet n’existe plus.	Das Objekt existiert nicht mehr.	L'oggetto non esiste più.
+No se pudo insertar el objeto.	The object could not be inserted.	Não foi possível inserir o objeto.	Impossible d’insérer l’objet.	Das Objekt konnte nicht eingefügt werden.	Impossibile inserire l'oggetto.
+Este contenido está dentro de un bloque que no se puede editar.	This content is inside a block that cannot be edited.	Este conteúdo está dentro de um bloco que não pode ser editado.	Ce contenu se trouve dans un bloc non modifiable.	Dieser Inhalt liegt in einem Block, der nicht bearbeitet werden kann.	Questo contenuto si trova in un blocco non modificabile.
+No se pudo actualizar la página.	The page could not be updated.	Não foi possível atualizar a página.	Impossible de mettre à jour la page.	Die Seite konnte nicht aktualisiert werden.	Impossibile aggiornare la pagina.
+No se pudo crear la imagen.	The image could not be created.	Não foi possível criar a imagem.	Impossible de créer l’image.	Das Bild konnte nicht erstellt werden.	Impossibile creare l'immagine.
+La imagen no es válida.	The image is not valid.	A imagem não é válida.	L’image n’est pas valide.	Das Bild ist ungültig.	L'immagine non è valida.
+La imagen es demasiado grande.	The image is too large.	A imagem é grande demais.	L’image est trop grande.	Das Bild ist zu groß.	L'immagine è troppo grande.
+El JPEG no es válido.	The JPEG is not valid.	O JPEG não é válido.	Le JPEG n’est pas valide.	Das JPEG ist ungültig.	Il JPEG non è valido.
+No se pudo guardar el texto de la anotación.	The annotation text could not be saved.	Não foi possível salvar o texto da anotação.	Impossible d’enregistrer le texte de l’annotation.	Der Text der Anmerkung konnte nicht gespeichert werden.	Impossibile salvare il testo dell'annotazione.
+No se pudo añadir el contenido.	The content could not be added.	Não foi possível adicionar o conteúdo.	Impossible d’ajouter le contenu.	Der Inhalt konnte nicht hinzugefügt werden.	Impossibile aggiungere il contenuto.
+No se pudo cargar pdfium.dll. Debe estar junto a rustpdf.exe.	Could not load pdfium.dll. It must be next to rustpdf.exe.	Não foi possível carregar pdfium.dll. Ele deve estar junto de rustpdf.exe.	Impossible de charger pdfium.dll. Ce fichier doit se trouver à côté de rustpdf.exe.	pdfium.dll konnte nicht geladen werden. Sie muss neben rustpdf.exe liegen.	Impossibile caricare pdfium.dll. Deve trovarsi accanto a rustpdf.exe.
+El archivo supera el límite de 4 GB.	The file exceeds the 4 GB limit.	O arquivo ultrapassa o limite de 4 GB.	Le fichier dépasse la limite de 4 Go.	Die Datei überschreitet die Grenze von 4 GB.	Il file supera il limite di 4 GB.
+El PDF está protegido con contraseña.	The PDF is password-protected.	O PDF está protegido por senha.	Le PDF est protégé par mot de passe.	Das PDF ist kennwortgeschützt.	Il PDF è protetto da password.
+El archivo está dañado o no es un PDF.	The file is damaged or is not a PDF.	O arquivo está danificado ou não é um PDF.	Le fichier est endommagé ou n’est pas un PDF.	Die Datei ist beschädigt oder keine PDF-Datei.	Il file è danneggiato o non è un PDF.
+No se pudo leer la página {}.	Page {} could not be read.	Não foi possível ler a página {}.	Impossible de lire la page {}.	Seite {} konnte nicht gelesen werden.	Impossibile leggere la pagina {}.
+La impresora no aceptó el documento.	The printer did not accept the document.	A impressora não aceitou o documento.	L’imprimante a refusé le document.	Der Drucker hat das Dokument nicht angenommen.	La stampante non ha accettato il documento.
+No se pudo completar la impresión.	Printing could not be completed.	Não foi possível concluir a impressão.	Impossible de terminer l’impression.	Der Druck konnte nicht abgeschlossen werden.	Impossibile completare la stampa.
+El archivo pide contraseña. Ábrelo con ella y usa «Quitar contraseña» antes de repararlo.	The file asks for a password. Open it with the password and use “Remove Password” before repairing it.	O arquivo pede senha. Abra-o com ela e use «Remover senha» antes de repará-lo.	Le fichier demande un mot de passe. Ouvrez-le avec celui-ci et utilisez « Retirer le mot de passe » avant de le réparer.	Die Datei verlangt ein Passwort. Öffnen Sie sie damit und verwenden Sie vor dem Reparieren „Passwort entfernen“.	Il file richiede una password. Aprilo con la password e usa «Rimuovi password» prima di ripararlo.
+Se recuperaron {} páginas	{} pages recovered	{} páginas recuperadas	{} pages récupérées	{} Seiten wiederhergestellt	{} pagine recuperate
+; {} no se pudieron leer	; {} could not be read	; {} não puderam ser lidas	; {} illisibles	; {} konnten nicht gelesen werden	; {} non è stato possibile leggerle
+El archivo está demasiado dañado: no se encontró ninguna página ni imagen aprovechable.	The file is too damaged: no usable page or image was found.	O arquivo está danificado demais: nenhuma página ou imagem aproveitável foi encontrada.	Le fichier est trop endommagé : aucune page ni image exploitable trouvée.	Die Datei ist zu stark beschädigt: Es wurde keine brauchbare Seite oder Grafik gefunden.	Il file è troppo danneggiato: non è stata trovata nessuna pagina né immagine utilizzabile.
+Solo se recuperaron {} imágenes; revisa si están todas y en orden	Only {} images were recovered; check that they are all there and in order	Só foram recuperadas {} imagens; verifique se estão todas e em ordem	Seules {} images ont été récupérées ; vérifiez qu’elles sont toutes là et dans l’ordre	Nur {} Bilder wiederhergestellt; prüfen Sie Vollständigkeit und Reihenfolge	Sono state recuperate solo {} immagini; controlla che ci siano tutte e in ordine
+La lista de páginas del documento está dañada. Prueba antes con «Reparar PDF».	The document's page list is damaged. Try “Repair PDF” first.	A lista de páginas do documento está danificada. Tente antes «Reparar PDF».	La liste des pages du document est endommagée. Essayez d’abord « Réparer PDF ».	Die Seitenliste des Dokuments ist beschädigt. Versuchen Sie zuerst „PDF reparieren“.	L'elenco delle pagine del documento è danneggiato. Prova prima con «Ripara PDF».
+Midiendo márgenes	Measuring margins	Medindo margens	Mesure des marges	Ränder werden gemessen	Misurazione dei margini
+No hizo falta cambiar ninguna página.	No pages needed changing.	Não foi preciso alterar nenhuma página.	Aucune page à modifier.	Es musste keine Seite geändert werden.	Non è stato necessario modificare alcuna pagina.
+Una página no tiene tamaño.	A page has no size.	Uma página não tem tamanho.	Une page n’a pas de dimensions.	Eine Seite hat keine Größe.	Una pagina non ha dimensioni.
+Comentar	Comment	Comentar	Commenter	Kommentar	Commenta
+Editar	Edit	Editar	Modifier	Bearbeiten	Modifica
+Convertir	Convert	Converter	Convertir	Konvertieren	Converti
+Proteger	Protect	Proteger	Protéger	Schützen	Proteggi
+Vista	View	Exibir	Affichage	Ansicht	Visualizza
+Mostrar u ocultar el panel lateral	Show or hide the side panel	Mostrar ou ocultar o painel lateral	Afficher ou masquer le volet latéral	Seitenleiste ein- oder ausblenden	Mostra o nascondi il riquadro laterale
+Abrir (Ctrl+O)	Open (Ctrl+O)	Abrir (Ctrl+O)	Ouvrir (Ctrl+O)	Öffnen (Strg+O)	Apri (Ctrl+O)
+Guardar (Ctrl+S)	Save (Ctrl+S)	Salvar (Ctrl+S)	Enregistrer (Ctrl+S)	Speichern (Strg+S)	Salva (Ctrl+S)
+Deshacer (Ctrl+Z)	Undo (Ctrl+Z)	Desfazer (Ctrl+Z)	Annuler (Ctrl+Z)	Rückgängig (Strg+Z)	Annulla (Ctrl+Z)
+Rehacer (Ctrl+Y)	Redo (Ctrl+Y)	Refazer (Ctrl+Y)	Rétablir (Ctrl+Y)	Wiederholen (Strg+Y)	Ripeti (Ctrl+Y)
+Cambiar entre tema claro y oscuro	Switch between light and dark theme	Alternar entre tema claro e escuro	Basculer entre thème clair et sombre	Zwischen hellem und dunklem Design wechseln	Passa dal tema chiaro a quello scuro e viceversa
+Coincidencia anterior (Mayús+F3)	Previous match (Shift+F3)	Ocorrência anterior (Shift+F3)	Occurrence précédente (Maj+F3)	Vorheriger Treffer (Umschalt+F3)	Corrispondenza precedente (Maiusc+F3)
+Coincidencia siguiente (F3)	Next match (F3)	Próxima ocorrência (F3)	Occurrence suivante (F3)	Nächster Treffer (F3)	Corrispondenza successiva (F3)
+Página anterior (Ctrl+RePág)	Previous page (Ctrl+PgUp)	Página anterior (Ctrl+Page Up)	Page précédente (Ctrl+PgPréc)	Vorherige Seite (Strg+Bild auf)	Pagina precedente (Ctrl+PagSu)
+Página siguiente (Ctrl+AvPág)	Next page (Ctrl+PgDn)	Próxima página (Ctrl+Page Down)	Page suivante (Ctrl+PgSuiv)	Nächste Seite (Strg+Bild ab)	Pagina successiva (Ctrl+PagGiù)
+Ajustar al ancho (Ctrl+2)	Fit width (Ctrl+2)	Ajustar à largura (Ctrl+2)	Ajuster à la largeur (Ctrl+2)	An Breite anpassen (Strg+2)	Adatta alla larghezza (Ctrl+2)
+Página completa (Ctrl+0)	Full page (Ctrl+0)	Página inteira (Ctrl+0)	Page entière (Ctrl+0)	Ganze Seite (Strg+0)	Pagina intera (Ctrl+0)
+Alejar (Ctrl+-)	Zoom out (Ctrl+-)	Reduzir (Ctrl+-)	Zoom arrière (Ctrl+-)	Verkleinern (Strg+-)	Riduci (Ctrl+-)
+Acercar (Ctrl++)	Zoom in (Ctrl++)	Ampliar (Ctrl++)	Zoom avant (Ctrl++)	Vergrößern (Strg++)	Ingrandisci (Ctrl++)
+Mano	Hand	Mão	Main	Hand	Mano
+Arrastrar para desplazarse	Drag to scroll	Arrastar para rolar	Faire glisser pour faire défiler	Zum Verschieben ziehen	Trascina per scorrere
+Seleccionar	Select	Selecionar	Sélectionner	Auswahl	Seleziona
+Seleccionar y copiar texto	Select and copy text	Selecionar e copiar texto	Sélectionner et copier du texte	Text auswählen und kopieren	Seleziona e copia il testo
+Abrir un PDF (Ctrl+O)	Open a PDF (Ctrl+O)	Abrir um PDF (Ctrl+O)	Ouvrir un PDF (Ctrl+O)	PDF öffnen (Strg+O)	Apri un PDF (Ctrl+O)
+Guardar los cambios (Ctrl+S)	Save changes (Ctrl+S)	Salvar as alterações (Ctrl+S)	Enregistrer les modifications (Ctrl+S)	Änderungen speichern (Strg+S)	Salva le modifiche (Ctrl+S)
+Guardar como	Save As	Salvar como	Enregistrer sous	Speichern unter	Salva con nome
+Guardar con otro nombre (Ctrl+Mayús+S)	Save with another name (Ctrl+Shift+S)	Salvar com outro nome (Ctrl+Shift+S)	Enregistrer sous un autre nom (Ctrl+Maj+S)	Unter neuem Namen speichern (Strg+Umschalt+S)	Salva con un altro nome (Ctrl+Maiusc+S)
+Imprimir	Print	Imprimir	Imprimer	Drucken	Stampa
+Imprimir (Ctrl+P)	Print (Ctrl+P)	Imprimir (Ctrl+P)	Imprimer (Ctrl+P)	Drucken (Strg+P)	Stampa (Ctrl+P)
+Dibujar firma	Draw Signature	Desenhar assinatura	Dessiner signature	Signieren	Disegna firma
+Dibujar la firma y colocarla en la página	Draw the signature and place it on the page	Desenhar a assinatura e colocá-la na página	Dessiner la signature et la placer sur la page	Unterschrift zeichnen und auf der Seite platzieren	Disegna la firma e posizionala sulla pagina
+Firma imagen	Image Signature	Assinatura imagem	Signature image	Bildsignatur	Firma immagine
+Colocar una firma guardada como imagen	Place a saved signature as an image	Colocar uma assinatura salva como imagem	Placer une signature enregistrée sous forme d’image	Gespeicherte Unterschrift als Bild platzieren	Posiziona una firma salvata come immagine
+Sello	Stamp	Carimbo	Tampon	Stempel	Timbro
+Poner un sello con fecha, número y responsable	Add a stamp with date, number and person in charge	Inserir um carimbo com data, número e responsável	Apposer un tampon avec date, numéro et responsable	Stempel mit Datum, Nummer und Verantwortlichem setzen	Apponi un timbro con data, numero e responsabile
+En carpeta	In Folder	Na pasta	Dans dossier	Im Ordner	Nella cartella
+Buscar un texto en los PDF de una carpeta (Ctrl+Mayús+F)	Search for text in the PDFs in a folder (Ctrl+Shift+F)	Pesquisar um texto nos PDFs de uma pasta (Ctrl+Shift+F)	Rechercher un texte dans les PDF d’un dossier (Ctrl+Maj+F)	Text in den PDFs eines Ordners suchen (Strg+Umschalt+F)	Cerca un testo nei PDF di una cartella (Ctrl+Maiusc+F)
+Permite buscar y copiar en documentos escaneados	Lets you search and copy in scanned documents	Permite pesquisar e copiar em documentos digitalizados	Permet de rechercher et de copier dans les documents numérisés	Ermöglicht Suchen und Kopieren in gescannten Dokumenten	Permette di cercare e copiare nei documenti scansionati
+Crear una copia que ocupe menos	Create a smaller copy	Criar uma cópia que ocupe menos	Créer une copie moins volumineuse	Kleinere Kopie erstellen	Crea una copia che occupi meno spazio
+A Word	To Word	Para Word	En Word	Zu Word	In Word
+Convertir a Word	Convert to Word	Converter para Word	Convertir en Word	In Word konvertieren	Converti in Word
+A Excel	To Excel	Para Excel	En Excel	Zu Excel	In Excel
+Convertir a Excel	Convert to Excel	Converter para Excel	Convertir en Excel	In Excel konvertieren	Converti in Excel
+Resumir el documento y hacerle preguntas, sin enviarlo a Internet	Summarize the document and ask questions, without sending it to the Internet	Resumir o documento e fazer perguntas sobre ele, sem enviá-lo à Internet	Résumer le document et l’interroger, sans l’envoyer sur Internet	Dokument zusammenfassen und befragen, ohne es ins Internet zu senden	Riassumi il documento e fai domande, senza inviarlo su Internet
+Resaltar	Highlight	Realçar	Surligner	Markieren	Evidenzia
+Resaltar el texto seleccionado	Highlight the selected text	Realçar o texto selecionado	Surligner le texte sélectionné	Ausgewählten Text markieren	Evidenzia il testo selezionato
+Subrayar	Underline	Sublinhar	Souligner	Unterstr.	Sottolinea
+Subrayar el texto seleccionado	Underline the selected text	Sublinhar o texto selecionado	Souligner le texte sélectionné	Ausgewählten Text unterstreichen	Sottolinea il testo selezionato
+Tachar	Strikeout	Tachar	Barrer	Streichen	Barra
+Tachar el texto seleccionado	Strike through the selected text	Tachar o texto selecionado	Barrer le texte sélectionné	Ausgewählten Text durchstreichen	Barra il testo selezionato
+Ondulado	Squiggly	Ondulado	Ondulé	Wellen	Ondulato
+Subrayado ondulado	Squiggly underline	Sublinhado ondulado	Soulignement ondulé	Wellenförmig unterstreichen	Sottolineatura ondulata
+Nota	Note	Nota	Note	Notiz	Nota
+Añadir una nota	Add a note	Adicionar uma nota	Ajouter une note	Notiz hinzufügen	Aggiungi una nota
+Escribir en la página	Write on the page	Escrever na página	Écrire sur la page	Auf die Seite schreiben	Scrivi sulla pagina
+Llamada	Callout	Chamada	Légende	Legende	Callout
+Arrastra desde lo que quieres señalar hasta el texto	Drag from what you want to point at to the text	Arraste do que você quer apontar até o texto	Faites glisser depuis ce que vous voulez désigner jusqu’au texte	Vom Objekt, auf das Sie zeigen möchten, zum Text ziehen	Trascina da ciò che vuoi indicare fino al testo
+Lápiz	Pencil	Lápis	Crayon	Stift	Matita
+Dibujar a mano	Draw freehand	Desenhar à mão	Dessiner à main levée	Freihand zeichnen	Disegna a mano libera
+Línea	Line	Linha	Ligne	Linie	Linea
+Dibujar una línea	Draw a line	Desenhar uma linha	Dessiner une ligne	Linie zeichnen	Disegna una linea
+Flecha	Arrow	Seta	Flèche	Pfeil	Freccia
+Dibujar una flecha	Draw an arrow	Desenhar uma seta	Dessiner une flèche	Pfeil zeichnen	Disegna una freccia
+Rectángulo	Rectangle	Retângulo	Rectangle	Rechteck	Rettangolo
+Dibujar un rectángulo	Draw a rectangle	Desenhar um retângulo	Dessiner un rectangle	Rechteck zeichnen	Disegna un rettangolo
+Elipse	Ellipse	Elipse	Ellipse	Ellipse	Ellisse
+Dibujar una elipse	Draw an ellipse	Desenhar uma elipse	Dessiner une ellipse	Ellipse zeichnen	Disegna un'ellisse
+Borrador	Eraser	Borracha	Gomme	Radierer	Gomma
+Borrar un comentario con un clic	Delete a comment with one click	Apagar um comentário com um clique	Effacer un commentaire d’un clic	Kommentar mit einem Klick löschen	Cancella un commento con un clic
+Editar texto	Edit Text	Editar texto	Modifier texte	Text ändern	Modifica testo
+Cambiar una línea del documento	Change a line of the document	Alterar uma linha do documento	Modifier une ligne du document	Eine Zeile des Dokuments ändern	Modifica una riga del documento
+Agregar texto	Add Text	Adicionar texto	Ajouter texte	Text einfügen	Aggiungi testo
+Imagen	Image	Imagem	Image	Bild	Immagine
+Insertar una imagen	Insert an image	Inserir uma imagem	Insérer une image	Bild einfügen	Inserisci un'immagine
+Mover objeto	Move Object	Mover objeto	Déplacer objet	Verschieben	Sposta oggetto
+Mover, cambiar de tamaño o borrar (Supr)	Move, resize or delete (Del)	Mover, redimensionar ou excluir (Delete)	Déplacer, redimensionner ou supprimer (Suppr)	Verschieben, Größe ändern oder löschen (Entf)	Sposta, ridimensiona o elimina (Canc)
+Firma	Signature	Assinatura	Signature	Signatur	Firma
+Añadir un texto a todas las páginas	Add text to all pages	Adicionar um texto a todas as páginas	Ajouter un texte sur toutes les pages	Text auf allen Seiten einfügen	Aggiungi un testo a tutte le pagine
+Numerar	Number	Numerar	Numéroter	Nummern	Numera
+Numerar todas las páginas	Number all pages	Numerar todas as páginas	Numéroter toutes les pages	Alle Seiten nummerieren	Numera tutte le pagine
+Poner folios con el formato de la entidad	Add folios in your organization's format	Numerar as folhas no formato da entidade	Apposer des folios au format de l’organisme	Blätter im Format der Behörde nummerieren	Numera i fogli nel formato dell'ente
+Fijar cambios	Flatten	Fixar alterações	Aplatir	Fixieren	Appiattisci
+Integrar comentarios y formularios en la página	Merge comments and forms into the page	Integrar comentários e formulários à página	Intégrer les commentaires et formulaires à la page	Kommentare und Formulare in die Seite integrieren	Integra commenti e moduli nella pagina
+En blanco	Blank	Em branco	Page vierge	Leerseite	Vuota
+Insertar una página en blanco después de la actual	Insert a blank page after the current one	Inserir uma página em branco após a atual	Insérer une page vierge après la page actuelle	Leere Seite nach der aktuellen einfügen	Inserisci una pagina vuota dopo quella corrente
+Insertar PDF	Insert PDF	Inserir PDF	Insérer PDF	PDF einfügen	Inserisci PDF
+Insertar las páginas de otro PDF o imagen	Insert pages from another PDF or image	Inserir as páginas de outro PDF ou imagem	Insérer les pages d’un autre PDF ou d’une image	Seiten eines anderen PDFs oder Bilds einfügen	Inserisci le pagine di un altro PDF o un'immagine
+Eliminar	Delete	Excluir	Supprimer	Löschen	Elimina
+Eliminar las páginas marcadas en el panel	Delete the pages selected in the panel	Excluir as páginas marcadas no painel	Supprimer les pages sélectionnées dans le volet	Im Bereich markierte Seiten löschen	Elimina le pagine selezionate nel riquadro
+Extraer	Extract	Extrair	Extraire	Extrahieren	Estrai
+Guardar las páginas marcadas en otro PDF	Save the selected pages to another PDF	Salvar as páginas marcadas em outro PDF	Enregistrer les pages sélectionnées dans un autre PDF	Markierte Seiten in einem anderen PDF speichern	Salva le pagine selezionate in un altro PDF
+Girar	Rotate	Girar	Pivoter	Drehen	Ruota
+Girar las páginas marcadas	Rotate the selected pages	Girar as páginas marcadas	Pivoter les pages sélectionnées	Markierte Seiten drehen	Ruota le pagine selezionate
+Subir	Move Up	Subir	Monter	Nach vorn	Su
+Mover la página hacia el principio	Move the page toward the beginning	Mover a página em direção ao início	Déplacer la page vers le début	Seite Richtung Anfang verschieben	Sposta la pagina verso l'inizio
+Bajar	Move Down	Descer	Descendre	Nach hinten	Giù
+Mover la página hacia el final	Move the page toward the end	Mover a página em direção ao final	Déplacer la page vers la fin	Seite Richtung Ende verschieben	Sposta la pagina verso la fine
+Fusionar	Merge	Mesclar	Fusionner	Verbinden	Unisci
+Unir varios archivos en un PDF	Combine several files into one PDF	Unir vários arquivos em um PDF	Réunir plusieurs fichiers en un PDF	Mehrere Dateien zu einem PDF zusammenfügen	Unisci più file in un PDF
+Dividir	Split	Dividir	Fractionner	Teilen	Dividi
+Crear un PDF por página	Create one PDF per page	Criar um PDF por página	Créer un PDF par page	Ein PDF je Seite erstellen	Crea un PDF per pagina
+Ajustar	Adjust	Ajustar	Ajuster	Anpassen	Adatta
+Pasar a A4, recortar márgenes o varias por hoja	Resize to A4, crop margins or multiple per sheet	Passar para A4, cortar margens ou várias por folha	Passer en A4, rogner les marges ou plusieurs par feuille	Auf A4 bringen, Ränder zuschneiden oder mehrere pro Blatt	Porta in A4, ritaglia i margini o più pagine per foglio
+Comparar	Compare	Comparar	Comparer	Vergleich	Confronta
+Marcar lo que cambió respecto a una versión anterior	Mark what changed from a previous version	Marcar o que mudou em relação a uma versão anterior	Marquer les changements par rapport à une version précédente	Änderungen gegenüber einer früheren Version markieren	Segna le differenze rispetto a una versione precedente
+Reparar PDF	Repair PDF	Reparar PDF	Réparer PDF	PDF reparieren	Ripara PDF
+Intentar recuperar un archivo dañado	Try to recover a damaged file	Tentar recuperar um arquivo danificado	Tenter de récupérer un fichier endommagé	Beschädigte Datei wiederherstellen versuchen	Prova a recuperare un file danneggiato
+Convertir este PDF a Word	Convert this PDF to Word	Converter este PDF para Word	Convertir ce PDF en Word	Dieses PDF in Word konvertieren	Converti questo PDF in Word
+Convertir este PDF a Excel	Convert this PDF to Excel	Converter este PDF para Excel	Convertir ce PDF en Excel	Dieses PDF in Excel konvertieren	Converti questo PDF in Excel
+PDF a PPT	PDF to PPT	PDF para PPT	PDF en PPT	PDF zu PPT	PDF in PPT
+Convertir este PDF a PowerPoint	Convert this PDF to PowerPoint	Converter este PDF para PowerPoint	Convertir ce PDF en PowerPoint	Dieses PDF in PowerPoint konvertieren	Converti questo PDF in PowerPoint
+PDF a JPG	PDF to JPG	PDF para JPG	PDF en JPG	PDF zu JPG	PDF in JPG
+Crear una imagen por página	Create one image per page	Criar uma imagem por página	Créer une image par page	Ein Bild je Seite erstellen	Crea un'immagine per pagina
+Guardar solo el texto	Save only the text	Salvar apenas o texto	Enregistrer le texte seul	Nur den Text speichern	Salva solo il testo
+Word a PDF	Word to PDF	Word para PDF	Word en PDF	Word zu PDF	Word in PDF
+Convertir documentos de Word a PDF	Convert Word documents to PDF	Converter documentos do Word para PDF	Convertir des documents Word en PDF	Word-Dokumente in PDF konvertieren	Converti documenti di Word in PDF
+Excel a PDF	Excel to PDF	Excel para PDF	Excel en PDF	Excel zu PDF	Excel in PDF
+Convertir libros de Excel a PDF	Convert Excel workbooks to PDF	Converter pastas de trabalho do Excel para PDF	Convertir des classeurs Excel en PDF	Excel-Arbeitsmappen in PDF konvertieren	Converti cartelle di lavoro di Excel in PDF
+PPT a PDF	PPT to PDF	PPT para PDF	PPT en PDF	PPT zu PDF	PPT in PDF
+Convertir presentaciones a PDF	Convert presentations to PDF	Converter apresentações para PDF	Convertir des présentations en PDF	Präsentationen in PDF konvertieren	Converti presentazioni in PDF
+JPG a PDF	JPG to PDF	JPG para PDF	JPG en PDF	JPG zu PDF	JPG in PDF
+Unir imágenes en un PDF	Combine images into a PDF	Unir imagens em um PDF	Réunir des images en un PDF	Bilder zu einem PDF zusammenfügen	Unisci immagini in un PDF
+Digitalizar hojas a un PDF	Scan sheets to a PDF	Digitalizar folhas para um PDF	Numériser des feuilles en PDF	Blätter in ein PDF scannen	Scansiona fogli in un PDF
+Aplicar una tarea a todos los archivos de una carpeta	Apply a task to all files in a folder	Aplicar uma tarefa a todos os arquivos de uma pasta	Appliquer une tâche à tous les fichiers d’un dossier	Eine Aufgabe auf alle Dateien eines Ordners anwenden	Applica un'attività a tutti i file di una cartella
+Fusionar PDF	Merge PDF	Mesclar PDF	Fusionner PDF	PDFs verbinden	Unisci PDF
+Quitar hojas en blanco, enderezar e intercalar caras	Remove blank sheets, straighten and interleave sides	Remover folhas em branco, endireitar e intercalar lados	Supprimer les feuilles vierges, redresser et intercaler les faces	Leere Blätter entfernen, begradigen und Seiten einsortieren	Rimuovi fogli vuoti, raddrizza e alterna le facciate
+Idiomas	Languages	Idiomas	Langues	Sprachen	Lingue
+Elegir o descargar los idiomas que se reconocen	Choose or download the recognition languages	Escolher ou baixar os idiomas reconhecidos	Choisir ou télécharger les langues reconnues	Erkennungssprachen wählen oder herunterladen	Scegli o scarica le lingue da riconoscere
+Separar por QR	Split by QR	Separar por QR	Séparer par QR	QR-Trennung	Separa con QR
+Repartir un lote escaneado en archivos	Split a scanned batch into files	Dividir um lote digitalizado em arquivos	Répartir un lot numérisé en plusieurs fichiers	Gescannten Stapel auf Dateien verteilen	Dividi in file un gruppo scansionato
+Hojas QR	QR Sheets	Folhas QR	Feuilles QR	QR-Blätter	Fogli QR
+Crear hojas separadoras para imprimir	Create separator sheets to print	Criar folhas separadoras para imprimir	Créer des feuilles de séparation à imprimer	Trennblätter zum Drucken erstellen	Crea fogli separatori da stampare
+Procesar lo que llegue a una carpeta; otra pulsación lo detiene	Process whatever arrives in a folder; press again to stop	Processar o que chegar a uma pasta; clique de novo para parar	Traiter ce qui arrive dans un dossier ; un second clic arrête	Eingehende Dateien eines Ordners verarbeiten; erneutes Klicken beendet es	Elabora ciò che arriva in una cartella; premi di nuovo per interrompere
+Unir archivos con carátula, índice y folios	Combine files with cover page, contents and folios	Unir arquivos com capa, índice e numeração de folhas	Réunir des fichiers avec page de garde, sommaire et folios	Dateien mit Deckblatt, Inhaltsverzeichnis und Blattzahlen verbinden	Unisci file con frontespizio, indice e numerazione dei fogli
+Numerar las hojas del documento	Number the sheets of the document	Numerar as folhas do documento	Numéroter les feuilles du document	Blätter des Dokuments nummerieren	Numera i fogli del documento
+Marcador	Bookmark	Marcador	Signet	Lesezeichen	Segnalibro
+Añadir un marcador a la página actual	Add a bookmark to the current page	Adicionar um marcador à página atual	Ajouter un signet à la page actuelle	Lesezeichen zur aktuellen Seite hinzufügen	Aggiungi un segnalibro alla pagina corrente
+Renombrar	Rename	Renomear	Renommer	Umbenennen	Rinomina
+Cambiar el nombre del marcador elegido en el índice	Rename the bookmark selected in Bookmarks	Mudar o nome do marcador escolhido no índice	Renommer le signet sélectionné	Ausgewähltes Lesezeichen im Inhalt umbenennen	Cambia il nome del segnalibro scelto nell'indice
+Quitar el marcador elegido en el índice	Remove the bookmark selected in Bookmarks	Remover o marcador escolhido no índice	Supprimer le signet sélectionné	Ausgewähltes Lesezeichen im Inhalt entfernen	Rimuovi il segnalibro scelto nell'indice
+Propiedades	Properties	Propriedades	Propriétés	Eigenschaften	Proprietà
+Ver y cambiar título, autor y asunto	View and change title, author and subject	Ver e alterar título, autor e assunto	Voir et modifier le titre, l’auteur et l’objet	Titel, Autor und Betreff anzeigen und ändern	Visualizza e modifica titolo, autore e oggetto
+Ver, guardar, quitar o agregar archivos adjuntos	View, save, remove or add attachments	Ver, salvar, remover ou adicionar arquivos anexos	Voir, enregistrer, retirer ou ajouter des pièces jointes	Anlagen anzeigen, speichern, entfernen oder hinzufügen	Visualizza, salva, rimuovi o aggiungi file allegati
+Datos ocultos	Hidden Data	Dados ocultos	Données cachées	Verborgene Daten	Dati nascosti
+Quitar autor, comentarios, adjuntos y programas	Remove author, comments, attachments and scripts	Remover autor, comentários, anexos e programas	Supprimer auteur, commentaires, pièces jointes et programmes	Autor, Kommentare, Anlagen und Programme entfernen	Rimuovi autore, commenti, allegati e programmi
+Crear una copia para archivo a largo plazo	Create a copy for long-term archiving	Criar uma cópia para arquivamento de longo prazo	Créer une copie pour l’archivage à long terme	Kopie zur Langzeitarchivierung erstellen	Crea una copia per l'archiviazione a lungo termine
+Accesibilidad	Accessibility	Acessibilidade	Accessibilité	Barrierefrei	Accessibilità
+Informe de lo que impide leerlo con un lector de pantalla	Report of what prevents reading it with a screen reader	Relatório do que impede a leitura com um leitor de tela	Rapport sur ce qui empêche la lecture avec un lecteur d’écran	Bericht darüber, was das Lesen mit einem Bildschirmleser verhindert	Rapporto su ciò che ne impedisce la lettura con uno screen reader
+Marcar zona	Mark Area	Marcar área	Marquer zone	Bereich markieren	Segna area
+Arrastra sobre lo que quieras borrar para siempre	Drag over what you want to delete permanently	Arraste sobre o que deseja apagar para sempre	Faites glisser sur ce que vous voulez effacer définitivement	Ziehen Sie über das, was endgültig gelöscht werden soll	Trascina su ciò che vuoi cancellare per sempre
+Marcar búsqueda	Mark Search	Marcar pesquisa	Marquer résultats	Suche markieren	Segna ricerca
+Marcar todas las coincidencias del buscador	Mark all search matches	Marcar todas as ocorrências da pesquisa	Marquer toutes les occurrences trouvées	Alle Suchtreffer markieren	Segna tutte le corrispondenze della ricerca
+Datos personales	Personal Data	Dados pessoais	Données personnelles	Persönliche Daten	Dati personali
+Marcar posibles DNI, celulares y correos	Mark possible ID numbers, mobile numbers and emails	Marcar possíveis documentos de identidade, celulares e e-mails	Marquer numéros d’identité, portables et e-mails éventuels	Mögliche Ausweisnummern, Handynummern und E-Mails markieren	Segna possibili documenti d'identità, cellulari ed email
+Quitar marcas	Clear Marks	Remover marcas	Retirer les marques	Markierung weg	Rimuovi segni
+Quitar las marcas sin censurar nada	Remove the marks without redacting anything	Remover as marcas sem tarjar nada	Retirer les marques sans rien caviarder	Markierungen entfernen, ohne zu schwärzen	Rimuovi i segni senza oscurare nulla
+Aplicar censura	Apply Redaction	Aplicar tarjas	Caviarder	Schwärzen	Applica oscuramento
+Borrar de verdad lo marcado	Permanently delete what is marked	Apagar de verdade o que foi marcado	Effacer réellement ce qui est marqué	Markiertes wirklich löschen	Cancella davvero quanto segnato
+Crear una copia que pida contraseña	Create a copy that asks for a password	Criar uma cópia que peça senha	Créer une copie protégée par mot de passe	Kopie mit Passwortschutz erstellen	Crea una copia che richieda una password
+Quitar contraseña	Remove Password	Remover senha	Retirer le mot de passe	Passwort entfernen	Rimuovi password
+Crear una copia sin contraseña	Create a copy without a password	Criar uma cópia sem senha	Créer une copie sans mot de passe	Kopie ohne Passwort erstellen	Crea una copia senza password
+Revisar seguridad	Check Security	Verificar segurança	Vérifier la sécurité	Sicherheit prüfen	Controlla sicurezza
+Buscar programas, enlaces engañosos y otros peligros	Look for scripts, deceptive links and other dangers	Procurar programas, links enganosos e outros perigos	Rechercher programmes, liens trompeurs et autres dangers	Nach Programmen, irreführenden Links und anderen Gefahren suchen	Cerca programmi, collegamenti ingannevoli e altri pericoli
+Ancho	Fit Width	Largura	Largeur	Breite	Larghezza
+Tamaño real	Actual Size	Tamanho real	Taille réelle	Originalgröße	Dimensioni reali
+Ver al 100 % (Ctrl+1)	View at 100% (Ctrl+1)	Ver a 100 % (Ctrl+1)	Afficher à 100 % (Ctrl+1)	Auf 100 % anzeigen (Strg+1)	Visualizza al 100 % (Ctrl+1)
+Girar vista	Rotate View	Girar exibição	Pivoter la vue	Ansicht drehen	Ruota vista
+Girar la vista sin cambiar el archivo (Ctrl+R)	Rotate the view without changing the file (Ctrl+R)	Girar a exibição sem alterar o arquivo (Ctrl+R)	Pivoter la vue sans modifier le fichier (Ctrl+R)	Ansicht drehen, ohne die Datei zu ändern (Strg+R)	Ruota la vista senza modificare il file (Ctrl+R)
+Una página	Single Page	Uma página	Une page	Eine Seite	Una pagina
+Una página por fila	One page per row	Uma página por linha	Une page par ligne	Eine Seite je Zeile	Una pagina per riga
+Dos páginas	Two Pages	Duas páginas	Deux pages	Zwei Seiten	Due pagine
+Dos páginas por fila	Two pages per row	Duas páginas por linha	Deux pages par ligne	Zwei Seiten je Zeile	Due pagine per riga
+Normal	Normal	Normal	Normal	Normal	Normale
+Colores originales	Original colors	Cores originais	Couleurs d’origine	Originalfarben	Colori originali
+Sepia	Sepia	Sépia	Sépia	Sepia	Seppia
+Fondo cálido para leer	Warm background for reading	Fundo quente para leitura	Fond chaud pour la lecture	Warmer Lesehintergrund	Sfondo caldo per leggere
+Nocturno	Night	Noturno	Nuit	Nacht	Notturno
+Páginas oscuras	Dark pages	Páginas escuras	Pages sombres	Dunkle Seiten	Pagine scure
+Desplazar solo	Auto Scroll	Rolar sozinho	Défilement auto	Autoscroll	Scorri da solo
+Desplazamiento automático	Automatic scrolling	Rolagem automática	Défilement automatique	Automatischer Bildlauf	Scorrimento automatico
+Modo lectura	Read Mode	Modo de leitura	Mode lecture	Lesemodus	Modalità lettura
+Pantalla completa (F11)	Full screen (F11)	Tela inteira (F11)	Plein écran (F11)	Vollbild (F11)	Schermo intero (F11)
+Idioma	Language	Idioma	Langue	Sprache	Lingua
+Elegir el idioma del programa	Choose the program language	Escolher o idioma do programa	Choisir la langue du programme	Programmsprache wählen	Scegli la lingua del programma
+Registro	Log	Registro	Journal	Protokoll	Registro
+Ver los errores anotados en este equipo	View the errors logged on this computer	Ver os erros registrados neste computador	Voir les erreurs consignées sur cet ordinateur	Auf diesem Computer protokollierte Fehler anzeigen	Visualizza gli errori registrati su questo computer
+No se pudo preparar la digitalización: {}	Scanning could not be prepared: {}	Não foi possível preparar a digitalização: {}	Impossible de préparer la numérisation : {}	Der Scan konnte nicht vorbereitet werden: {}	Impossibile preparare la scansione: {}
+No se encontró ningún escáner. Comprueba que esté encendido, conectado e instalado en Windows.	No scanner was found. Check that it is turned on, connected and installed in Windows.	Nenhum scanner foi encontrado. Verifique se está ligado, conectado e instalado no Windows.	Aucun scanner détecté. Vérifiez qu’il est allumé, connecté et installé dans Windows.	Kein Scanner gefunden. Prüfen Sie, ob er eingeschaltet, angeschlossen und in Windows installiert ist.	Nessuno scanner trovato. Verifica che sia acceso, collegato e installato in Windows.
+El escáner no respondió o dio un error. Comprueba que funcione con «Escáner de Windows».	The scanner did not respond or returned an error. Check that it works with “Windows Scan”.	O scanner não respondeu ou apresentou um erro. Verifique se funciona com o «Scanner do Windows».	Le scanner n’a pas répondu ou a renvoyé une erreur. Vérifiez qu’il fonctionne avec « Scanner Windows ».	Der Scanner hat nicht reagiert oder einen Fehler gemeldet. Prüfen Sie, ob er mit „Windows-Scan“ funktioniert.	Lo scanner non ha risposto o ha dato un errore. Verifica che funzioni con «Scanner di Windows».
+Recibido	Received	Recebido	Reçu	Eingang	Ricevuto
+RECIBIDO	RECEIVED	RECEBIDO	REÇU	EINGEGANGEN	RICEVUTO
+Copia fiel	True copy	Cópia fiel	Copie conforme	Beglaubigt	Copia conforme
+COPIA FIEL DEL ORIGINAL	CERTIFIED TRUE COPY	CÓPIA FIEL DO ORIGINAL	COPIE CONFORME À L’ORIGINAL	BEGLAUBIGTE KOPIE DES ORIGINALS	COPIA CONFORME ALL'ORIGINALE
+Aprobado	Approved	Aprovado	Approuvé	Genehmigt	Approvato
+APROBADO	APPROVED	APROVADO	APPROUVÉ	GENEHMIGT	APPROVATO
+Urgente	Urgent	Urgente	Urgent	Dringend	Urgente
+URGENTE	URGENT	URGENTE	URGENT	DRINGEND	URGENTE
+Reservado	Confidential	Reservado	Confidentiel	Vertraulich	Riservato
+RESERVADO	CONFIDENTIAL	RESERVADO	CONFIDENTIEL	VERTRAULICH	RISERVATO
+Anulado	Void	Anulado	Annulé	Ungültig	Annullato
+ANULADO	VOID	ANULADO	ANNULÉ	UNGÜLTIG	ANNULLATO
+Archivado	Filed	Arquivado	Archivé	Archiviert	Archiviato
+ARCHIVADO	FILED	ARQUIVADO	ARCHIVÉ	ARCHIVIERT	ARCHIVIATO
+Programas en JavaScript	JavaScript scripts	Programas em JavaScript	Programmes JavaScript	JavaScript-Programme	Programmi JavaScript
+Abre un programa	Opens a program	Abre um programa	Ouvre un programme	Öffnet ein Programm	Apre un programma
+Adjunto que se ejecuta	Executable attachment	Anexo que é executado	Pièce jointe qui s’exécute	Ausführbare Anlage	Allegato eseguibile
+Envía los datos del formulario	Sends form data	Envia os dados do formulário	Envoie les données du formulaire	Sendet Formulardaten	Invia i dati del modulo
+Conecta con otro equipo	Connects to another computer	Conecta a outro computador	Se connecte à un autre ordinateur	Verbindet mit anderem Computer	Si connette a un altro computer
+Enlace engañoso	Deceptive link	Link enganoso	Lien trompeur	Irreführender Link	Collegamento ingannevole
+Contenido Flash	Flash content	Conteúdo Flash	Contenu Flash	Flash-Inhalt	Contenuto Flash
+1 programa que otros lectores pueden ejecutar	1 script that other readers can run	1 programa que outros leitores podem executar	1 programme que d’autres lecteurs peuvent exécuter	1 Programm, das andere Reader ausführen können	1 programma che altri lettori possono eseguire
+{} programas que otros lectores pueden ejecutar	{} scripts that other readers can run	{} programas que outros leitores podem executar	{} programmes que d’autres lecteurs peuvent exécuter	{} Programme, die andere Reader ausführen können	{} programmi che altri lettori possono eseguire
+Tecnología abandonada, muy usada en ataques	Obsolete technology, widely used in attacks	Tecnologia abandonada, muito usada em ataques	Technologie abandonnée, très utilisée dans les attaques	Veraltete Technik, häufig für Angriffe genutzt	Tecnologia abbandonata, molto usata negli attacchi
+Sin nombre	Unnamed	Sem nome	Sans nom	Ohne Namen	Senza nome
+No se pudo quitar todo el contenido peligroso.	Not all dangerous content could be removed.	Não foi possível remover todo o conteúdo perigoso.	Impossible de supprimer tout le contenu dangereux.	Nicht alle gefährlichen Inhalte konnten entfernt werden.	Impossibile rimuovere tutti i contenuti pericolosi.
+Este PDF lleva {} elementos que pueden ser peligrosos	This PDF has {} items that could be dangerous	Este PDF contém {} elementos que podem ser perigosos	Ce PDF contient {} éléments potentiellement dangereux	Dieses PDF enthält {} möglicherweise gefährliche Elemente	Questo PDF contiene {} elementi che possono essere pericolosi
+Carpeta vigilada: «{}» listo	Watched folder: “{}” done	Pasta monitorada: «{}» pronto	Dossier surveillé : « {} » prêt	Überwachter Ordner: „{}“ fertig	Cartella monitorata: «{}» pronto
+Este documento tiene firma digital: es de solo lectura para no invalidarla.	This document has a digital signature: it is read-only so as not to invalidate it.	Este documento tem assinatura digital: é somente leitura para não invalidá-la.	Ce document est signé numériquement : il est en lecture seule pour ne pas invalider la signature.	Dieses Dokument ist digital signiert und daher schreibgeschützt, damit die Signatur gültig bleibt.	Questo documento ha una firma digitale: è di sola lettura per non invalidarla.
+Descargando el asistente (MB)	Downloading the assistant (MB)	Baixando o assistente (MB)	Téléchargement de l’assistant (Mo)	Assistent wird heruntergeladen (MB)	Download dell'assistente (MB)
+Copiando el asistente (MB)	Copying the assistant (MB)	Copiando o assistente (MB)	Copie de l’assistant (Mo)	Assistent wird kopiert (MB)	Copia dell'assistente (MB)
+Descargando idiomas (MB)	Downloading languages (MB)	Baixando idiomas (MB)	Téléchargement des langues (Mo)	Sprachen werden heruntergeladen (MB)	Download delle lingue (MB)
+{} hojas separadoras listas para imprimir	{} separator sheets ready to print	{} folhas separadoras prontas para imprimir	{} feuilles de séparation prêtes à imprimer	{} Trennblätter druckbereit	{} fogli separatori pronti per la stampa
+Convirtiendo con Office	Converting with Office	Convertendo com o Office	Conversion avec Office	Konvertierung mit Office	Conversione con Office
+El documento no está disponible.	The document is not available.	O documento não está disponível.	Le document n’est pas disponible.	Das Dokument ist nicht verfügbar.	Il documento non è disponibile.
+Falta la carpeta de datos del usuario.	The user data folder is missing.	A pasta de dados do usuário não foi encontrada.	Le dossier de données de l’utilisateur est introuvable.	Der Datenordner des Benutzers fehlt.	Manca la cartella dei dati dell'utente.
+No hay nada marcado para censurar.	Nothing is marked for redaction.	Não há nada marcado para tarjar.	Rien n’est marqué pour le caviardage.	Nichts zum Schwärzen markiert.	Non c'è nulla di segnato da oscurare.
+El resultado quedaría sin páginas; no se cambió nada.	The result would have no pages; nothing was changed.	O resultado ficaria sem páginas; nada foi alterado.	Le résultat n’aurait aucune page ; rien n’a été modifié.	Das Ergebnis hätte keine Seiten; nichts wurde geändert.	Il risultato resterebbe senza pagine; non è stato modificato nulla.
+No se pudo guardar la copia: {}	The copy could not be saved: {}	Não foi possível salvar a cópia: {}	Impossible d’enregistrer la copie : {}	Die Kopie konnte nicht gespeichert werden: {}	Impossibile salvare la copia: {}
+La copia guardada no coincide con el documento; no se modificó el archivo.	The saved copy does not match the document; the file was not modified.	A cópia salva não coincide com o documento; o arquivo não foi modificado.	La copie enregistrée ne correspond pas au document ; le fichier n’a pas été modifié.	Die gespeicherte Kopie stimmt nicht mit dem Dokument überein; die Datei wurde nicht geändert.	La copia salvata non corrisponde al documento; il file non è stato modificato.
+Trabajo cancelado	Task canceled	Tarefa cancelada	Tâche annulée	Vorgang abgebrochen	Operazione annullata
+El documento se cerró.	The document was closed.	O documento foi fechado.	Le document a été fermé.	Das Dokument wurde geschlossen.	Il documento è stato chiuso.
+Abre primero un documento.	Open a document first.	Primeiro abra um documento.	Ouvrez d’abord un document.	Öffnen Sie zuerst ein Dokument.	Apri prima un documento.
+Todas las páginas ya tienen texto que se puede buscar y copiar.	All pages already have text that can be searched and copied.	Todas as páginas já têm texto que pode ser pesquisado e copiado.	Toutes les pages contiennent déjà du texte que l’on peut rechercher et copier.	Alle Seiten haben bereits durchsuchbaren und kopierbaren Text.	Tutte le pagine hanno già testo che si può cercare e copiare.
+No se encontró texto en las páginas.	No text was found on the pages.	Nenhum texto foi encontrado nas páginas.	Aucun texte trouvé dans les pages.	Auf den Seiten wurde kein Text gefunden.	Nessun testo trovato nelle pagine.
+Se reconocieron {} palabras. Ya puedes buscar y copiar	{} words recognized. You can now search and copy	{} palavras reconhecidas. Agora você pode pesquisar e copiar	{} mots reconnus. Vous pouvez maintenant rechercher et copier	{} Wörter erkannt. Sie können jetzt suchen und kopieren	{} parole riconosciute. Ora puoi cercare e copiare
+Espera a que termine el reconocimiento de texto.	Wait for text recognition to finish.	Aguarde o término do reconhecimento de texto.	Attendez la fin de la reconnaissance de texte.	Warten Sie, bis die Texterkennung beendet ist.	Attendi il completamento del riconoscimento testo.
+El documento cambió mientras tanto. Vuelve a hacer clic en la línea.	The document changed in the meantime. Click the line again.	O documento mudou enquanto isso. Clique novamente na linha.	Le document a changé entre-temps. Cliquez à nouveau sur la ligne.	Das Dokument hat sich inzwischen geändert. Klicken Sie erneut auf die Zeile.	Nel frattempo il documento è cambiato. Fai di nuovo clic sulla riga.
+El documento cambió mientras tanto y no se aplicó. Vuelve a intentarlo.	The document changed in the meantime and it was not applied. Try again.	O documento mudou enquanto isso e a alteração não foi aplicada. Tente novamente.	Le document a changé entre-temps et la modification n’a pas été appliquée. Réessayez.	Das Dokument hat sich inzwischen geändert, die Änderung wurde nicht übernommen. Versuchen Sie es erneut.	Nel frattempo il documento è cambiato e la modifica non è stata applicata. Riprova.
+Guardando	Saving	Salvando	Enregistrement	Wird gespeichert	Salvataggio
+Convirtiendo	Converting	Convertendo	Conversion	Wird konvertiert	Conversione
+Comprimiendo	Compressing	Compactando	Compression	Wird komprimiert	Compressione
+Reparando	Repairing	Reparando	Réparation	Wird repariert	Riparazione
+Son solo imagen las páginas {}. Usa «Reconocer texto» en la pestaña «Escaneos».	Pages {} are image only. Use “Recognize Text” on the “Scans” tab.	As páginas {} são apenas imagem. Use «Reconhecer texto» na guia «Digitalizações».	Les pages {} ne contiennent que des images. Utilisez « Reconnaître le texte » dans l’onglet « Numérisations ».	Nur Bilder sind die Seiten {}. Verwenden Sie „Text erkennen“ auf der Registerkarte „Scans“.	Le pagine {} sono solo immagini. Usa «Riconosci testo» nella scheda «Scansioni».
+El programa se cerró sin guardar estos documentos:\n\n{}\n\n¿Recuperarlos?\n\nSí: abrirlos ahora.\nNo: borrar las copias.\nCancelar: preguntar la próxima vez.	The program closed without saving these documents:\n\n{}\n\nRecover them?\n\nYes: open them now.\nNo: delete the copies.\nCancel: ask next time.	O programa foi fechado sem salvar estes documentos:\n\n{}\n\nRecuperá-los?\n\nSim: abri-los agora.\nNão: apagar as cópias.\nCancelar: perguntar da próxima vez.	Le programme s’est fermé sans enregistrer ces documents :\n\n{}\n\nLes récupérer ?\n\nOui : les ouvrir maintenant.\nNon : supprimer les copies.\nAnnuler : demander la prochaine fois.	Das Programm wurde beendet, ohne diese Dokumente zu speichern:\n\n{}\n\nWiederherstellen?\n\nJa: jetzt öffnen.\nNein: Kopien löschen.\nAbbrechen: beim nächsten Mal fragen.	Il programma si è chiuso senza salvare questi documenti:\n\n{}\n\nRecuperarli?\n\nSì: aprirli ora.\nNo: eliminare le copie.\nAnnulla: chiedere la prossima volta.
+Índice de documentos	Table of contents	Índice de documentos	Table des matières	Inhaltsverzeichnis	Indice dei documenti
+Ligero	Light	Leve	Léger	Leicht	Leggero
+Preciso	Precise	Preciso	Précis	Genau	Preciso

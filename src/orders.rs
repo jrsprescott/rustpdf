@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::archive;
+use crate::assistant::Question;
 use crate::audit;
 use crate::batch::{Tools, load};
 use crate::cleanup::{self, Clean};
@@ -16,6 +17,7 @@ use crate::dossier::{self, Bookmark};
 use crate::lots::{self, Marker};
 use crate::pdfium::background_turn;
 use crate::resize::{self, Resize};
+use crate::threats::{self, Threat};
 
 /// Archivo nuevo que se crea a partir del documento.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +62,12 @@ pub enum Order {
     Estimate,
     Make(Make, PathBuf),
     Clean(Clean),
+    /// Buscar contenido que pueda hacer daño.
+    Review,
+    /// Quitar lo que encuentra [`Self::Review`].
+    Disarm,
+    /// Pregunta para el asistente. La respuesta llega por partes, así que la atiende quien lanza el encargo.
+    Consult(Question),
 }
 
 /// Copia del documento, ya sin contraseña.
@@ -80,6 +88,7 @@ pub enum Outcome {
     Replace(Vec<u8>, String),
     Estimates([u64; LEVELS.len()]),
     Details(Ask, Details),
+    Threats(Vec<Threat>),
 }
 
 /// Vuelve a cifrar un archivo nuevo si el original tenía contraseña.
@@ -116,6 +125,12 @@ pub fn run(tools: &Tools<'_>, copy: Copy, order: Order) -> Result<Outcome, Strin
             lots::split(tools, copy.data, copy.password.as_deref(), how, &folder).map(Outcome::Finished)
         }
         Order::Clean(clean) => cleanup::clean(tools, copy.data, clean),
+        Order::Review => {
+            (tools.report)("Revisando la seguridad", 0, 0);
+            threats::scan(&copy.data).map(Outcome::Threats)
+        }
+        Order::Disarm => threats::remove(&copy.data).map(replaced("Contenido peligroso quitado")),
+        Order::Consult(_) => Err("El encargo no empezó.".into()),
         Order::Make(kind, output) => make(tools, copy, &kind, &output).map(Outcome::Finished),
     }
 }

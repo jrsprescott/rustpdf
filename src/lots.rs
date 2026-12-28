@@ -7,6 +7,7 @@ use qrcodegen::{QrCode, QrCodeEcc};
 use crate::batch::{Held, Tools, free_path, load};
 use crate::convert::{Finished, write_file};
 use crate::details::safe_name;
+use crate::i18n::tr;
 use crate::pdfium::{Document, Edit, Family, Image, Library, PdfError, Purpose, Rgb, TextStyle};
 use crate::raster::Gray;
 
@@ -60,11 +61,11 @@ pub fn sheets(library: &Library, names: &[String]) -> Result<Vec<u8>, String> {
         let image = Image::Pixels { data, width: side as u32, height: side as u32 };
         doc.apply(&Edit::Image { page, rect, image }).map_err(error)?;
         let style = |size, bold| TextStyle { family: Family::Sans, bold, italic: false, size, color: Rgb(0, 0, 0) };
-        let title = vec!["HOJA SEPARADORA".to_owned()];
+        let title = vec![tr("HOJA SEPARADORA").into_owned()];
         doc.apply(&Edit::Text { page, at: (0.1, 0.06), lines: title, style: style(22.0, true), frame: None })
             .map_err(error)?;
-        let label = if name.is_empty() { "Documento siguiente".to_owned() } else { name.clone() };
-        let lines = vec![label, "Coloca esta hoja delante del documento antes de escanear.".to_owned()];
+        let label = if name.is_empty() { tr("Documento siguiente").into_owned() } else { name.clone() };
+        let lines = vec![label, tr("Coloca esta hoja delante del documento antes de escanear.").into_owned()];
         doc.apply(&Edit::Text { page, at: (0.1, 0.76), lines, style: style(14.0, false), frame: None })
             .map_err(error)?;
     }

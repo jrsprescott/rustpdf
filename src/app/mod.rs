@@ -1,6 +1,8 @@
 //! Estado de la ventana. La entrada está en `input` y el dibujo en `paint`.
 
 mod access;
+mod chat;
+mod dialog;
 mod form;
 mod input;
 mod paint;
@@ -32,13 +34,16 @@ use crate::orders::{Ask, Make, Order};
 use crate::pdfium::{AnnotInfo, Edit, LineInfo, Link, PdfError, Region, Rgb, Target};
 use crate::recovery::Orphan;
 use crate::ribbon::{self, Button, COLORS, Cell, Cmd, Kind, SIZES, Tab, Tint, Tool, WIDTHS};
+use crate::seals::Draft;
 use crate::settings::Settings;
 use crate::signature::Signature;
 use crate::stamps::{self, Saved, Stamp};
 use crate::text::{PageText, Rect};
 use crate::theme::{DARK, LIGHT, Theme};
+use crate::threats::Threat;
 use crate::wide;
 use crate::worker::{Change, Event, FontRequest, Outline, Source, Status, Worker};
+use chat::Chat;
 use form::{Form, FormKind};
 
 /// Por encima de este tamaño solo se dibuja la zona visible, para acotar la memoria.
@@ -114,6 +119,8 @@ pub enum Action {
     ChooseDossier,
     Dossier(Vec<PathBuf>, Dossier),
     ChooseAttachment,
+    /// Elegir un modelo para el asistente guardado en un archivo.
+    ChooseModel,
     SaveAttachment {
         at: usize,
         name: String,
@@ -155,11 +162,16 @@ enum Item {
     Side(Side),
     Recent(usize),
     Banner,
+    /// Aviso de contenido peligroso, y su botón de cerrar.
+    Danger,
+    DangerClose,
     /// Documento abierto, y su botón de cerrar.
     Doc(usize),
     DocClose(usize),
     ModalOk,
     ModalCancel,
+    /// Aspa de la esquina.
+    ModalClose,
     ModalClear,
     ModalKeep,
     /// Campo de texto de un cuadro que ahora no se está escribiendo.
@@ -172,6 +184,18 @@ enum Item {
     ToastOpen,
     ToastShow,
     ToastClose,
+    ChatClose,
+    ChatClear,
+    ChatSend,
+    ChatStop,
+    ChatSummary,
+    /// Copiar la respuesta de ese número.
+    ChatCopy(usize),
+    /// Mensaje que cita una página, y cuál.
+    ChatPage(usize, usize),
+    /// Descargar un modelo.
+    ChatModel(usize),
+    ChatImport,
 }
 
 /// Si dos rutas llevan al mismo archivo; Windows no distingue mayúsculas.
@@ -190,6 +214,7 @@ impl Item {
             self,
             Self::ModalOk
                 | Self::ModalCancel
+                | Self::ModalClose
                 | Self::ModalClear
                 | Self::ModalKeep
                 | Self::Choice(..)
@@ -306,6 +331,10 @@ struct Fonts {
     icons: HFONT,
     ribbon: HFONT,
     mark: HFONT,
+    /// Título de un cuadro o de un panel.
+    heading: HFONT,
+    /// Explicaciones.
+    note: HFONT,
 }
 
 impl Fonts {
@@ -318,13 +347,16 @@ impl Fonts {
             icons: gfx::icon_font(px(16)),
             ribbon: gfx::icon_font(px(21)),
             mark: gfx::font("Segoe UI Semibold", px(20), 600),
+            heading: gfx::font("Segoe UI Semibold", px(18), 600),
+            note: gfx::font("Segoe UI", px(13), 400),
         }
     }
 }
 
 impl Drop for Fonts {
     fn drop(&mut self) {
-        for f in [self.text, self.small, self.bold, self.title, self.icons, self.ribbon, self.mark] {
+        let first = [self.text, self.small, self.bold, self.title, self.icons, self.ribbon, self.mark];
+        for f in first.into_iter().chain([self.heading, self.note]) {
             // SAFETY: fuente propia que ya no está seleccionada en ningún contexto.
             unsafe { DeleteObject(f) };
         }
@@ -338,6 +370,8 @@ pub struct Controls {
     pub password: HWND,
     /// Texto sobre la página y cuadros de diálogo.
     pub input: HWND,
+    /// Pregunta para el asistente.
+    pub ask: HWND,
 }
 
 pub struct App {
@@ -408,6 +442,13 @@ pub struct App {
     mark_anchor: usize,
     picked: Option<(usize, Target, Rect)>,
     stamp: Option<Stamp>,
+    /// Sello que se colocará con un clic, y si va en todas las páginas.
+    seal: Option<(Draft, bool)>,
+    threats: Vec<Threat>,
+    /// Lo que se quitó: vuelve si se deshace.
+    disarmed: Vec<Threat>,
+    is_disarming: bool,
+    chat: Chat,
     modal: Option<Modal>,
     inline: Option<Inline>,
     /// Página con un campo de formulario que recibe el teclado.
@@ -482,6 +523,11 @@ impl App {
             mark_anchor: 0,
             picked: None,
             stamp: None,
+            seal: None,
+            threats: Vec::new(),
+            disarmed: Vec::new(),
+            is_disarming: false,
+            chat: Chat::default(),
             modal: None,
             inline: None,
             form: None,
@@ -536,6 +582,7 @@ impl App {
         self.set_dpi(dpi);
         self.put(self.controls.search, &self.query);
         self.put(self.controls.password, "");
+        self.refresh_model();
         self.resize();
         match self.state {
             State::Password { .. } => self.focus(self.controls.password),
@@ -563,7 +610,7 @@ impl App {
     /// Nombre corto para la franja, con un asterisco si tiene cambios.
     pub fn doc_name(&self) -> String {
         let name = self.file_name();
-        let name = if name.is_empty() { "Inicio".to_owned() } else { name };
+        let name = if name.is_empty() { crate::i18n::tr("Inicio").into_owned() } else { name };
         format!("{}{name}", if self.is_dirty() { "*" } else { "" })
     }
 
@@ -585,7 +632,8 @@ impl App {
         let dpi = self.dpi;
         self.fonts = Fonts::new(|v| v * dpi / 96);
         if self.is_shown {
-            for edit in [self.controls.page, self.controls.search, self.controls.password, self.controls.input] {
+            let c = &self.controls;
+            for edit in [c.page, c.search, c.password, c.input, c.ask] {
                 set_font(edit, self.fonts.text);
             }
         }
@@ -616,10 +664,16 @@ impl App {
         if self.full_screen {
             return rect(0, 0, w, h);
         }
-        let banner = if self.locked && self.is_ready() { BANNER_H } else { 0 } + self.docs_height();
+        let banner = self.banners() * BANNER_H + self.docs_height();
         let left = if self.has_side() { self.px(SIDE_W) } else { 0 };
         let top = self.px(TITLE_H + RIBBON_H + banner);
-        RECT { left, top, right: w.max(left + 1), bottom: (h - self.px(STATUS_H)).max(top + 1) }
+        let right = if self.has_chat() { w - self.px(chat::CHAT_W) } else { w };
+        RECT { left, top, right: right.max(left + 1), bottom: (h - self.px(STATUS_H)).max(top + 1) }
+    }
+
+    /// Franjas de aviso que se ven: firma digital y contenido peligroso.
+    fn banners(&self) -> i32 {
+        if self.is_ready() { i32::from(self.locked) + i32::from(!self.threats.is_empty()) } else { 0 }
     }
 
     /// Alto de la franja de documentos, sin escalar: solo aparece si hay más de uno.
@@ -692,6 +746,10 @@ impl App {
         self.status = Status::default();
         self.locked = false;
         self.signatures.clear();
+        self.threats.clear();
+        self.disarmed.clear();
+        self.is_disarming = false;
+        self.chat.clear();
         self.warned_copy = false;
         self.outline.clear();
         self.outline_at = None;
@@ -707,6 +765,7 @@ impl App {
         self.drag = Drag::None;
         self.picked = None;
         self.stamp = None;
+        self.seal = None;
         self.modal = None;
         self.form = None;
         self.hits = Hits::default();
@@ -793,6 +852,7 @@ impl App {
                 }
                 Event::Finished(result) => {
                     self.progress = None;
+                    self.is_disarming &= result.is_ok();
                     match result {
                         Ok(Finished { message, path }) if path.as_os_str().is_empty() => self.tell(&message),
                         Ok(Finished { message, path }) => self.toast = Some(Toast { text: message, path }),
@@ -801,6 +861,21 @@ impl App {
                     self.place();
                 }
                 Event::Notice(text) => self.tell(&text),
+                Event::Model(result) => {
+                    self.progress = None;
+                    match result {
+                        Ok(()) => self.tell("El asistente está listo"),
+                        Err(e) => self.warn(&e),
+                    }
+                    self.refresh_model();
+                }
+                Event::Languages(result) => {
+                    self.progress = None;
+                    match result {
+                        Ok(codes) => self.use_languages(codes),
+                        Err(e) => self.warn(&e),
+                    }
+                }
                 Event::Found(results) => {
                     self.progress = None;
                     self.show_found(results);
@@ -854,6 +929,23 @@ impl App {
             Event::Revocation(i, state) => {
                 if let Some(s) = self.signatures.get_mut(i) {
                     s.revocation = state;
+                }
+            }
+            Event::Answer(text) => self.on_answer(&text),
+            Event::Answered(result) => self.on_answered(result),
+            Event::Threats(found, was_asked) => {
+                if was_asked {
+                    self.progress = None;
+                }
+                let resizes = self.threats.is_empty() != found.is_empty();
+                self.threats = found;
+                if resizes {
+                    self.resize();
+                }
+                if was_asked && self.threats.is_empty() {
+                    self.tell("No se encontró contenido peligroso");
+                } else if was_asked && self.modal.is_none() {
+                    self.open_form(FormKind::Threats { found: self.threats.clone(), can_remove: !self.locked });
                 }
             }
             Event::Personal(found) => self.on_personal(found),
@@ -939,6 +1031,10 @@ impl App {
         }
         if page.is_none() {
             self.picked = None;
+            if std::mem::take(&mut self.is_disarming) {
+                self.disarmed = std::mem::take(&mut self.threats);
+                self.resize();
+            }
             // Las páginas pudieron cambiar de sitio: una marca vieja taparía otra cosa.
             if !self.censor.is_empty() {
                 self.censor.clear();
@@ -1345,20 +1441,15 @@ impl App {
     fn place_input(&self) {
         let r = match (&self.modal, &self.inline) {
             (Some(Modal::Text { .. }), _) => {
-                let m = self.modal_rect();
+                let r = self.modal_field();
                 Some(RECT {
-                    left: m.left + self.px(26),
-                    top: m.top + self.px(62),
-                    right: m.right - self.px(26),
-                    bottom: m.bottom - self.px(68),
+                    left: r.left + self.px(10),
+                    top: r.top + self.px(8),
+                    right: r.right - self.px(10),
+                    bottom: r.bottom - self.px(5),
                 })
             }
-            (Some(Modal::Form(f)), _) => self.form_layout(f).fields.get(f.active).map(|&(_, r)| RECT {
-                left: r.left + self.px(8),
-                top: r.top + self.px(7),
-                right: r.right - self.px(8),
-                bottom: r.bottom - self.px(4),
-            }),
+            (Some(Modal::Form(f)), _) => self.form_input(f),
             (None, Some(i)) => self.layout.rect(i.page).map(|p| {
                 let (area, r) = (self.area(), self.on_screen(p));
                 let left = (r.x + f64::from(i.at.0) * r.w) as i32;
@@ -1388,29 +1479,6 @@ impl App {
         self.focus(self.controls.input);
     }
 
-    fn modal_rect(&self) -> RECT {
-        let (w, h) = self.client();
-        let (mw, mh) = match &self.modal {
-            Some(Modal::Text { purpose: Prompt::Watermark, .. }) => (self.px(420), self.px(170)),
-            Some(Modal::Text { .. }) => (self.px(440), self.px(280)),
-            Some(Modal::Form(f)) => return self.form_layout(f).all,
-            Some(Modal::Signature { saved, .. }) if !saved.is_empty() => (self.px(620), self.px(476)),
-            _ => (self.px(620), self.px(390)),
-        };
-        rect((w - mw) / 2, (h - mh) / 2, mw, mh)
-    }
-
-    /// Zona donde se dibuja la firma.
-    fn pad(&self) -> RECT {
-        let m = self.modal_rect();
-        RECT {
-            left: m.left + self.px(20),
-            top: m.top + self.px(56),
-            right: m.right - self.px(20),
-            bottom: m.top + self.px(298),
-        }
-    }
-
     /// Botón que acepta el cuadro abierto.
     fn accept_label(&self) -> &'static str {
         match &self.modal {
@@ -1422,9 +1490,25 @@ impl App {
                 FormKind::Batch(_) | FormKind::Dossier(_) | FormKind::Watch(_) => "Empezar",
                 FormKind::Search(_) => "Buscar",
                 FormKind::Found(_) => "Abrir",
+                FormKind::Seal => "Colocar",
+                FormKind::Threats { can_remove: true, .. } => "Quitarlo",
+                FormKind::Threats { .. } => "Entendido",
                 _ => "Aceptar",
             },
             _ => "Aceptar",
+        }
+    }
+
+    /// Botón que descarta el cuadro; no hace falta si solo informa.
+    fn cancel_label(&self) -> Option<&'static str> {
+        match &self.modal {
+            Some(Modal::Form(form)) => match form.kind {
+                FormKind::Threats { can_remove: true, .. } => Some("Ahora no"),
+                FormKind::Threats { .. } => None,
+                FormKind::Found(_) => Some("Cerrar"),
+                _ => Some("Cancelar"),
+            },
+            _ => Some("Cancelar"),
         }
     }
 
@@ -1552,6 +1636,7 @@ impl App {
         self.tool = tool;
         if tool != Tool::Place {
             self.stamp = None;
+            self.seal = None;
         }
         if tool != Tool::EditObject {
             self.picked = None;
@@ -1574,6 +1659,14 @@ impl App {
             if self.locked && ready {
                 let top = self.px(TITLE_H + RIBBON_H + self.docs_height());
                 hots.push(Hot { rect: rect(0, top, w, self.px(BANNER_H)), item: Item::Banner });
+            }
+            if ready && !self.threats.is_empty() {
+                let below = self.docs_height() + if self.locked { BANNER_H } else { 0 };
+                let r = rect(0, self.px(TITLE_H + RIBBON_H + below), w, self.px(BANNER_H));
+                hots.push(Hot { rect: r, item: Item::Danger });
+                let size = self.px(26);
+                let close = rect(r.right - size - self.px(8), r.top + self.px(4), size, size);
+                hots.push(Hot { rect: close, item: Item::DangerClose });
             }
             if self.has_side() {
                 let mut tabs = vec![Side::Thumbs, Side::Outline];
@@ -1605,42 +1698,13 @@ impl App {
             let close = rect(t.right - self.px(34), t.top + self.px(8), self.px(26), self.px(26));
             hots.push(Hot { rect: close, item: Item::ToastClose });
         }
-        if let Some(modal) = &self.modal {
-            let m = self.modal_rect();
-            let (bw, bh, top) = (self.px(104), self.px(32), m.bottom - self.px(48));
-            let right = m.right - self.px(20);
-            hots.push(Hot { rect: rect(right - bw, top, bw, bh), item: Item::ModalOk });
-            hots.push(Hot { rect: rect(right - bw * 2 - self.px(10), top, bw, bh), item: Item::ModalCancel });
-            match modal {
-                Modal::Signature { saved, .. } => {
-                    let (left, pad) = (m.left + self.px(20), self.pad());
-                    hots.push(Hot { rect: rect(left, top, bw, bh), item: Item::ModalClear });
-                    let keep = rect(left, pad.bottom + self.px(8), self.px(300), self.px(26));
-                    hots.push(Hot { rect: keep, item: Item::ModalKeep });
-                    for i in 0..saved.len() {
-                        let r =
-                            rect(left + self.px(146) * i as i32, pad.bottom + self.px(44), self.px(138), self.px(66));
-                        hots.push(Hot { rect: r, item: Item::Saved(i) });
-                        let size = self.px(24);
-                        hots.push(Hot { rect: rect(r.right - size, r.top, size, size), item: Item::Forget(i) });
-                    }
-                }
-                Modal::Form(form) => {
-                    let layout = self.form_layout(form);
-                    for (i, &(_, rect)) in layout.fields.iter().enumerate().filter(|(i, _)| *i != form.active) {
-                        hots.push(Hot { rect, item: Item::Field(i) });
-                    }
-                    for (row, option, rect) in layout.options {
-                        hots.push(Hot { rect, item: Item::Choice(row, option) });
-                    }
-                }
-                Modal::Text { .. } => {}
-            }
-        }
+        let ask = self.place_chat(&mut hots);
+        self.place_modal(&mut hots);
         self.hots = hots;
         self.show(self.controls.page, fields[0].filter(|_| self.modal.is_none()));
         self.show(self.controls.search, fields[1].filter(|_| self.modal.is_none()));
         self.show(self.controls.password, fields[2].filter(|_| self.modal.is_none()));
+        self.show(self.controls.ask, ask.filter(|_| self.modal.is_none()));
         self.place_input();
     }
 
@@ -1673,16 +1737,24 @@ impl App {
             hots.push(Hot { rect: rect(x, top, size, size), item: Item::Small(b) });
             x += size + self.px(2);
         }
-        let tabs =
-            |letter: i32, pad: i32| ribbon::TABS.map(|(_, label)| self.px(label.chars().count() as i32 * letter + pad));
+        let tabs = |pad: i32| ribbon::TABS.map(|(_, label)| gfx::text_width(self.fonts.bold, label) + self.px(pad));
         // Sitio que piden el buscador más corto y los botones de la derecha.
-        let sides = self.px(264);
-        let widths = tabs(8, 18);
-        let is_narrow = w - x - widths.iter().sum::<i32>() < sides;
-        let widths = if is_narrow { tabs(7, 10) } else { widths };
+        let widths = tabs(24);
+        let is_narrow = w - x - widths.iter().sum::<i32>() < self.px(330);
+        let mut widths = if is_narrow { tabs(10) } else { widths };
+        // En una ventana mínima y con palabras largas, todas ceden por igual.
+        let room = w - x - self.px(if self.is_ready() { 252 } else { 60 });
+        let total: i32 = widths.iter().sum();
+        if total > room {
+            widths.iter_mut().for_each(|width| *width = *width * room / total);
+        }
         let total: i32 = widths.iter().sum();
         let mut right = w - self.px(8) - size;
         hots.push(Hot { rect: rect(right, top, size, size), item: Item::Small(&ribbon::THEME) });
+        if !is_narrow {
+            right -= size + self.px(2);
+            hots.push(Hot { rect: rect(right, top, size, size), item: Item::Small(&ribbon::LANGUAGE) });
+        }
         if self.is_ready() {
             // Si falta sitio, para saltar entre coincidencias quedan F3 y Mayús+F3.
             for b in ribbon::HITS.iter().rev().filter(|_| !is_narrow) {
@@ -1708,7 +1780,7 @@ impl App {
 
     fn place_ribbon(&self, hots: &mut Vec<Hot>, w: i32) {
         let cells = ribbon::cells(self.tab);
-        let label_w = |b: &Button| self.px((b.label.chars().count() as i32 * 6 + 18).max(58));
+        let label_w = |b: &Button| (gfx::text_width(self.fonts.small, b.label) + self.px(16)).max(self.px(56));
         let swatch = self.px(24);
         let width = |c: &Cell, compact: bool| match c {
             Cell::Button(_) if compact => self.px(42),
@@ -1778,29 +1850,36 @@ impl App {
 
     /// Pantalla inicial: abrir, convertir y recientes.
     fn place_start(&self, hots: &mut Vec<Hot>) {
-        let a = self.area();
-        let width = self.px(760).min(a.right - a.left - self.px(40));
-        let left = (a.left + a.right - width) / 2;
-        let mut y = a.top + self.px(104);
-        hots.push(Hot { rect: rect(left, y, self.px(150), self.px(40)), item: Item::OpenBig });
-        y += self.px(88);
+        let (a, hero) = (self.area(), self.hero());
+        let label = gfx::text_width(self.fonts.bold, "Abrir PDF") + self.px(56);
+        let open =
+            rect(hero.right - label - self.px(28), (hero.top + hero.bottom - self.px(44)) / 2, label, self.px(44));
+        hots.push(Hot { rect: open, item: Item::OpenBig });
+        let mut y = hero.bottom + self.px(48);
         let cards: Vec<_> = ribbon::cards().collect();
-        let gap = self.px(10);
+        let (gap, width) = (self.px(10), hero.right - hero.left);
         let card_w = (width - gap * (cards.len() as i32 - 1)) / cards.len() as i32;
         for (i, b) in cards.into_iter().enumerate() {
-            let r = rect(left + (card_w + gap) * i as i32, y, card_w, self.px(84));
+            let r = rect(hero.left + (card_w + gap) * i as i32, y, card_w, self.px(92));
             hots.push(Hot { rect: r, item: Item::Card(b) });
         }
-        y += self.px(84 + 48);
+        y += self.px(92 + 48);
         let recent = self.settings.borrow().recent.len();
         for i in 0..recent {
-            let r = rect(left, y, width, self.px(40));
+            let r = rect(hero.left, y, width, self.px(44));
             if r.bottom > a.bottom - self.px(8) {
                 break;
             }
             hots.push(Hot { rect: r, item: Item::Recent(i) });
-            y += self.px(42);
+            y += self.px(46);
         }
+    }
+
+    /// Recuadro principal de la pantalla inicial.
+    fn hero(&self) -> RECT {
+        let a = self.area();
+        let width = self.px(840).min(a.right - a.left - self.px(48));
+        rect((a.left + a.right - width) / 2, a.top + self.px(24), width, self.px(116))
     }
 
     fn toast_rect(&self) -> RECT {

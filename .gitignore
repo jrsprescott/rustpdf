@@ -4,3 +4,5 @@
 /docs/*.pdf
 /dist
 __pycache__/
+/vendor/ia/*.dll
+/vendor/ia/*.exe

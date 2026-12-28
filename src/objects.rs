@@ -101,6 +101,19 @@ pub fn packed(dict: Dictionary, content: Vec<u8>) -> Stream {
     stream
 }
 
+/// Texto de una cadena o de un flujo, como los programas incrustados.
+pub fn packed_text(object: &Object) -> String {
+    /// Un programa más largo no se examina entero: basta para saber que no es inofensivo.
+    const MAX: usize = 1 << 20;
+    match object {
+        Object::Stream(s) => match s.get_plain_content_with_limit(MAX) {
+            Ok(data) => String::from_utf8_lossy(&data).into_owned(),
+            Err(_) => "ilegible".into(),
+        },
+        other => lopdf::decode_text_string(other).unwrap_or_else(|_| "ilegible".into()),
+    }
+}
+
 /// Deja solo las páginas dadas, en ese orden, y descarta lo que quede sin uso.
 ///
 /// # Errors

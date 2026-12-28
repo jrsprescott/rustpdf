@@ -1,26 +1,19 @@
 //! Fuentes de Windows y, si falta alguna, descarga desde Google Fonts.
 
-use std::ffi::c_void;
 use std::path::PathBuf;
 use std::{env, fs, ptr};
 
 use windows_sys::Win32::Graphics::Gdi::{
     AddFontResourceW, CreateCompatibleDC, CreateFontW, DeleteDC, DeleteObject, GetFontData, GetTextFaceW, SelectObject,
 };
-use windows_sys::Win32::Networking::WinHttp::{
-    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
-    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData,
-    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
-};
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
 
+use crate::download::{self, Failure};
 use crate::pdfium::{Family, TextStyle};
 use crate::wide;
 
 const GDI_ERROR: u32 = u32::MAX;
-const HTTPS_PORT: u16 = 443;
 const MAX_DOWNLOAD: usize = 20 << 20;
-const TIMEOUT_MS: i32 = 10_000;
 
 /// Fuente de Windows equivalente al estilo, con todos sus caracteres.
 pub fn system_font(style: &TextStyle) -> Option<Vec<u8>> {
@@ -87,8 +80,12 @@ pub fn download(family: &str, bold: bool, italic: bool) -> Result<Vec<u8>, Strin
         return Err(format!("«{family}» no está en Google Fonts."));
     }
     let query = family.replace(' ', "+");
-    let path = format!("/css2?family={query}:ital,wght@{},{}", u8::from(italic), if bold { 700 } else { 400 });
-    let css = https_get("fonts.googleapis.com", &path)?;
+    let address = format!(
+        "https://fonts.googleapis.com/css2?family={query}:ital,wght@{},{}",
+        u8::from(italic),
+        if bold { 700 } else { 400 }
+    );
+    let css = fetch(&address)?;
     let css = String::from_utf8_lossy(&css);
     let url = css
         .split("url(https://fonts.gstatic.com")
@@ -96,7 +93,7 @@ pub fn download(family: &str, bold: bool, italic: bool) -> Result<Vec<u8>, Strin
         .and_then(|s| s.split(')').next())
         .filter(|u| u.ends_with(".ttf"))
         .ok_or_else(|| format!("«{family}» no está en Google Fonts."))?;
-    let data = https_get("fonts.gstatic.com", url)?;
+    let data = fetch(&format!("https://fonts.gstatic.com{url}"))?;
     if !data.starts_with(&[0, 1, 0, 0]) && !data.starts_with(b"OTTO") {
         return Err("La fuente descargada no es válida.".into());
     }
@@ -133,70 +130,12 @@ fn install(family: &str, bold: bool, italic: bool, data: &[u8]) -> Result<(), St
     Ok(())
 }
 
-struct Http(*mut c_void);
-
-impl Drop for Http {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: identificador de WinHTTP propio.
-            unsafe { WinHttpCloseHandle(self.0) };
-        }
-    }
-}
-
-/// GET por HTTPS con el proxy configurado en Windows.
-fn https_get(host: &str, path: &str) -> Result<Vec<u8>, String> {
-    let offline = || "No se pudo conectar con Google Fonts.".to_owned();
-    let check = |h: *mut c_void| if h.is_null() { Err(offline()) } else { Ok(Http(h)) };
-    let (agent, host, path, get) = (wide("RustPDF"), wide(host), wide(path), wide("GET"));
-    // SAFETY: cadenas terminadas en NUL; los identificadores se cierran en orden inverso al salir.
-    unsafe {
-        let session =
-            check(WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, ptr::null(), ptr::null(), 0))?;
-        WinHttpSetTimeouts(session.0, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS);
-        let connection = check(WinHttpConnect(session.0, host.as_ptr(), HTTPS_PORT, 0))?;
-        let request = check(WinHttpOpenRequest(
-            connection.0,
-            get.as_ptr(),
-            path.as_ptr(),
-            ptr::null(),
-            ptr::null(),
-            ptr::null(),
-            WINHTTP_FLAG_SECURE,
-        ))?;
-        if WinHttpSendRequest(request.0, ptr::null(), 0, ptr::null(), 0, 0, 0) == 0
-            || WinHttpReceiveResponse(request.0, ptr::null_mut()) == 0
-        {
-            return Err(offline());
-        }
-        let (mut status, mut size) = (0u32, 4u32);
-        WinHttpQueryHeaders(
-            request.0,
-            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            ptr::null(),
-            (&raw mut status).cast(),
-            &mut size,
-            ptr::null_mut(),
-        );
-        if status != 200 {
-            return Err("Esa fuente no está en Google Fonts.".into());
-        }
-        let mut data = Vec::new();
-        let mut chunk = vec![0u8; 64 << 10];
-        loop {
-            let mut read = 0;
-            if WinHttpReadData(request.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut read) == 0 {
-                return Err(offline());
-            }
-            if read == 0 {
-                return Ok(data);
-            }
-            data.extend_from_slice(&chunk[..read as usize]);
-            if data.len() > MAX_DOWNLOAD {
-                return Err("La descarga es demasiado grande.".into());
-            }
-        }
-    }
+fn fetch(url: &str) -> Result<Vec<u8>, String> {
+    download::bytes(url, MAX_DOWNLOAD).map_err(|e| match e {
+        Failure::Connection => "No se pudo conectar con Google Fonts.".to_owned(),
+        Failure::Status(_) => "Esa fuente no está en Google Fonts.".to_owned(),
+        Failure::Stopped(e) => e,
+    })
 }
 
 #[cfg(test)]

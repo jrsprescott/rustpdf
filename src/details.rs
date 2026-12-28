@@ -154,6 +154,11 @@ fn attachments(doc: &Document) -> Vec<(String, Object)> {
     found
 }
 
+/// Nombres de los archivos adjuntos, en el orden en que se numeran.
+pub fn attachment_names(doc: &Document) -> Vec<String> {
+    attachments(doc).into_iter().map(|a| a.0).collect()
+}
+
 fn has_scripts(doc: &Document) -> bool {
     let is_script =
         |d: &Dictionary| matches!(entry(doc, d, b"S").and_then(|o| o.as_name().ok()), Some(b"JavaScript" | b"Launch"));
@@ -170,7 +175,7 @@ fn has_scripts(doc: &Document) -> bool {
 /// Si su estructura está dañada.
 pub fn read(data: &[u8]) -> Result<Details, String> {
     let doc = objects::load(data)?;
-    let attachments: Vec<String> = attachments(&doc).into_iter().map(|a| a.0).collect();
+    let attachments = attachment_names(&doc);
     // PDFium anota siempre quién escribió el archivo: eso solo no identifica a nadie.
     let has_info = info(&doc)
         .is_some_and(|i| i.iter().any(|(k, _)| !matches!(k.as_slice(), b"Producer" | b"CreationDate" | b"ModDate")));
@@ -215,7 +220,7 @@ fn erase(doc: &mut Document, ids: impl IntoIterator<Item = ObjectId>) {
 }
 
 /// Conserva solo las anotaciones que cumplan `keep`.
-fn keep_annotations(doc: &mut Document, keep: impl Fn(&Document, &Dictionary) -> bool) -> Result<(), String> {
+pub fn keep_annotations(doc: &mut Document, keep: impl Fn(&Document, &Dictionary) -> bool) -> Result<(), String> {
     for page in objects::pages(doc) {
         let list = doc.get_dictionary(page).ok().and_then(|p| entry(doc, p, b"Annots")).and_then(|o| o.as_array().ok());
         let Some(list) = list else { continue };

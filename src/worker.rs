@@ -25,6 +25,7 @@ use crate::print::Printer;
 use crate::recovery::{self, Backup, Orphan};
 use crate::signature::{self, Revocation, Signature};
 use crate::text::{PageText, Personal, Rect};
+use crate::threats::{self, Threat};
 
 /// Tope de coincidencias que se conservan.
 const MAX_HITS: usize = 20_000;
@@ -120,6 +121,15 @@ pub enum Event {
     Estimates(Result<[u64; LEVELS.len()], String>),
     /// Datos del documento para el cuadro que los pidió.
     Details(Ask, Details),
+    /// Contenido peligroso. `true` si alguien pidió la revisión y espera la respuesta.
+    Threats(Vec<Threat>, bool),
+    /// Trozo de la respuesta del asistente, y su final.
+    Answer(String),
+    Answered(Result<(), String>),
+    /// Terminó de instalarse el modelo del asistente.
+    Model(Result<(), String>),
+    /// Idiomas del reconocimiento de texto ya instalados.
+    Languages(Result<Vec<String>, String>),
     /// Marcadores del documento, tras un cambio que pudo tocarlos.
     Outline(Outline),
     /// Zonas que podrían tener datos personales.
@@ -404,6 +414,28 @@ impl Worker {
         });
     }
 
+    /// Instala el modelo del asistente: el de esa posición, descargado, o uno que ya está en un archivo.
+    pub fn install_model(&self, source: Result<usize, PathBuf>) {
+        self.aside_with(move |tools| {
+            let report = in_megabytes(
+                tools,
+                if source.is_ok() { "Descargando el asistente (MB)" } else { "Copiando el asistente (MB)" },
+            );
+            Event::Model(match source {
+                Ok(at) => crate::assistant::download(at, &report),
+                Err(path) => crate::assistant::import(&path, &report),
+            })
+        });
+    }
+
+    /// Descarga los idiomas que falten para el reconocimiento de texto.
+    pub fn install_languages(&self, codes: Vec<String>) {
+        self.aside_with(move |tools| {
+            let report = in_megabytes(tools, "Descargando idiomas (MB)");
+            Event::Languages(crate::languages::install(&codes, &report).map(|()| codes))
+        });
+    }
+
     pub fn sheets(&self, names: Vec<String>, output: PathBuf) {
         self.aside(move |tools| {
             let library = batch::load(tools)?;
@@ -561,6 +593,22 @@ impl Worker {
 
     pub fn is_printing(&self) -> bool {
         self.shared.lock().print.is_some()
+    }
+}
+
+/// Informa de una descarga en megabytes, solo cuando el número cambia.
+fn in_megabytes<'t>(
+    tools: &'t batch::Tools<'_>,
+    what: &'static str,
+) -> impl Fn(u64, u64) -> Result<(), String> + use<'t> {
+    let last = Cell::new(usize::MAX);
+    move |done, total| {
+        tools.check()?;
+        let done = (done >> 20) as usize;
+        if last.replace(done) != done {
+            (tools.report)(what, done, total.div_ceil(1 << 20) as usize);
+        }
+        Ok(())
     }
 }
 
@@ -900,6 +948,7 @@ fn run(shared: &Arc<Shared>, dll: &Path, ocr_folder: &Path, publish: &Publish) {
                             if session.locked {
                                 verify(session.signatures.clone(), &session.path, id, publish);
                             }
+                            review(&session, id, publish);
                             if session.orphan.is_some() {
                                 let (page, sizes) = (Some(0), doc.page_sizes());
                                 send(id, Event::Changed { page, sizes, status: session.status() });
@@ -1098,6 +1147,29 @@ fn verify(raw: Vec<RawSignature>, path: &Path, id: DocId, publish: &Publish) {
     });
 }
 
+/// Busca contenido peligroso en otro hilo. Un archivo enorme se revisa solo si alguien lo pide.
+fn review(session: &Session, id: DocId, publish: &Publish) {
+    const MAX_FILE: u64 = 100 << 20;
+    /// Quitar la contraseña ocupa al hilo del documento.
+    const MAX_LOCKED: u64 = 20 << 20;
+    let is_plain = session.password.is_none() && session.orphan.is_none();
+    let size = fs::metadata(&session.path).map_or(0, |m| m.len());
+    if size > if is_plain { MAX_FILE } else { MAX_LOCKED } {
+        return;
+    }
+    let ready = if is_plain { None } else { session.doc().ok().and_then(|d| d.to_bytes_unlocked().ok()) };
+    let (path, publish) = (session.path.clone(), Arc::clone(publish));
+    thread::spawn(move || {
+        let Some(data) = ready.or_else(|| fs::read(path).ok()) else { return };
+        // Si la estructura está dañada, el propio visor ya hizo lo que pudo: no hay nada que afirmar.
+        if let Ok(found) = threats::scan(&data)
+            && !found.is_empty()
+        {
+            publish(id, Event::Threats(found, false));
+        }
+    });
+}
+
 fn end_job(shared: &Shared) {
     let mut q = shared.lock();
     q.job_active = false;
@@ -1172,6 +1244,14 @@ fn start_order(
         let is_estimate = order == Order::Estimate;
         let report = |what, done, total| publish(id, Event::Working { what, done, total });
         let tools = batch::Tools { dll: &dll, ocr: &ocr, cancel: &shared.cancel, report: &report };
+        if let Order::Consult(question) = &order {
+            let say = |text| publish(id, Event::Answer(text));
+            let result = crate::assistant::run(&tools, copy.data, question, &say);
+            shared.lock().job_active = false;
+            shared.ready.notify_one();
+            publish(id, Event::Answered(result));
+            return;
+        }
         let result = orders::run(&tools, copy, order);
         let mut q = shared.lock();
         q.job_active = false;
@@ -1184,6 +1264,7 @@ fn start_order(
             }
             Ok(Outcome::Finished(finished)) => Some(Event::Finished(Ok(finished))),
             Ok(Outcome::Details(ask, details)) => Some(Event::Details(ask, details)),
+            Ok(Outcome::Threats(found)) => Some(Event::Threats(found, true)),
             Ok(Outcome::Estimates(sizes)) => Some(Event::Estimates(Ok(sizes))),
             Err(e) if is_estimate => Some(Event::Estimates(Err(e))),
             Err(e) => Some(Event::Finished(Err(e))),

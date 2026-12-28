@@ -4,6 +4,7 @@ use std::io::Write;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::{env, thread};
 
 use windows_sys::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW};
@@ -26,6 +27,13 @@ pub fn parallel() -> usize {
 /// Carpeta `ocr` junto al programa.
 pub fn folder() -> PathBuf {
     env::current_exe().map(|p| p.with_file_name("ocr")).unwrap_or_default()
+}
+
+/// Carpeta de los datos, si no es la del programa, e idiomas unidos con `+`. Vacío: español e inglés.
+static LANGUAGES: Mutex<(Option<PathBuf>, String)> = Mutex::new((None, String::new()));
+
+pub fn set_languages(folder: Option<PathBuf>, codes: &str) {
+    *LANGUAGES.lock().expect("nadie falla mientras lo usa") = (folder, codes.to_owned());
 }
 
 /// Reconoce una página dibujada en BGRX. Si el papel salió gris o con sombras, antes lo blanquea.
@@ -51,10 +59,11 @@ fn read(folder: &Path, gray: &Gray) -> Result<String, String> {
     // PGM: formato de grises sin compresión que Tesseract lee sin bibliotecas extra.
     let mut image = format!("P5\n{} {}\n255\n", gray.w, gray.h).into_bytes();
     image.extend_from_slice(&gray.data);
+    let (data, codes) = LANGUAGES.lock().expect("nadie falla mientras lo usa").clone();
     let mut child = Command::new(folder.join("tesseract.exe"))
         .args(["stdin", "stdout", "--tessdata-dir"])
-        .arg(folder)
-        .args(["-l", "spa+eng", "--dpi", "300", "-c", "tessedit_create_tsv=1"])
+        .arg(data.as_deref().unwrap_or(folder))
+        .args(["-l", if codes.is_empty() { "spa+eng" } else { &codes }, "--dpi", "300", "-c", "tessedit_create_tsv=1"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

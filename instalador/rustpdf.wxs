@@ -52,6 +52,34 @@
             <Component Id="Espanol" Guid="*" Win64="yes"><File Source="$(var.Dist)\ocr\spa.traineddata" KeyPath="yes" /></Component>
             <Component Id="Ingles" Guid="*" Win64="yes"><File Source="$(var.Dist)\ocr\eng.traineddata" KeyPath="yes" /></Component>
           </Directory>
+          <!-- Motor del asistente y las bibliotecas de Visual C++ que necesita. El modelo lo descarga cada usuario. -->
+          <Directory Id="Ia" Name="ia">
+            <Component Id="Ia_ggml_base_dll" Guid="*" Win64="yes"><File Id="Ia_ggml_base_dll" Source="$(var.Dist)\ia\ggml-base.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_ggml_cpu_alderlake_dll" Guid="*" Win64="yes"><File Id="Ia_ggml_cpu_alderlake_dll" Source="$(var.Dist)\ia\ggml-cpu-alderlake.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_ggml_cpu_cannonlake_dll" Guid="*" Win64="yes"><File Id="Ia_ggml_cpu_cannonlake_dll" Source="$(var.Dist)\ia\ggml-cpu-cannonlake.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_ggml_cpu_cascadelake_dll" Guid="*" Win64="yes"><File Id="Ia_ggml_cpu_cascadelake_dll" Source="$(var.Dist)\ia\ggml-cpu-cascadelake.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_ggml_cpu_cooperlake_dll" Guid="*" Win64="yes"><File Id="Ia_ggml_cpu_cooperlake_dll" Source="$(var.Dist)\ia\ggml-cpu-cooperlake.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_ggml_cpu_haswell_dll" Guid="*" Win64="yes"><File Id="Ia_ggml_cpu_haswell_dll" Source="$(var.Dist)\ia\ggml-cpu-haswell.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_ggml_cpu_icelake_dll" Guid="*" Win64="yes"><File Id="Ia_ggml_cpu_icelake_dll" Source="$(var.Dist)\ia\ggml-cpu-icelake.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_ggml_cpu_ivybridge_dll" Guid="*" Win64="yes"><File Id="Ia_ggml_cpu_ivybridge_dll" Source="$(var.Dist)\ia\ggml-cpu-ivybridge.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_ggml_cpu_piledriver_dll" Guid="*" Win64="yes"><File Id="Ia_ggml_cpu_piledriver_dll" Source="$(var.Dist)\ia\ggml-cpu-piledriver.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_ggml_cpu_sandybridge_dll" Guid="*" Win64="yes"><File Id="Ia_ggml_cpu_sandybridge_dll" Source="$(var.Dist)\ia\ggml-cpu-sandybridge.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_ggml_cpu_sapphirerapids_dll" Guid="*" Win64="yes"><File Id="Ia_ggml_cpu_sapphirerapids_dll" Source="$(var.Dist)\ia\ggml-cpu-sapphirerapids.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_ggml_cpu_skylakex_dll" Guid="*" Win64="yes"><File Id="Ia_ggml_cpu_skylakex_dll" Source="$(var.Dist)\ia\ggml-cpu-skylakex.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_ggml_cpu_sse42_dll" Guid="*" Win64="yes"><File Id="Ia_ggml_cpu_sse42_dll" Source="$(var.Dist)\ia\ggml-cpu-sse42.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_ggml_cpu_x64_dll" Guid="*" Win64="yes"><File Id="Ia_ggml_cpu_x64_dll" Source="$(var.Dist)\ia\ggml-cpu-x64.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_ggml_cpu_zen4_dll" Guid="*" Win64="yes"><File Id="Ia_ggml_cpu_zen4_dll" Source="$(var.Dist)\ia\ggml-cpu-zen4.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_ggml_dll" Guid="*" Win64="yes"><File Id="Ia_ggml_dll" Source="$(var.Dist)\ia\ggml.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_libomp_dll" Guid="*" Win64="yes"><File Id="Ia_libomp_dll" Source="$(var.Dist)\ia\libomp.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_llama_common_dll" Guid="*" Win64="yes"><File Id="Ia_llama_common_dll" Source="$(var.Dist)\ia\llama-common.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_llama_server_impl_dll" Guid="*" Win64="yes"><File Id="Ia_llama_server_impl_dll" Source="$(var.Dist)\ia\llama-server-impl.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_llama_server_exe" Guid="*" Win64="yes"><File Id="Ia_llama_server_exe" Source="$(var.Dist)\ia\llama-server.exe" KeyPath="yes" /></Component>
+            <Component Id="Ia_llama_dll" Guid="*" Win64="yes"><File Id="Ia_llama_dll" Source="$(var.Dist)\ia\llama.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_msvcp140_dll" Guid="*" Win64="yes"><File Id="Ia_msvcp140_dll" Source="$(var.Dist)\ia\msvcp140.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_mtmd_dll" Guid="*" Win64="yes"><File Id="Ia_mtmd_dll" Source="$(var.Dist)\ia\mtmd.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_vcruntime140_dll" Guid="*" Win64="yes"><File Id="Ia_vcruntime140_dll" Source="$(var.Dist)\ia\vcruntime140.dll" KeyPath="yes" /></Component>
+            <Component Id="Ia_vcruntime140_1_dll" Guid="*" Win64="yes"><File Id="Ia_vcruntime140_1_dll" Source="$(var.Dist)\ia\vcruntime140_1.dll" KeyPath="yes" /></Component>
+          </Directory>
         </Directory>
       </Directory>
       <Directory Id="ProgramMenuFolder" />
@@ -65,6 +93,31 @@
       <ComponentRef Id="Tesseract" />
       <ComponentRef Id="Espanol" />
       <ComponentRef Id="Ingles" />
+      <ComponentRef Id="Ia_ggml_base_dll" />
+      <ComponentRef Id="Ia_ggml_cpu_alderlake_dll" />
+      <ComponentRef Id="Ia_ggml_cpu_cannonlake_dll" />
+      <ComponentRef Id="Ia_ggml_cpu_cascadelake_dll" />
+      <ComponentRef Id="Ia_ggml_cpu_cooperlake_dll" />
+      <ComponentRef Id="Ia_ggml_cpu_haswell_dll" />
+      <ComponentRef Id="Ia_ggml_cpu_icelake_dll" />
+      <ComponentRef Id="Ia_ggml_cpu_ivybridge_dll" />
+      <ComponentRef Id="Ia_ggml_cpu_piledriver_dll" />
+      <ComponentRef Id="Ia_ggml_cpu_sandybridge_dll" />
+      <ComponentRef Id="Ia_ggml_cpu_sapphirerapids_dll" />
+      <ComponentRef Id="Ia_ggml_cpu_skylakex_dll" />
+      <ComponentRef Id="Ia_ggml_cpu_sse42_dll" />
+      <ComponentRef Id="Ia_ggml_cpu_x64_dll" />
+      <ComponentRef Id="Ia_ggml_cpu_zen4_dll" />
+      <ComponentRef Id="Ia_ggml_dll" />
+      <ComponentRef Id="Ia_libomp_dll" />
+      <ComponentRef Id="Ia_llama_common_dll" />
+      <ComponentRef Id="Ia_llama_server_impl_dll" />
+      <ComponentRef Id="Ia_llama_server_exe" />
+      <ComponentRef Id="Ia_llama_dll" />
+      <ComponentRef Id="Ia_msvcp140_dll" />
+      <ComponentRef Id="Ia_mtmd_dll" />
+      <ComponentRef Id="Ia_vcruntime140_dll" />
+      <ComponentRef Id="Ia_vcruntime140_1_dll" />
     </Feature>
 
     <UIRef Id="WixUI_Minimal" />

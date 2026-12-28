@@ -139,7 +139,15 @@ pub fn clean_bytes(library: &Library, doc: &Document, password: Option<&str>) ->
 }
 
 pub fn megabytes(bytes: u64) -> String {
-    format!("{:.2} MB", bytes as f64 / 1_048_576.0).replace('.', ",")
+    let size = bytes as f64 / 1_048_576.0;
+    let text = if size < 0.1 {
+        format!("{} KB", bytes.div_ceil(1024))
+    } else if size < 1000.0 {
+        format!("{size:.2} MB")
+    } else {
+        format!("{:.1} GB", size / 1024.0)
+    };
+    text.replace('.', ",")
 }
 
 /// Prepara una exportación sobre una copia, de modo que el documento abierto no cambia.

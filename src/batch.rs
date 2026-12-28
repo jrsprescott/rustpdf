@@ -9,6 +9,7 @@ use std::{fs, thread};
 
 use crate::compress::Level;
 use crate::convert::{self, Export, Finished, IMAGE_EXTENSIONS, Job, Progress, extension, write_file};
+use crate::i18n::tr;
 use crate::office::{self, OFFICE_EXTENSIONS};
 use crate::pdfium::{Document, Library, Purpose, background_turn};
 use crate::{ocr, orders, signature};
@@ -131,6 +132,7 @@ pub fn run(tools: &Tools<'_>, folder: &Path, task: Task) -> Result<Finished, Str
         return Err("La carpeta no tiene archivos para esta tarea.".into());
     }
     let label = TASKS.iter().find(|t| discriminant(&t.0) == discriminant(&task)).map_or("", |t| t.1);
+    let label = tr(label);
     let output = free_path(folder, &format!("RustPDF - {label}"), "");
     fs::create_dir(&output).map_err(|e| format!("No se pudo crear la carpeta de resultados: {e}"))?;
     let library = load(tools)?;
@@ -144,16 +146,16 @@ pub fn run(tools: &Tools<'_>, folder: &Path, task: Task) -> Result<Finished, Str
         let result = one(tools, &library, file, task, &output);
         good += usize::from(result.is_ok());
         let name = file.file_name().unwrap_or_default().to_string_lossy();
-        let state = result.map_or_else(|e| format!("ERROR: {e}"), |()| "Correcto".to_owned());
+        let state = result.map_or_else(|e| format!("ERROR: {}", tr(&e)), |()| tr("Correcto").into_owned());
         summary.push_str(&format!("{name}: {state}\r\n"));
     }
     let failed = tried - good;
-    let mut message = format!("{good} de {} archivos listos", files.len());
+    let mut message = tr(&format!("{good} de {} archivos listos", files.len())).into_owned();
     if failed > 0 {
-        message.push_str(&format!(", {failed} con error (mira resumen.txt)"));
+        message.push_str(&tr(&format!(", {failed} con error (mira resumen.txt)")));
     }
     if tried < files.len() {
-        message.push_str(". Cancelado");
+        message.push_str(&tr(". Cancelado"));
     }
     summary.push_str(&format!("\r\n{message}\r\n"));
     // La marca inicial hace que cualquier editor lea bien las tildes.
@@ -275,16 +277,16 @@ pub fn scan(tools: &Tools<'_>, output: &Path, with_text: bool) -> Result<Finishe
     // El PDF se guarda antes de reconocer: si eso falla, las hojas no se pierden.
     let (files, target) = (sheets.files.clone(), output.to_owned());
     tools.finish(|| convert::combine(&library, files, target))?;
-    let mut message = format!("{} hojas digitalizadas", sheets.files.len());
+    let mut message = tr(&format!("{} hojas digitalizadas", sheets.files.len())).into_owned();
     if sheets.is_partial {
-        message.push_str(" (se interrumpió: revisa si faltan)");
+        message.push_str(&tr(" (se interrumpió: revisa si faltan)"));
     }
     if with_text {
         (tools.report)("Reconociendo texto", 0, 0);
         let data = fs::read(output).map_err(|e| e.to_string())?;
         if let Err(e) = recognize(tools, &library, data, output) {
             crate::log::error("ocr", &e);
-            message.push_str(", pero no se pudo reconocer el texto");
+            message.push_str(&tr(", pero no se pudo reconocer el texto"));
         }
     }
     Ok(Finished { message, path: output.to_owned() })

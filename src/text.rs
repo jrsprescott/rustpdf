@@ -347,6 +347,12 @@ fn fold(chars: impl Iterator<Item = (usize, char)>) -> Vec<(usize, char)> {
     out
 }
 
+/// Palabras de un texto en minúsculas y sin tildes, para compararlas.
+pub fn words(text: &str) -> Vec<String> {
+    let plain: String = fold(text.chars().enumerate()).into_iter().map(|(_, c)| c).collect();
+    plain.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_owned).collect()
+}
+
 fn strip_accent(c: char) -> char {
     match c {
         'á' | 'à' | 'ä' | 'â' | 'ã' => 'a',
