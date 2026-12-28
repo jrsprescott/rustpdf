@@ -1,3 +1,5 @@
+<img src="recursos/iconos/rustpdf.png" alt="Logo de RustPDF" width="96">
+
 # RustPDF
 
 Lector y editor de PDF ligero para Windows 10 y 11 (64 bits), escrito en Rust. Trabaja en el propio equipo: no pide

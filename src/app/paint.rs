@@ -643,8 +643,7 @@ impl App {
                 c.shadow(hero, self.px(18), self.px(10), 12);
                 c.round(hero, self.px(18), Some(t.surface), Some(t.border));
                 let badge = rect(hero.left + self.px(28), hero.top + self.px(30), self.px(56), self.px(56));
-                c.round(badge, self.px(16), Some(t.accent), None);
-                c.text(self.fonts.ribbon, "\u{EA90}", badge, t.on_accent, Align::Center);
+                c.logo(badge);
                 let open = self.hots.iter().find(|h| h.item == Item::OpenBig).map_or(hero.right, |h| h.rect.left);
                 let text = RECT { left: badge.right + self.px(20), right: open - self.px(20), ..hero };
                 let first = RECT { top: hero.top + self.px(22), bottom: hero.top + self.px(58), ..text };

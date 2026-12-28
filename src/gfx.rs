@@ -19,6 +19,11 @@ use windows_sys::Win32::Graphics::GdiPlus::{
     SmoothingModeAntiAlias, UnitPixel,
 };
 
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    DI_NORMAL, DestroyIcon, DrawIconEx, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW,
+};
+
 use crate::i18n::tr;
 use crate::print::bitmap_info;
 use crate::theme::{Color, colorref};
@@ -271,6 +276,20 @@ impl Canvas {
             SelectObject(self.dc, old);
         }
         size.cx
+    }
+
+    /// El logo del programa: el icono 1 que incrusta `build.rs`.
+    pub fn logo(&self, r: RECT) {
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        // SAFETY: el icono sale del propio ejecutable, se comprueba y se libera tras dibujarlo.
+        unsafe {
+            let module = GetModuleHandleW(ptr::null());
+            let icon = LoadImageW(module, ptr::without_provenance(1), IMAGE_ICON, w, h, LR_DEFAULTCOLOR);
+            if !icon.is_null() {
+                DrawIconEx(self.dc, r.left, r.top, icon, w, h, 0, ptr::null_mut(), DI_NORMAL);
+                DestroyIcon(icon);
+            }
+        }
     }
 
     /// Dibuja píxeles BGRX estirados al destino. `smooth` cuida la calidad al reducir.

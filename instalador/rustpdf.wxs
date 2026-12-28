@@ -21,7 +21,7 @@
             <!-- Se ofrece como lector de PDF; Windows deja que el usuario o una directiva elija el predeterminado. -->
             <RegistryKey Root="HKLM" Key="SOFTWARE\Classes\RustPDF.Documento">
               <RegistryValue Type="string" Value="Documento PDF" />
-              <RegistryValue Key="DefaultIcon" Type="string" Value="[#Exe],0" />
+              <RegistryValue Key="DefaultIcon" Type="string" Value="[#Exe],-2" />
               <RegistryValue Key="shell\open\command" Type="string" Value="&quot;[#Exe]&quot; &quot;%1&quot;" />
             </RegistryKey>
             <RegistryValue Root="HKLM" Key="SOFTWARE\Classes\.pdf\OpenWithProgids" Name="RustPDF.Documento" Type="string" Value="" />
