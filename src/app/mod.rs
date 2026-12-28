@@ -32,7 +32,7 @@ use crate::dossier::Dossier;
 use crate::gfx::{self, rect, text_width};
 use crate::layout::{Anchor, Fit, Layout, PxRect};
 use crate::lots::Marker;
-use crate::orders::{Ask, Make, Order};
+use crate::orders::{self, Ask, Make, Order, TranslatedAs};
 use crate::pdfium::{AnnotInfo, Edit, LineInfo, Link, PdfError, Region, Rgb, Target};
 use crate::recovery::Orphan;
 use crate::ribbon::{self, Button, COLORS, Cell, Cmd, Kind, SIZES, Tab, Tint, Tool, WIDTHS};
@@ -119,6 +119,8 @@ pub enum Action {
     ChooseCertificate,
     /// Elegir varios archivos y el certificado con que se firmarán.
     ChooseToSign,
+    /// Elegir los formularios que se reúnen en una hoja de Excel.
+    ChooseForms,
     /// Firmar esos archivos o, si no hay ninguno, este documento.
     Sign(Box<Signing>, Vec<PathBuf>),
     /// Elegir el logo que acompañará a la firma, y firmar.
@@ -324,8 +326,8 @@ enum Prompt {
         annot: usize,
     },
     Watermark,
-    /// Muestra una traducción para copiarla.
-    Translation,
+    /// Muestra un texto obtenido del documento, para corregirlo y copiarlo.
+    Result,
 }
 
 enum Modal {
@@ -447,7 +449,9 @@ pub struct App {
     /// Lo que se buscará en cuanto se abra el documento.
     pending_search: Option<String>,
     /// Selección que se traducirá cuando terminen de bajar los idiomas.
-    pending_translation: Option<String>,
+    pending_translation: (Option<String>, TranslatedAs),
+    /// Página que se leerá al terminar la descarga; ninguna si es todo el documento.
+    pending_reading: Option<usize>,
     /// Marcador elegido en el panel.
     outline_at: Option<usize>,
     tab: Tab,
@@ -546,7 +550,8 @@ impl App {
             warned_copy: false,
             outline: Vec::new(),
             pending_search: None,
-            pending_translation: None,
+            pending_translation: (None, TranslatedAs::default()),
+            pending_reading: None,
             outline_at: None,
             tab: Tab::Home,
             tool: Tool::Select,
@@ -991,26 +996,35 @@ impl App {
                 Event::Spoken(id, result) => self.on_spoken(id, result),
                 Event::Translation(result) => {
                     self.progress = None;
-                    let selection = self.pending_translation.take();
+                    let (selection, layout) = std::mem::take(&mut self.pending_translation);
                     match result {
                         Ok((from, to)) if selection.is_some() => {
                             self.worker.translate(selection.unwrap_or_default(), from, to);
                         }
-                        Ok((from, to)) => actions.push(Action::Make(Make::Translated(from, to))),
+                        Ok((from, to)) => actions.push(Action::Make(Make::Translated(from, to, layout))),
                         Err(e) => self.warn(&e),
                     }
                 }
                 Event::Translated(result) => {
                     self.progress = None;
                     match result {
-                        Ok(text) if self.modal.is_none() => {
-                            self.open_prompt(Prompt::Translation, "Traducción", &text);
-                        }
-                        // Hay otro cuadro abierto: no se le quita de delante.
-                        Ok(text) => {
-                            actions.push(Action::Copy(text));
-                            self.tell("Traducción copiada");
-                        }
+                        Ok(text) => actions.extend(self.show_result("Traducción", text)),
+                        Err(e) => self.warn(&e),
+                    }
+                }
+                Event::Handwriting(text) => {
+                    self.progress = None;
+                    if text.is_empty() {
+                        self.warn(orders::EMPTY);
+                    } else {
+                        actions.extend(self.show_result("Letra manuscrita", text));
+                    }
+                }
+                Event::ReadingReady(result) => {
+                    self.progress = None;
+                    let page = self.pending_reading.take();
+                    match result {
+                        Ok(()) => actions.extend(self.read_handwriting(page)),
                         Err(e) => self.warn(&e),
                     }
                 }
@@ -1743,6 +1757,7 @@ impl App {
                 FormKind::Search(_) => "Buscar",
                 FormKind::Replace => "Reemplazar todo",
                 FormKind::Translate { .. } => "Traducir",
+                FormKind::Handwriting { .. } => "Leer",
                 FormKind::SignDigital { .. } => "Firmar",
                 FormKind::AutoBookmarks => "Crear",
                 FormKind::Numbering(_) => "Ir a la página",
@@ -1755,7 +1770,7 @@ impl App {
                 FormKind::Threats { .. } => "Entendido",
                 _ => "Aceptar",
             },
-            Some(Modal::Text { purpose: Prompt::Translation, .. }) => "Copiar",
+            Some(Modal::Text { purpose: Prompt::Result, .. }) => "Copiar",
             _ => "Aceptar",
         }
     }
@@ -1773,9 +1788,19 @@ impl App {
                 | FormKind::Updates(None) => Some("Cerrar"),
                 _ => Some("Cancelar"),
             },
-            Some(Modal::Text { purpose: Prompt::Translation, .. }) => Some("Cerrar"),
+            Some(Modal::Text { purpose: Prompt::Result, .. }) => Some("Cerrar"),
             _ => Some("Cancelar"),
         }
+    }
+
+    /// Enseña un texto que se puede corregir y copiar. Si ya hay un cuadro abierto, solo lo copia.
+    fn show_result(&mut self, title: &'static str, text: String) -> Option<Action> {
+        if self.modal.is_none() {
+            self.open_prompt(Prompt::Result, title, &text);
+            return None;
+        }
+        self.tell("Texto copiado");
+        Some(Action::Copy(text.replace('\n', "\r\n")))
     }
 
     fn open_signature(&mut self) {
@@ -1855,8 +1880,8 @@ impl App {
                     Prompt::Note { page, at } => {
                         self.worker.edit(Edit::Note { page, at, text, color: self.highlight });
                     }
-                    Prompt::Translation => {
-                        self.tell("Traducción copiada");
+                    Prompt::Result => {
+                        self.tell("Texto copiado");
                         action = Some(Action::Copy(text.replace('\n', "\r\n")));
                     }
                     Prompt::EditNote { page, annot } => self.worker.edit(Edit::SetNote { page, annot, text }),

@@ -210,7 +210,7 @@ impl App {
         let (mw, mh) = match &self.modal {
             Some(Modal::Form(f)) => return self.form_layout(f).all,
             Some(Modal::Text { purpose: Prompt::Watermark, .. }) => (480, HEADER + LINE + 20 + FOOTER),
-            Some(Modal::Text { purpose: Prompt::Translation, .. }) => (620, 440),
+            Some(Modal::Text { purpose: Prompt::Result, .. }) => (620, 440),
             Some(Modal::Text { .. }) => (480, 340),
             Some(Modal::Signature { saved, .. }) if !saved.is_empty() => (640, 512),
             _ => (640, 428),
@@ -314,7 +314,8 @@ impl App {
 
         let (icon, name) = match &self.modal {
             Some(Modal::Text { title, purpose: Prompt::Watermark }) => ("\u{EB42}", *title),
-            Some(Modal::Text { title, purpose: Prompt::Translation }) => ("\u{F2B7}", *title),
+            Some(Modal::Text { title: "Letra manuscrita", .. }) => ("\u{EE56}", "Letra manuscrita"),
+            Some(Modal::Text { title, purpose: Prompt::Result }) => ("\u{F2B7}", *title),
             Some(Modal::Text { title, .. }) => ("\u{E70B}", *title),
             Some(Modal::Form(form)) => (form.icon(), form.title),
             _ => ("\u{EE56}", "Dibuja tu firma"),

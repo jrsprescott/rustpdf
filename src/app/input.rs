@@ -5,6 +5,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_
 use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
 
 use super::*;
+use crate::assistant;
 use crate::dossier::Bookmark;
 use crate::gfx::contains;
 use crate::languages::{self, LANGUAGES};
@@ -212,6 +213,8 @@ impl App {
                         | Cmd::Review
                         | Cmd::Comments
                         | Cmd::Translate
+                        | Cmd::Handwriting
+                        | Cmd::FormData
                         | Cmd::SignDigital
                         | Cmd::SignMany
                         | Cmd::AutoBookmarks
@@ -260,6 +263,8 @@ impl App {
             Cmd::Review => self.worker.order(Order::Review),
             Cmd::Comments => self.worker.order(Order::Comments),
             Cmd::Translate => self.ask_translation(),
+            Cmd::Handwriting => self.open_form(FormKind::Handwriting { missing: assistant::reading_size() }),
+            Cmd::FormData => return Some(Action::ChooseForms),
             Cmd::SignDigital if self.has_password => {
                 self.warn("Quita antes la contraseña con «Quitar contraseña»: cifrar el archivo rompería la firma");
             }

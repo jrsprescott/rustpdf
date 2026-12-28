@@ -144,9 +144,12 @@ impl Translator {
                         if s.chars().filter(|c| c.is_alphabetic()).count() < 2 {
                             return Piece::Kept(s.to_owned());
                         }
+                        // La viñeta o el guion inicial confunden al modelo.
+                        let (mark, s) = s.split_at(s.find(char::is_alphanumeric).unwrap_or(0));
                         let (text, is_loud) = quieter(s);
                         pieces.push(text);
-                        Piece::Translated { at: pieces.len() - 1, is_loud }
+                        let starts_big = s.starts_with(char::is_uppercase);
+                        Piece::Translated { at: pieces.len() - 1, is_loud, mark: mark.to_owned(), starts_big }
                     })
                     .collect()
             })
@@ -167,8 +170,15 @@ impl Translator {
         let join = |parts: Vec<Piece>| {
             let parts = parts.into_iter().map(|p| match p {
                 Piece::Kept(text) => text,
-                Piece::Translated { at, is_loud: true } => pieces[at].to_uppercase(),
-                Piece::Translated { at, .. } => pieces[at].clone(),
+                Piece::Translated { at, is_loud: true, mark, .. } => mark + &readable(&pieces[at]).to_uppercase(),
+                Piece::Translated { at, mark, starts_big, .. } => {
+                    let text = readable(&pieces[at]);
+                    let mut letters = text.chars();
+                    match letters.next().filter(|_| starts_big) {
+                        Some(first) => mark + &first.to_uppercase().to_string() + letters.as_str(),
+                        None => mark + &text,
+                    }
+                }
             });
             parts.collect::<Vec<_>>().join(" ")
         };
@@ -182,7 +192,30 @@ enum Piece {
     Translated {
         at: usize,
         is_loud: bool,
+        /// Signos que van delante, como «• » o «¿».
+        mark: String,
+        starts_big: bool,
     },
+}
+
+/// Los signos que el modelo no conoce salen como sus bytes, «<0xC2><0xB7>»: los vuelve a juntar.
+fn readable(text: &str) -> String {
+    if !text.contains("<0x") {
+        return text.to_owned();
+    }
+    let (mut out, mut rest) = (Vec::with_capacity(text.len()), text);
+    while !rest.is_empty() {
+        let byte = rest.strip_prefix("<0x").and_then(|r| r.split_at_checked(3)).filter(|(b, _)| b.ends_with('>'));
+        if let Some((value, after)) = byte.and_then(|(b, after)| Some((u8::from_str_radix(&b[..2], 16).ok()?, after))) {
+            out.push(value);
+            rest = after;
+        } else {
+            let next = rest.chars().next().map_or(1, char::len_utf8);
+            out.extend_from_slice(&rest.as_bytes()[..next]);
+            rest = &rest[next..];
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Parte un párrafo en frases que el modelo puede leer enteras.
@@ -384,6 +417,12 @@ mod tests {
         let long = format!("{}, y sigue", "palabra ".repeat(60).trim_end());
         assert_eq!(sentences(&long).len(), 2);
         assert!(sentences("  ").is_empty());
+    }
+
+    #[test]
+    fn unknown_signs_come_back_whole() {
+        assert_eq!(readable("<0xC2><0xB7> Año <0x"), "· Año <0x");
+        assert_eq!(readable("a <0xZZ> b"), "a <0xZZ> b");
     }
 
     #[test]

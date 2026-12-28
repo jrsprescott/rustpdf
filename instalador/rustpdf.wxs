@@ -8,8 +8,8 @@
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <Condition Message="RustPDF necesita Windows 10 o posterior de 64 bits."><![CDATA[Installed OR (VersionNT64 >= 603)]]></Condition>
 
-    <Icon Id="rustpdf.exe" SourceFile="$(var.Raiz)\recursos\rustpdf.ico" />
-    <Property Id="ARPPRODUCTICON" Value="rustpdf.exe" />
+    <Icon Id="rustpdf.ico" SourceFile="$(var.Raiz)\recursos\rustpdf.ico" />
+    <Property Id="ARPPRODUCTICON" Value="rustpdf.ico" />
 
     <!-- Con ACTUALIZAR=0 el programa no busca versiones nuevas. Se recuerda al instalar las siguientes. -->
     <Property Id="ACTUALIZAR" Secure="yes" />
@@ -18,13 +18,19 @@
     </Property>
     <SetProperty Id="ACTUALIZAR" Value="[ACTUALIZAR_ANTES]" After="AppSearch" Sequence="first"><![CDATA[ACTUALIZAR_ANTES AND NOT ACTUALIZAR]]></SetProperty>
 
+    <!-- Con ESCRITORIO=0 no se crea el icono del escritorio. También se recuerda. -->
+    <Property Id="ESCRITORIO" Secure="yes" />
+    <Property Id="ESCRITORIO_ANTES" Secure="yes">
+      <RegistrySearch Id="EscritorioAntes" Root="HKLM" Key="SOFTWARE\RustPDF" Name="Escritorio" Type="raw" Win64="yes" />
+    </Property>
+    <SetProperty Id="ESCRITORIO" Value="[ESCRITORIO_ANTES]" After="AppSearch" Sequence="first"><![CDATA[ESCRITORIO_ANTES AND NOT ESCRITORIO]]></SetProperty>
+
     <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="DesktopFolder" />
       <Directory Id="ProgramFiles64Folder">
         <Directory Id="Carpeta" Name="RustPDF">
           <Component Id="Programa" Guid="*" Win64="yes">
-            <File Id="Exe" Source="$(var.Dist)\rustpdf.exe" KeyPath="yes">
-              <Shortcut Id="MenuInicio" Directory="ProgramMenuFolder" Name="RustPDF" Icon="rustpdf.exe" Advertise="yes" />
-            </File>
+            <File Id="Exe" Source="$(var.Dist)\rustpdf.exe" KeyPath="yes" />
             <!-- Se ofrece como lector de PDF; Windows deja que el usuario o una directiva elija el predeterminado. -->
             <RegistryKey Root="HKLM" Key="SOFTWARE\Classes\RustPDF.Documento">
               <RegistryValue Type="string" Value="Documento PDF" />
@@ -38,7 +44,25 @@
               <RegistryValue Key="FileAssociations" Name=".pdf" Type="string" Value="RustPDF.Documento" />
             </RegistryKey>
             <RegistryValue Root="HKLM" Key="SOFTWARE\RustPDF" Name="Actualizar" Type="string" Value="[ACTUALIZAR]" />
+            <RegistryValue Root="HKLM" Key="SOFTWARE\RustPDF" Name="Escritorio" Type="string" Value="[ESCRITORIO]" />
             <RegistryValue Root="HKLM" Key="SOFTWARE\RegisteredApplications" Name="RustPDF" Type="string" Value="SOFTWARE\RustPDF\Capabilities" />
+          </Component>
+          <!-- El acceso directo va al programa y toma su icono: uno «anunciado» lo guardaría en una carpeta que cambia con
+               cada versión, y la barra de tareas se quedaría sin él al actualizar. La identidad es la de `main.rs`. -->
+          <Component Id="Acceso" Guid="*" Win64="yes">
+            <Shortcut Id="MenuInicio" Directory="ProgramMenuFolder" Name="RustPDF" Target="[Carpeta]rustpdf.exe"
+                      WorkingDirectory="Carpeta" Description="Lector y editor de PDF">
+              <ShortcutProperty Key="System.AppUserModel.ID" Value="RustPDF.RustPDF" />
+            </Shortcut>
+            <RegistryValue Root="HKCU" Key="SOFTWARE\RustPDF" Name="AccesoDirecto" Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+          <Component Id="Escritorio" Guid="*" Win64="yes">
+            <Condition><![CDATA[ESCRITORIO <> "0"]]></Condition>
+            <Shortcut Id="IconoEscritorio" Directory="DesktopFolder" Name="RustPDF" Target="[Carpeta]rustpdf.exe"
+                      WorkingDirectory="Carpeta" Description="Lector y editor de PDF">
+              <ShortcutProperty Key="System.AppUserModel.ID" Value="RustPDF.RustPDF" />
+            </Shortcut>
+            <RegistryValue Root="HKCU" Key="SOFTWARE\RustPDF" Name="IconoEscritorio" Type="integer" Value="1" KeyPath="yes" />
           </Component>
           <!-- Vista previa del Explorador. Windows la ejecuta en prevhost.exe, aparte y con pocos permisos.
                Va en el tipo de documento de RustPDF: solo actúa si es el programa predeterminado para PDF. -->
@@ -95,6 +119,8 @@
 
     <Feature Id="Todo" Level="1">
       <ComponentRef Id="Programa" />
+      <ComponentRef Id="Acceso" />
+      <ComponentRef Id="Escritorio" />
       <ComponentRef Id="Vista" />
       <ComponentRef Id="Pdfium" />
       <ComponentRef Id="Licencias" />

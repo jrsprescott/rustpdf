@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::archive;
-use crate::assistant::Question;
+use crate::assistant::{self, Question};
 use crate::audit;
 use crate::batch::{Tools, load};
 use crate::cleanup::{self, Clean};
@@ -16,14 +16,19 @@ use crate::crypt;
 use crate::details::{self, Details, Hidden, Properties};
 use crate::dossier::{self, Bookmark};
 use crate::headings;
+use crate::i18n::tr;
 use crate::links;
 use crate::lots::{self, Marker};
 use crate::numbering::{self, Report};
 use crate::pdfium::background_turn;
+use crate::relayout;
 use crate::resize::{self, Resize};
 use crate::sign::{self, Signing};
 use crate::threats::{self, Threat};
 use crate::translate;
+
+/// Respuesta cuando no hay letra que leer.
+pub const EMPTY: &str = "No hay nada escrito en esas páginas.";
 
 /// Archivo nuevo que se crea a partir del documento.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,10 +42,23 @@ pub enum Make {
     Audit(String),
     /// Lista de comentarios como hoja de cálculo.
     Comments,
-    /// Documento de Word en otro idioma: del primero al segundo.
-    Translated(&'static str, &'static str),
+    /// El documento en otro idioma: del primero al segundo.
+    Translated(&'static str, &'static str, TranslatedAs),
+    /// Texto de lo escrito a mano.
+    Handwriting,
     /// Copia con firma digital.
     Signed(Box<Signing>),
+}
+
+/// Cómo se entrega una traducción.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TranslatedAs {
+    /// PDF con el mismo diseño.
+    #[default]
+    SameLook,
+    /// PDF con cada página seguida de su traducción.
+    Both,
+    Word,
 }
 
 /// Cuadro que necesita conocer los datos del documento.
@@ -85,6 +103,8 @@ pub enum Order {
     Review,
     /// Quitar lo que encuentra [`Self::Review`].
     Disarm,
+    /// Leer lo escrito a mano en una página.
+    Read(usize),
     /// Pregunta para el asistente. La respuesta llega por partes, así que la atiende quien lanza el encargo.
     Consult(Question),
 }
@@ -110,6 +130,8 @@ pub enum Outcome {
     Threats(Vec<Threat>),
     Comments(Vec<Comment>),
     Numbering(Report),
+    /// Lo que está escrito a mano en una página.
+    Text(String),
 }
 
 /// Vuelve a cifrar un archivo nuevo si el original tenía contraseña.
@@ -167,6 +189,8 @@ pub fn run(tools: &Tools<'_>, copy: Copy, order: Order) -> Result<Outcome, Strin
             threats::scan(&copy.data).map(Outcome::Threats)
         }
         Order::Disarm => threats::remove(&copy.data).map(replaced("Contenido peligroso quitado")),
+        Order::Read(page) => assistant::read_handwriting(tools, copy.data, Some(page))
+            .map(|found| Outcome::Text(found.into_iter().map(|p| p.1).collect())),
         Order::Consult(_) => Err("El encargo no empezó.".into()),
         Order::Make(kind, output) => make(tools, copy, &kind, &output).map(Outcome::Finished),
     }
@@ -206,9 +230,31 @@ fn make(tools: &Tools<'_>, copy: Copy, kind: &Make, output: &Path) -> Result<Fin
             let message = format!("Comentarios guardados: {}", found.len());
             return Ok(Finished { message, path: output.to_owned() });
         }
-        Make::Translated(from, to) => {
-            write_file(output, &translate::document(tools, data, from, to)?)?;
-            let message = "Traducción creada. Revísala antes de usarla".to_owned();
+        Make::Translated(from, to, layout) => {
+            const DONE: &str = "Traducción creada. Revísala antes de usarla";
+            if *layout == TranslatedAs::Word {
+                write_file(output, &translate::document(tools, data, from, to)?)?;
+                return Ok(Finished { message: DONE.to_owned(), path: output.to_owned() });
+            }
+            let (data, has_rest) =
+                relayout::document(tools, data, (from, to), *layout == TranslatedAs::Both, is_signed)?;
+            let rest = "Traducción creada, con algún texto girado o agrupado sin traducir. Revísala antes de usarla";
+            (data, if has_rest { rest } else { DONE }.to_owned())
+        }
+        Make::Handwriting => {
+            let found = assistant::read_handwriting(tools, data, None)?;
+            if found.is_empty() {
+                // Sin archivo que abrir: no se creó ninguno.
+                return Ok(Finished { message: EMPTY.to_owned(), path: PathBuf::new() });
+            }
+            // Con esta marca, los programas antiguos de Windows reconocen las tildes.
+            let mut text = String::from("\u{FEFF}");
+            for (page, content) in &found {
+                let title = format!("Página {page}");
+                text.push_str(&format!("{}\r\n\r\n{}\r\n\r\n", tr(&title), content.replace('\n', "\r\n")));
+            }
+            write_file(output, text.as_bytes())?;
+            let message = "Transcripción guardada. Revísala antes de usarla".to_owned();
             return Ok(Finished { message, path: output.to_owned() });
         }
         Make::Signed(_) if password.is_some() => {

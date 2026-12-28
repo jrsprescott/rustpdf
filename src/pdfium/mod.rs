@@ -7,7 +7,7 @@ mod edit;
 
 pub use edit::{
     Align, AnnotInfo, Band, Edit, Family, Folio, Image, LineInfo, Markup, OcrWord, Place, Rgb, Shape, Target, TextSpan,
-    TextStyle,
+    TextStyle, Written,
 };
 
 use std::cell::RefCell;
@@ -281,6 +281,7 @@ pdfium_api! {
     text_new: FPDFPageObj_CreateTextObj(Handle, Handle, f32) -> Handle;
     text_set: FPDFText_SetText(Handle, *const u16) -> c_int;
     text_render_mode: FPDFTextObj_SetTextRenderMode(Handle, c_int) -> c_int;
+    text_get_render_mode: FPDFTextObj_GetTextRenderMode(Handle) -> c_int;
     text_size: FPDFTextObj_GetFontSize(Handle, *mut f32) -> c_int;
     text_font: FPDFTextObj_GetFont(Handle) -> Handle;
     text_object: FPDFText_GetTextObject(Handle, c_int) -> Handle;

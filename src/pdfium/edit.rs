@@ -326,6 +326,18 @@ pub struct TextSpan {
     pub font: String,
 }
 
+/// Texto que ocupa el sitio de otro, ya repartido en renglones.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Written {
+    /// Zona del texto original, que se quita.
+    pub area: Rect,
+    /// Dónde empieza cada renglón, de 0 a 1, y lo que dice.
+    pub lines: Vec<(f32, String)>,
+    /// Distancia entre renglones, en puntos.
+    pub leading: f32,
+    pub style: TextStyle,
+}
+
 /// Palabra reconocida por el OCR.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OcrWord {
@@ -1404,6 +1416,116 @@ impl Document {
         Ok(())
     }
 
+    /// El texto de la página es la capa invisible de un escaneo.
+    pub fn has_hidden_text(&self, index: usize) -> Result<bool, PdfError> {
+        let page = self.edit_page(index)?;
+        let (mut hidden, mut seen) = (0, 0);
+        for i in 0..page.object_count() {
+            let object = page.object(i)?;
+            if page.object_type(object) == OBJECT_TEXT {
+                seen += 1;
+                // SAFETY: objeto de texto de la página abierta.
+                hidden += usize::from(unsafe { (self.0.api.text_get_render_mode)(object) } == INVISIBLE_TEXT);
+            }
+        }
+        Ok(hidden * 2 > seen)
+    }
+
+    /// Cambia textos de una página por otros en el mismo sitio. En un escaneo, `covers` trae el color con que se tapa
+    /// cada original. Devuelve cuántos no se pudieron cambiar, como los girados o los que están dentro de un bloque.
+    ///
+    /// # Errors
+    ///
+    /// Si la página no se puede leer o no se puede escribir en ella.
+    pub fn rewrite(&self, index: usize, new: &[Written], covers: &[Rgb]) -> Result<usize, PdfError> {
+        /// Coseno mínimo entre el texto y la horizontal de la página.
+        const STRAIGHT: f64 = 0.99;
+        let text = self.text(index)?;
+        let page = self.edit_page(index)?;
+        let f = page.frame()?;
+        let own: Vec<Handle> = (0..page.object_count()).map(|i| page.object(i)).collect::<Result<_, _>>()?;
+        // Objetos de cada texto y altura de su primer renglón, en puntos desde arriba.
+        let mut old: Vec<(Vec<Handle>, Option<f64>)> = vec![(Vec::new(), None); new.len()];
+        let mut is_stuck = vec![false; new.len()];
+        // Un objeto con letras fuera de los textos que cambian no se puede quitar.
+        let mut shared: Vec<Handle> = Vec::new();
+        {
+            let chars = page.text()?;
+            for (i, c) in text.chars.iter().enumerate().filter(|(_, c)| !c.rect.is_empty()) {
+                let object = chars.object(i);
+                if object.is_null() {
+                    continue;
+                }
+                let (x, y) = ((c.rect.x0 + c.rect.x1) / 2.0, (c.rect.y0 + c.rect.y1) / 2.0);
+                let Some(at) = new.iter().position(|w| w.area.contains(x, y)) else {
+                    if !shared.contains(&object) {
+                        shared.push(object);
+                    }
+                    continue;
+                };
+                if old[at].0.contains(&object) {
+                    continue;
+                }
+                let mut m = [1.0f32, 0.0, 0.0, 1.0, 0.0, 0.0];
+                // SAFETY: objeto de la página abierta y matriz local.
+                unsafe { (self.0.api.object_matrix)(object, &mut m) };
+                let m = m.map(f64::from);
+                let along = (m[0] * f.right.0 + m[1] * f.right.1) / m[0].hypot(m[1]).max(1e-9);
+                is_stuck[at] |= along < STRAIGHT || !own.contains(&object);
+                let base = (m[4] - f.origin.0) * f.down.0 + (m[5] - f.origin.1) * f.down.1;
+                old[at].0.push(object);
+                old[at].1 = Some(old[at].1.map_or(base, |b: f64| b.min(base)));
+            }
+        }
+        for i in 0..new.len() {
+            is_stuck[i] |= old[i].1.is_none() || old[i].0.iter().any(|o| shared.contains(o));
+        }
+        // Un objeto que comparten dos textos solo se quita si se cambian los dos.
+        loop {
+            let held: Vec<Handle> = (0..new.len()).filter(|&i| is_stuck[i]).flat_map(|i| old[i].0.clone()).collect();
+            let more: Vec<usize> =
+                (0..new.len()).filter(|&i| !is_stuck[i] && old[i].0.iter().any(|o| held.contains(o))).collect();
+            if more.is_empty() {
+                break;
+            }
+            more.into_iter().for_each(|i| is_stuck[i] = true);
+        }
+        let mut removed: Vec<Handle> = Vec::new();
+        for (i, w) in new.iter().enumerate().filter(|(i, _)| !is_stuck[*i]) {
+            for &o in &old[i].0 {
+                if !removed.contains(&o) {
+                    page.remove_object(o)?;
+                    removed.push(o);
+                }
+            }
+            if let Some(&color) = covers.get(i) {
+                // Un poco más grande que las letras: así no asoman sus bordes.
+                let (dx, dy) = (1.5 / f.size.0 as f32, 1.5 / f.size.1 as f32);
+                let a = w.area;
+                let area = Rect { x0: a.x0 - dx, y0: a.y0 - dy, x1: a.x1 + dx, y1: a.y1 + dy };
+                page.cover(&f.rect(area), color)?;
+            }
+        }
+        for (i, w) in new.iter().enumerate().filter(|(i, _)| !is_stuck[*i]) {
+            let all: String = w.lines.iter().map(|l| l.1.as_str()).collect();
+            let font = self.load_font(&w.style, &all, None)?;
+            let first = old[i].1.unwrap_or_default();
+            // Sobre un fondo oscuro, como el de un título, la letra va en blanco.
+            let ink = covers.get(i).map_or(w.style.color, |c| {
+                let light = u32::from(c.0) * 3 + u32::from(c.1) * 6 + u32::from(c.2);
+                if light < 1280 { Rgb(255, 255, 255) } else { Rgb(0, 0, 0) }
+            });
+            for (n, (x, line)) in w.lines.iter().enumerate() {
+                let object = self.text_object(font.handle, w.style.size, line)?;
+                page.fill(object, ink, 255);
+                let y = first + f64::from(w.leading) * n as f64;
+                page.place(object, f.upright(f64::from(*x) * f.size.0, y, 1.0, 1.0))?;
+            }
+        }
+        page.generate()?;
+        Ok(is_stuck.iter().filter(|s| **s).count())
+    }
+
     /// Añade el texto reconocido como capa invisible: se puede buscar y copiar.
     pub fn add_ocr(&self, index: usize, words: &[OcrWord]) -> Result<(), PdfError> {
         let style = TextStyle { family: Family::Sans, bold: false, italic: false, size: 10.0, color: Rgb(0, 0, 0) };
@@ -1657,6 +1779,21 @@ impl OpenPage<'_> {
         } else {
             Err(failed("No se pudo actualizar la página."))
         }
+    }
+
+    /// Tapa una zona con un color liso.
+    fn cover(&self, r: &RectF, color: Rgb) -> Result<(), PdfError> {
+        const FILLED: c_int = 1;
+        let api = &self.doc.0.api;
+        // SAFETY: crea un objeto suelto, que se entrega a la página en `place`.
+        let object = unsafe { (api.rect_new)(r.left, r.bottom, r.right - r.left, r.top - r.bottom) };
+        if object.is_null() {
+            return Err(failed("No se pudo tapar el texto original."));
+        }
+        // SAFETY: objeto recién creado.
+        unsafe { (api.path_mode)(object, FILLED, 0) };
+        self.fill(object, color, 255);
+        self.place(object, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0])
     }
 
     /// Crea un objeto de imagen suelto que ocupa el cuadrado unidad.

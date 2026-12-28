@@ -102,6 +102,10 @@ pub enum Cmd {
     /// Escala de las medidas.
     Scale,
     Translate,
+    /// Leer lo escrito a mano.
+    Handwriting,
+    /// Datos de varios formularios a una hoja de Excel.
+    FormData,
     /// Firmar una copia con un certificado.
     SignDigital,
     /// Firmar varios archivos seguidos.
@@ -179,6 +183,7 @@ impl Cmd {
                 | Self::Watch
                 | Self::Batch
                 | Self::SignMany
+                | Self::FormData
                 | Self::Functions
                 | Self::OcrLanguages
                 | Self::Language
@@ -461,17 +466,18 @@ static CONVERT: [Cell; 18] = [
     glyph(Cmd::FromImages, "\u{E8B9}", "JPG a PDF", "Unir imágenes en un PDF"),
     Cell::Separator,
     glyph(Cmd::Scan, "\u{E8FE}", "Escanear", "Digitalizar hojas a un PDF"),
+    glyph(Cmd::FormData, "\u{E9F9}", "Formularios", "Reunir en una hoja de Excel lo escrito en varios formularios PDF"),
     glyph(Cmd::Batch, "\u{E8B7}", "Por lotes", "Aplicar una tarea a todos los archivos de una carpeta"),
     Cell::Separator,
     glyph(Cmd::Merge, "\u{EA3C}", "Fusionar PDF", "Unir varios archivos en un PDF"),
     glyph(Cmd::Compress, "\u{E73F}", "Comprimir", "Crear una copia que ocupe menos"),
-    glyph(Cmd::Ocr, "\u{E8C1}", "Reconocer texto", "Permite buscar y copiar en documentos escaneados"),
 ];
 
-static SCANS: [Cell; 9] = [
+static SCANS: [Cell; 10] = [
     glyph(Cmd::Scan, "\u{E8FE}", "Escanear", "Digitalizar hojas a un PDF"),
     glyph(Cmd::CleanScan, "\u{E771}", "Limpiar", "Quitar hojas en blanco, enderezar e intercalar caras"),
     glyph(Cmd::Ocr, "\u{E8C1}", "Reconocer texto", "Permite buscar y copiar en documentos escaneados"),
+    glyph(Cmd::Handwriting, "\u{EE56}", "Letra manuscrita", "Pasar a texto lo escrito a mano, sin enviarlo a Internet"),
     glyph(Cmd::OcrLanguages, "\u{F2B7}", "Idiomas", "Elegir o descargar los idiomas que se reconocen"),
     Cell::Separator,
     glyph(Cmd::SplitLot, "\u{E8C6}", "Separar por QR", "Repartir un lote escaneado en archivos"),
@@ -564,7 +570,8 @@ pub fn cells(tab: Tab) -> &'static [Cell] {
 /// Botones de la pantalla inicial.
 pub fn cards() -> impl Iterator<Item = &'static Button> {
     CONVERT.iter().filter_map(|c| match c {
-        Cell::Button(b) if b.cmd.works_empty() => Some(b),
+        // Reunir formularios no crea un PDF.
+        Cell::Button(b) if b.cmd.works_empty() && b.cmd != Cmd::FormData => Some(b),
         _ => None,
     })
 }

@@ -126,7 +126,7 @@ pub fn decode_image(data: &[u8]) -> Result<Image, image::ImageError> {
     Ok(Image::Pixels { data: pixels.into_raw(), width, height })
 }
 
-fn render(doc: &Document, page: usize, dpi: f64) -> Result<Image, String> {
+pub fn render(doc: &Document, page: usize, dpi: f64) -> Result<Image, String> {
     let region = doc.region_at(page, dpi).map_err(|e| e.to_string())?;
     let pixels = doc.render(region, Purpose::Print).map_err(|e| e.to_string())?;
     let data = pixels.iter().flat_map(|p| (p | 0xFF00_0000).to_le_bytes()).collect();

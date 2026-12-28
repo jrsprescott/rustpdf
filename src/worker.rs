@@ -134,6 +134,10 @@ pub enum Event {
     Translation(Result<(&'static str, &'static str), String>),
     /// Traducción de un texto suelto.
     Translated(Result<String, String>),
+    /// Lo que está escrito a mano en una página.
+    Handwriting(String),
+    /// Terminó la descarga para leer letra manuscrita.
+    ReadingReady(Result<(), String>),
     /// Terminó un cambio pedido, saliera bien o mal.
     Settled,
     /// Tamaño aproximado con cada nivel de compresión.
@@ -467,6 +471,19 @@ impl Worker {
             let report = in_megabytes(tools, "Descargando idiomas (MB)");
             Event::Languages(crate::languages::install(&codes, &report).map(|()| codes))
         });
+    }
+
+    /// Descarga lo que falte para leer letra manuscrita.
+    pub fn install_reading(&self) {
+        self.aside_with(move |tools| {
+            let report = in_megabytes(tools, "Descargando el lector de letra manuscrita (MB)");
+            Event::ReadingReady(crate::assistant::download_reading(&report))
+        });
+    }
+
+    /// Reúne en una hoja de Excel lo escrito en varios formularios.
+    pub fn form_data(&self, files: Vec<PathBuf>, output: PathBuf) {
+        self.aside(move |tools| crate::forms::to_excel(tools, &files, &output));
     }
 
     /// Descarga lo que falte para traducir de un idioma a otro.
@@ -1331,6 +1348,7 @@ fn start_order(
             Ok(Outcome::Details(ask, details)) => Some(Event::Details(ask, details)),
             Ok(Outcome::Threats(found)) => Some(Event::Threats(found, true)),
             Ok(Outcome::Comments(found)) => Some(Event::Comments(found)),
+            Ok(Outcome::Text(text)) => Some(Event::Handwriting(text)),
             Ok(Outcome::Numbering(report)) => Some(Event::Numbering(report)),
             Ok(Outcome::Estimates(sizes)) => Some(Event::Estimates(Ok(sizes))),
             Err(e) if is_estimate => Some(Event::Estimates(Err(e))),

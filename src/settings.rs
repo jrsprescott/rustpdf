@@ -36,6 +36,8 @@ pub struct Settings {
     pub questions: Option<Vec<String>>,
     /// Última versión nueva que ya se anunció con un cuadro.
     pub announced: String,
+    /// Versión que se abrió la última vez.
+    pub version: String,
 }
 
 impl Default for Settings {
@@ -51,6 +53,7 @@ impl Default for Settings {
             scale: None,
             questions: None,
             announced: String::new(),
+            version: String::new(),
         }
     }
 }
@@ -109,6 +112,7 @@ impl Settings {
                     }
                 }
                 "anunciada" => s.announced = value.to_owned(),
+                "version" => s.version = value.to_owned(),
                 "medida" => {
                     s.scale = value.split_once('|').and_then(|(ratio, unit)| {
                         let unit = UNITS.iter().position(|u| u.0 == unit)?;
@@ -137,7 +141,7 @@ impl Settings {
         let language = i18n::LANGUAGES[self.language.min(i18n::LANGUAGES.len() - 1)].0;
         out.push_str(&format!("idioma={language}\nocr={}\n", self.ocr.join("+")));
         let checks = if self.checks_updates { "si" } else { "no" };
-        out.push_str(&format!("actualizaciones={checks}\nanunciada={}\n", self.announced));
+        out.push_str(&format!("actualizaciones={checks}\nanunciada={}\nversion={}\n", self.announced, self.version));
         if let Some(scale) = self.scale {
             out.push_str(&format!("medida={}|{}\n", scale.ratio, UNITS[scale.unit.min(UNITS.len() - 1)].0));
         }
@@ -187,7 +191,7 @@ mod tests {
     fn round_trips_and_limits_recent_files() {
         let mut s = Settings { is_dark: true, shows_side: false, language: 1, ..Settings::default() };
         s.ocr = vec!["spa".into(), "que".into()];
-        (s.checks_updates, s.announced) = (false, "1.5.0".into());
+        (s.checks_updates, s.announced, s.version) = (false, "1.5.0".into(), "1.4.0".into());
         s.seal = Some(Draft { office: "Mesa de Partes = Ñ".into(), number: "0099".into(), ..Draft::default() });
         for i in 0..20 {
             s.remember(Path::new(&format!("C:\\año | {i}.pdf")), i);

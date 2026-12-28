@@ -19,6 +19,7 @@ mod download;
 mod emblem;
 mod finder;
 mod fonts;
+mod forms;
 mod gfx;
 mod headings;
 mod i18n;
@@ -37,6 +38,7 @@ mod pdfium;
 mod print;
 mod raster;
 mod recovery;
+mod relayout;
 mod repair;
 mod resize;
 mod ribbon;
@@ -98,8 +100,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::Shell::{
     BIF_NEWDIALOGSTYLE, BIF_NONEWFOLDERBUTTON, BIF_RETURNONLYFSDIRS, BROWSEINFOW, DefSubclassProc, DragAcceptFiles,
-    DragFinish, DragQueryFileW, GPFIDL_DEFAULT, HDROP, SHBrowseForFolderW, SHGetPathFromIDListEx, SetWindowSubclass,
-    ShellExecuteW,
+    DragFinish, DragQueryFileW, GPFIDL_DEFAULT, HDROP, SHBrowseForFolderW, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
+    SHChangeNotify, SHGetPathFromIDListEx, SetCurrentProcessExplicitAppUserModelID, SetWindowSubclass, ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CS_DBLCLKS, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
@@ -272,6 +274,8 @@ fn main() {
         // Lo usan el selector de carpetas, los lectores de pantalla y la apertura de programas.
         CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED as u32);
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        // Identidad en la barra de tareas; el acceso directo del instalador lleva la misma.
+        SetCurrentProcessExplicitAppUserModelID(wide("RustPDF.RustPDF").as_ptr());
         let instance = GetModuleHandleW(ptr::null());
         let class = wide("RustPDF");
         let info = WNDCLASSEXW {
@@ -331,7 +335,13 @@ fn main() {
             ask: edit(ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN),
         };
         SetWindowSubclass(controls.search, Some(search_proc), 1, 0);
-        let settings = Settings::load();
+        let mut settings = Settings::load();
+        if settings.version != env!("CARGO_PKG_VERSION") {
+            settings.version = env!("CARGO_PKG_VERSION").into();
+            settings.save();
+            // El Explorador recuerda los iconos de la versión anterior: se le pide que los vuelva a leer.
+            SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, ptr::null(), ptr::null());
+        }
         i18n::set(settings.language);
         if let Err(e) = languages::activate(&settings.ocr) {
             log::error("idiomas", &e);
@@ -806,6 +816,13 @@ fn run(hwnd: HWND, action: Action) {
                 Err(e) => show_error(hwnd, &e),
             }
         }
+        Action::ChooseForms => {
+            let files = choose_files(hwnd, PDF, true);
+            let Some(first) = files.first() else { return };
+            let filter = ("Libro de Excel", "*.xlsx");
+            let Some(output) = choose_output_for(hwnd, filter, "xlsx", " datos", Some(first)) else { return };
+            with(|a| a.worker.form_data(files, output));
+        }
         Action::Sign(signing, files) if files.is_empty() => make(hwnd, orders::Make::Signed(signing)),
         Action::Sign(signing, files) => {
             with(|a| a.worker.sign_all(files, signing));
@@ -1169,7 +1186,7 @@ fn export(hwnd: HWND, kind: Export) {
 
 /// Crea un archivo nuevo a partir del documento abierto.
 fn make(hwnd: HWND, kind: orders::Make) {
-    use orders::{Make, Order};
+    use orders::{Make, Order, TranslatedAs};
     if !accepts_marks(hwnd) {
         return;
     }
@@ -1178,6 +1195,8 @@ fn make(hwnd: HWND, kind: orders::Make) {
         Make::PerSheet(_) => (PDF, "pdf", " varias por hoja"),
         Make::Archive => (PDF, "pdf", " PDFA"),
         Make::Comments => (("Hoja de cálculo", "*.csv"), "csv", " comentarios"),
+        Make::Translated(.., TranslatedAs::SameLook | TranslatedAs::Both) => (PDF, "pdf", " traducido"),
+        Make::Handwriting => (("Archivo de texto", "*.txt"), "txt", " transcripción"),
         Make::Translated(..) => (("Documento de Word", "*.docx"), "docx", " traducido"),
         Make::Signed(_) => (PDF, "pdf", " firmado"),
         Make::Audit(_) => (("Página web", "*.html"), "html", " accesibilidad"),

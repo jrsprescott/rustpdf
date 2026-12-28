@@ -17,7 +17,7 @@ use crate::links;
 use crate::lots::MAX_SHEETS;
 use crate::measure::{self, Scale, UNITS};
 use crate::numbering::Report;
-use crate::orders::saved;
+use crate::orders::{TranslatedAs, saved};
 use crate::pdfium::{Align as BandAlign, Band, Folio, LinkTarget, Place};
 use crate::resize::Resize;
 use crate::seals::{self, Draft};
@@ -79,6 +79,10 @@ pub(super) enum FormKind {
     Translate {
         missing: Vec<u64>,
         selection: Option<String>,
+    },
+    /// Bytes que falta descargar para leer letra manuscrita.
+    Handwriting {
+        missing: u64,
     },
     /// Firmar esos archivos o, si no hay ninguno, el documento abierto.
     SignDigital {
@@ -206,6 +210,11 @@ impl Form {
                     }
                 }
             }
+            (None, FormKind::Handwriting { missing }) if *missing > 0 => {
+                let first =
+                    format!("La primera vez se descargarán {}. Después no necesita Internet.", megabytes(*missing));
+                format!("{} {}", i18n::tr(&first), i18n::tr(self.note))
+            }
             (None, FormKind::SignDigital { certificate, files }) => {
                 let who = match files.len() {
                     0 => format!("Firmarás como «{}».", certificate.name()),
@@ -260,6 +269,7 @@ impl Form {
             FormKind::Link { .. } => "\u{E71B}",
             FormKind::Scale => "\u{E799}",
             FormKind::Translate { .. } => "\u{F2B7}",
+            FormKind::Handwriting { .. } => "\u{EE56}",
             FormKind::SignDigital { .. } => "\u{EB95}",
             FormKind::AutoBookmarks => "\u{E8FD}",
             FormKind::Numbering(_) => "\u{E9D9}",
@@ -283,6 +293,13 @@ impl Form {
         matches!(self.kind, FormKind::Seal)
     }
 }
+
+/// Formas de guardar una traducción.
+const LAYOUTS: [(TranslatedAs, &str); 3] = [
+    (TranslatedAs::SameLook, "PDF con el mismo diseño"),
+    (TranslatedAs::Both, "PDF con el original y la traducción"),
+    (TranslatedAs::Word, "Documento de Word"),
+];
 
 /// Resultados que caben en el cuadro.
 const MAX_FOUND: usize = 10;
@@ -629,22 +646,31 @@ impl App {
                     vec![Row { chosen: from, ..row("Del", &names) }, Row { chosen: to, ..row("Al", &names) }];
                 if selection.is_some() {
                     rows.push(row("Qué traducir", &["La selección", "Todo el documento"]));
+                    rows.push(row("Guardar el documento en", &LAYOUTS.map(|l| l.1)));
                     (
                         "Traducir",
-                        "La selección se muestra aquí; el documento entero se guarda en Word. Es automática: revísala. \
+                        "La selección se muestra aquí; el documento entero se guarda aparte. Es automática: revísala. \
                          Nada sale de esta PC.",
                         Vec::new(),
                         rows,
                     )
                 } else {
+                    rows.push(row("Guardar el documento en", &LAYOUTS.map(|l| l.1)));
                     (
                         "Traducir el documento",
-                        "Crea un documento de Word. Es una traducción automática: revísala antes de usarla. Nada sale de esta PC.",
+                        "Es una traducción automática: revísala antes de usarla. Nada sale de esta PC.",
                         Vec::new(),
                         rows,
                     )
                 }
             }
+            FormKind::Handwriting { .. } => (
+                "Leer letra manuscrita",
+                "Cada página tarda uno o varios minutos, según la PC. Puede equivocarse, sobre todo con letra antigua o \
+                 poco clara: compárala con el original. Nada sale de esta PC.",
+                Vec::new(),
+                vec![row("Qué leer", &["Esta página", "Todo el documento"])],
+            ),
             FormKind::SignDigital { files, .. } => (
                 if files.is_empty() { "Firmar con certificado" } else { "Firmar varios documentos" },
                 if !files.is_empty() {
@@ -966,16 +992,27 @@ impl App {
             FormKind::Translate { missing, selection } => {
                 let code = |i: usize| translate::LANGUAGES[i.min(translate::LANGUAGES.len() - 1)].0;
                 let (from, to) = (code(chosen(0)), code(chosen(1)));
+                let layout = LAYOUTS[chosen(if selection.is_some() { 3 } else { 2 }).min(LAYOUTS.len() - 1)].0;
                 let selection = selection.clone().filter(|_| chosen(2) == 0);
                 if missing[chosen(0)] + missing[chosen(1)] == 0 {
-                    let Some(text) = selection else { return Some(Action::Make(Make::Translated(from, to))) };
+                    let Some(text) = selection else { return Some(Action::Make(Make::Translated(from, to, layout))) };
                     self.progress = Some("Traduciendo…".into());
                     self.worker.translate(text, from, to);
                     return None;
                 }
-                self.pending_translation = selection;
+                self.pending_translation = (selection, layout);
                 self.progress = Some("Conectando…".into());
                 self.worker.install_translation(from, to);
+                return None;
+            }
+            FormKind::Handwriting { missing } => {
+                let page = (chosen(0) == 0).then(|| self.current_page());
+                if *missing == 0 {
+                    return self.read_handwriting(page);
+                }
+                self.pending_reading = page;
+                self.progress = Some("Conectando…".into());
+                self.worker.install_reading();
                 return None;
             }
             FormKind::SignDigital { certificate, files } => {
@@ -1257,6 +1294,14 @@ impl App {
     pub fn ask_signing(&mut self, certificate: Certificate, files: Vec<PathBuf>) {
         self.open_form(FormKind::SignDigital { certificate, files });
         self.redraw();
+    }
+
+    /// Lee lo escrito a mano en una página o en todo el documento.
+    pub(super) fn read_handwriting(&mut self, page: Option<usize>) -> Option<Action> {
+        let Some(page) = page else { return Some(Action::Make(Make::Handwriting)) };
+        self.progress = Some("Leyendo la letra manuscrita…".into());
+        self.worker.order(Order::Read(page));
+        None
     }
 
     pub(super) fn ask_translation(&mut self) {

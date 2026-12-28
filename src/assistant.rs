@@ -21,11 +21,12 @@ use windows_sys::Win32::System::JobObjects::{
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW};
 
-use crate::batch::{Tools, load};
-use crate::convert::Temporary;
+use crate::batch::{Held, Tools, load};
+use crate::convert::{Temporary, render};
 use crate::crypt::{Sha256, random_token};
 use crate::i18n;
-use crate::pdfium::background_turn;
+use crate::office::{base64, encode};
+use crate::pdfium::{Image, background_turn};
 use crate::text::words;
 
 pub struct Model {
@@ -56,6 +57,16 @@ pub static MODELS: [Model; 2] = [
         url: "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf",
     },
 ];
+
+/// Con este complemento el modelo ligero ve imágenes, y así lee letra manuscrita. Licencia Apache 2.0.
+static SIGHT: Model = Model {
+    name: "Letra manuscrita",
+    about: "",
+    file: "Qwen3.5-2B-mmproj-F16.gguf",
+    size: 668_227_264,
+    sha256: "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7",
+    url: "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/mmproj-F16.gguf",
+};
 
 /// Palabras y signos que el modelo tiene a la vista.
 const CONTEXT: usize = 16_384;
@@ -102,7 +113,35 @@ pub fn is_ready() -> bool {
 ///
 /// Si se cancela, falla la conexión o el archivo no es el publicado.
 pub fn download(at: usize, report: &dyn Fn(u64, u64) -> Result<(), String>) -> Result<(), String> {
-    let model = MODELS.get(at).ok_or("Ese modelo no existe.")?;
+    fetch(MODELS.get(at).ok_or("Ese modelo no existe.")?, report)
+}
+
+/// Lo que hace falta para leer letra manuscrita y todavía no está.
+fn missing_for_reading() -> impl Iterator<Item = &'static Model> {
+    [&MODELS[0], &SIGHT].into_iter().filter(|m| installed(m).is_none())
+}
+
+/// Bytes que faltan para leer letra manuscrita.
+pub fn reading_size() -> u64 {
+    missing_for_reading().map(|m| m.size).sum()
+}
+
+/// Descarga lo que falte para leer letra manuscrita.
+///
+/// # Errors
+///
+/// Si se cancela, falla la conexión o el archivo no es el publicado.
+pub fn download_reading(report: &dyn Fn(u64, u64) -> Result<(), String>) -> Result<(), String> {
+    let total = reading_size();
+    let mut before = 0;
+    for model in missing_for_reading() {
+        fetch(model, &|done, _| report(before + done, total))?;
+        before += model.size;
+    }
+    Ok(())
+}
+
+fn fetch(model: &Model, report: &dyn Fn(u64, u64) -> Result<(), String>) -> Result<(), String> {
     let output = user_folder().ok_or("No se encontró la carpeta del usuario.")?.join(model.file);
     crate::download::to_file(model.url, model.size, model.sha256, &output, &|done| report(done, model.size))
 }
@@ -117,7 +156,7 @@ pub fn import(source: &Path, report: &dyn Fn(u64, u64) -> Result<(), String>) ->
     let mut input = fs::File::open(source).map_err(error)?;
     let size = input.metadata().map_err(error)?.len();
     let unknown = "Ese archivo no es uno de los modelos que usa RustPDF.";
-    let model = MODELS.iter().find(|m| m.size == size).ok_or(unknown)?;
+    let model = MODELS.iter().chain([&SIGHT]).find(|m| m.size == size).ok_or(unknown)?;
     let folder = user_folder().ok_or("No se encontró la carpeta del usuario.")?;
     fs::create_dir_all(&folder).map_err(error)?;
     let output = folder.join(model.file);
@@ -182,6 +221,8 @@ struct Engine {
     port: u16,
     key: String,
     model: PathBuf,
+    /// Puede ver imágenes.
+    has_sight: bool,
     used: Instant,
 }
 
@@ -222,13 +263,32 @@ fn choose() -> Result<PathBuf, String> {
     })
 }
 
+/// El modelo ligero y su complemento para ver imágenes.
+fn choose_sight() -> Result<(PathBuf, PathBuf), String> {
+    const EXTRA: u64 = 1200 << 20;
+    let missing = "Falta descargar lo necesario para leer letra manuscrita.";
+    let found = (installed(&MODELS[0]).ok_or(missing)?, installed(&SIGHT).ok_or(missing)?);
+    if MODELS[0].size + SIGHT.size + EXTRA > free_memory() {
+        return Err("No hay memoria libre suficiente. Cierra otros programas e inténtalo de nuevo.".into());
+    }
+    Ok(found)
+}
+
+/// Qué tiene que saber hacer el motor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Skill {
+    Text,
+    Images,
+}
+
 /// Puerto y clave del motor; lo arranca si hace falta.
-fn start(tools: &Tools<'_>) -> Result<(u16, String), String> {
+fn start(tools: &Tools<'_>, skill: Skill) -> Result<(u16, String), String> {
     const PATIENCE: Duration = Duration::from_secs(180);
     {
         let mut slot = engine();
         if let Some(e) = slot.as_mut()
             && e.model.is_file()
+            && e.has_sight == (skill == Skill::Images)
             && matches!(e.child.try_wait(), Ok(None))
         {
             e.used = Instant::now();
@@ -236,7 +296,10 @@ fn start(tools: &Tools<'_>) -> Result<(u16, String), String> {
         }
         *slot = None;
     }
-    let model = choose()?;
+    let (model, sight) = match skill {
+        Skill::Text => (choose()?, None),
+        Skill::Images => choose_sight().map(|(m, s)| (m, Some(s)))?,
+    };
     let missing = |e: std::io::Error| format!("No se pudo iniciar el asistente (carpeta «ia»): {e}");
     // Windows entrega un puerto libre; se suelta para que lo tome el motor.
     let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).and_then(|l| l.local_addr()).map_err(missing)?.port();
@@ -246,6 +309,7 @@ fn start(tools: &Tools<'_>) -> Result<(u16, String), String> {
     let mut child = Command::new(folder.join("llama-server.exe"))
         .arg("-m")
         .arg(&model)
+        .args(sight.iter().flat_map(|s| ["--mmproj".as_ref(), s.as_os_str()]))
         .args(["--host", "127.0.0.1", "--port", &port.to_string()])
         .args(["-c", &CONTEXT.to_string(), "-t", &threads.to_string(), "-np", "1", "-ngl", "0"])
         .args(["--offline", "--no-webui", "--reasoning-budget", "0", "--log-disable"])
@@ -262,7 +326,8 @@ fn start(tools: &Tools<'_>) -> Result<(u16, String), String> {
         let _ = child.kill();
         return Err("No se pudo iniciar el asistente.".into());
     };
-    let mut new = Engine { child, _job: job, port, key: key.clone(), model, used: Instant::now() };
+    let mut new =
+        Engine { child, _job: job, port, key: key.clone(), model, has_sight: sight.is_some(), used: Instant::now() };
     let begin = Instant::now();
     loop {
         tools.check()?;
@@ -435,13 +500,20 @@ fn piece(line: &str) -> Option<String> {
 
 /// Pide una respuesta y la entrega a medida que se escribe.
 fn chat(tools: &Tools<'_>, system: &str, user: &str, say: &mut dyn FnMut(&str)) -> Result<(), String> {
-    let (port, key) = start(tools)?;
-    let body = format!(
-        "{{\"stream\":true,\"temperature\":0.1,\"max_tokens\":{MAX_ANSWER},\"cache_prompt\":true,\
-         \"chat_template_kwargs\":{{\"enable_thinking\":false}},\"messages\":[\
-         {{\"role\":\"system\",\"content\":{}}},{{\"role\":\"user\",\"content\":{}}}]}}",
+    let messages = format!(
+        "{{\"role\":\"system\",\"content\":{}}},{{\"role\":\"user\",\"content\":{}}}",
         quoted(system),
         quoted(user)
+    );
+    send(tools, Skill::Text, &messages, MAX_ANSWER, say)
+}
+
+/// Envía unos mensajes ya escritos en JSON y entrega la respuesta a medida que llega.
+fn send(tools: &Tools<'_>, skill: Skill, messages: &str, max: usize, say: &mut dyn FnMut(&str)) -> Result<(), String> {
+    let (port, key) = start(tools, skill)?;
+    let body = format!(
+        "{{\"stream\":true,\"temperature\":0.1,\"max_tokens\":{max},\"cache_prompt\":true,\
+         \"chat_template_kwargs\":{{\"enable_thinking\":false}},\"messages\":[{messages}]}}"
     );
     let mut pending = Vec::new();
     let mut has_text = false;
@@ -468,7 +540,7 @@ fn chat(tools: &Tools<'_>, system: &str, user: &str, say: &mut dyn FnMut(&str)) 
 // ---- Documento ----
 
 /// Trozo de una página: número desde 1 y texto.
-type Part = (usize, String);
+pub type Part = (usize, String);
 
 /// Divide las páginas para que ningún trozo pase de `max` letras.
 fn split(pages: &[String], max: usize) -> Vec<Part> {
@@ -611,16 +683,7 @@ pub fn run(tools: &Tools<'_>, data: Vec<u8>, question: &Question, say: &(dyn Fn(
     if pages.iter().map(|p| p.trim().len()).sum::<usize>() < 40 {
         return Err("Este documento no tiene texto que leer. Si es un escaneo, usa antes «Reconocer texto».".into());
     }
-    let _turn = loop {
-        tools.check()?;
-        match TURN.try_lock() {
-            Ok(turn) => break turn,
-            Err(_) => {
-                (tools.report)("Esperando a otra pregunta", 0, 0);
-                thread::sleep(Duration::from_millis(300));
-            }
-        }
-    };
+    let _turn = wait_turn(tools)?;
     let mut speak = |text: &str| say(text.to_owned());
     match question {
         Question::Ask { text, previous } => {
@@ -634,6 +697,78 @@ pub fn run(tools: &Tools<'_>, data: Vec<u8>, question: &Question, say: &(dyn Fn(
         }
         Question::Summary => summarize(tools, &pages, &mut speak),
     }
+}
+
+fn wait_turn(tools: &Tools<'_>) -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    loop {
+        tools.check()?;
+        match TURN.try_lock() {
+            Ok(turn) => return Ok(turn),
+            Err(_) => {
+                (tools.report)("Esperando a otra pregunta", 0, 0);
+                thread::sleep(Duration::from_millis(300));
+            }
+        }
+    }
+}
+
+/// Lee lo escrito a mano en una página, o en todas si `only` es `None`. Devuelve el número de cada página y su texto,
+/// sin las hojas vacías.
+///
+/// # Errors
+///
+/// Si se cancela, falta descargar el modelo o el motor no puede trabajar.
+pub fn read_handwriting(tools: &Tools<'_>, data: Vec<u8>, only: Option<usize>) -> Result<Vec<Part>, String> {
+    /// Lado mayor de la imagen que se le enseña al modelo: con más tarda mucho y no lee mejor.
+    const SIDE: f64 = 1400.0;
+    const MAX_TEXT: usize = 2_000;
+    const ORDER: &str = "Transcribe exactamente todo el texto manuscrito de la imagen, línea por línea, en su idioma \
+                         original. No traduzcas, no corrijas ni añadas comentarios.";
+    let library = load(tools)?;
+    let mut doc = Held::new(|| library.open_bytes(data, None).map_err(|e| e.to_string()))?;
+    let pages = match only {
+        Some(page) => page..page + 1,
+        None => 0..doc.with(|d| d.page_count()),
+    };
+    let _turn = wait_turn(tools)?;
+    let (first, total) = (pages.start, pages.len());
+    let mut out = Vec::new();
+    for page in pages {
+        tools.check()?;
+        (tools.report)("Leyendo la letra manuscrita", page - first, total);
+        let image = doc.with(|d| {
+            let (w, h) = d.page_size(page).ok_or("La página no existe.")?;
+            render(d, page, SIDE / w.max(h) * 72.0)
+        })?;
+        // Ante una hoja vacía el modelo se inventaría el texto.
+        if is_empty(&image) {
+            continue;
+        }
+        let (data, kind) = encode(&image).ok_or("No se pudo dibujar la página.")?;
+        let messages = format!(
+            "{{\"role\":\"user\",\"content\":[{{\"type\":\"image_url\",\"image_url\":{{\"url\":\"data:image/{kind};base64,{}\"}}}},\
+             {{\"type\":\"text\",\"text\":{}}}]}}",
+            base64(&data),
+            quoted(ORDER)
+        );
+        let mut text = String::new();
+        send(tools, Skill::Images, &messages, MAX_TEXT, &mut |t| text.push_str(t))?;
+        out.push((page + 1, text.trim().to_owned()));
+    }
+    Ok(out)
+}
+
+/// Casi todos los puntos son del mismo tono que el papel.
+fn is_empty(image: &Image) -> bool {
+    /// Parte de la hoja que ocupa la tinta de unas pocas palabras.
+    const INK: f64 = 0.0005;
+    let Image::Pixels { data, .. } = image else { return false };
+    let mut tones = [0usize; 256];
+    let points = data.as_chunks::<4>().0;
+    points.iter().for_each(|p| tones[usize::from(p[1])] += 1);
+    let paper = (0..256).max_by_key(|&i| tones[i]).unwrap_or(255);
+    let ink: usize = tones.iter().enumerate().filter(|(i, _)| i.abs_diff(paper) > 60).map(|(_, n)| n).sum();
+    (ink as f64) < points.len() as f64 * INK
 }
 
 fn summarize(tools: &Tools<'_>, pages: &[String], speak: &mut dyn FnMut(&str)) -> Result<(), String> {
@@ -718,6 +853,31 @@ mod tests {
     fn citations_become_pages() {
         assert_eq!(cited("Vence el 3 (pág. 2). Ver págs. 4 y 5, y página 99.", 10), [1, 3, 4]);
         assert!(cited("Hay 21 equipos.", 10).is_empty());
+    }
+
+    #[test]
+    fn empty_sheets_are_not_read() {
+        let mut data = [250u8, 250, 250, 255].repeat(10_000);
+        let sheet = |data: &[u8]| Image::Pixels { data: data.to_vec(), width: 100, height: 100 };
+        assert!(is_empty(&sheet(&data)));
+        data[..400].fill(20);
+        assert!(!is_empty(&sheet(&data)));
+    }
+
+    /// Con el complemento instalado: `RUSTPDF_ENTRADA` es un PDF con letra manuscrita.
+    #[test]
+    #[ignore = "necesita el motor en la carpeta «ia» del ejecutable de prueba y los modelos instalados"]
+    fn reads_real_handwriting() {
+        use std::sync::atomic::AtomicBool;
+        let _guard = crate::pdfium::TEST_LOCK.lock();
+        let cancel = AtomicBool::new(false);
+        let dll = crate::pdfium::test_dll();
+        let tools = Tools { dll: &dll, ocr: Path::new(""), cancel: &cancel, report: &|_, _, _| {} };
+        let data = fs::read(env::var_os("RUSTPDF_ENTRADA").expect("PDF")).expect("existe");
+        let found = read_handwriting(&tools, data, None).expect("lee");
+        *engine() = None;
+        println!("{found:?}");
+        assert!(found.iter().all(|p| p.1.len() > 20));
     }
 
     /// Con el motor y un modelo reales: `RUSTPDF_IA` es la carpeta con `llama-server.exe`.
