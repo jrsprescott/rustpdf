@@ -83,8 +83,8 @@ use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, IsWindowEnabled, ReleaseCapture, SetCapture, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F3, VK_F6,
-    VK_F11, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    GetKeyState, IsWindowEnabled, ReleaseCapture, SetCapture, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F3, VK_F5,
+    VK_F6, VK_F11, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::Shell::{
     BIF_NEWDIALOGSTYLE, BIF_NONEWFOLDERBUTTON, BIF_RETURNONLYFSDIRS, BROWSEINFOW, DefSubclassProc, DragAcceptFiles,
@@ -106,6 +106,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_ERASEBKGND, WM_GETFONT, WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_PASTE, WM_QUERYENDSESSION, WM_SETCURSOR,
     WM_SETTEXT, WM_SIZE, WM_TIMER, WM_UNDO, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+};
+
+use windows_sys::Win32::System::Power::{
+    ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
 };
 
 use app::{Action, App, Controls, Pointer};
@@ -201,6 +205,9 @@ fn add_tab(hwnd: HWND, controls: Controls, settings: Rc<RefCell<Settings>>) -> u
 fn activate(hwnd: HWND, index: usize) {
     if let Some(action) = with(App::commit_inline).flatten() {
         run(hwnd, action);
+    }
+    if with(|a| a.is_presenting()).unwrap_or(false) {
+        toggle_slides(hwnd);
     }
     // SAFETY: ventana propia.
     let dpi = unsafe { GetDpiForWindow(hwnd) };
@@ -529,6 +536,11 @@ fn on_key(hwnd: HWND, focus: HWND, key: u16) -> bool {
     })
     .flatten();
     let modal = with(|a| a.has_modal()).unwrap_or(false);
+    if !modal && with(|a| a.is_presenting()).unwrap_or(false) {
+        let action = with(|a| a.slide_key(key)).flatten();
+        after(hwnd, action);
+        return true;
+    }
     // Quien escribe en un campo ya no está en un botón: ni Intro ni la barra deben pulsarlo.
     if field.is_some() {
         with(App::clear_focus_ring);
@@ -591,6 +603,8 @@ fn on_key(hwnd: HWND, focus: HWND, key: u16) -> bool {
         (true, _) if letter(b'C') && field.is_none() => Some(Cmd::Copy),
         (true, _) if letter(b'A') && field.is_none() => Some(Cmd::SelectPage),
         (false, VK_F3) => Some(if shift { Cmd::PrevHit } else { Cmd::NextHit }),
+        (false, VK_F5) => Some(Cmd::Slides),
+        (true, _) if letter(b'L') => Some(Cmd::Slides),
         (false, VK_F11) => Some(Cmd::FullScreen),
         (false, VK_ESCAPE) => Some(Cmd::Escape),
         (false, VK_RETURN) if field == Some(Field::Search) => Some(if shift { Cmd::PrevHit } else { Cmd::NextHit }),
@@ -673,6 +687,7 @@ fn run(hwnd: HWND, action: Action) {
             }
         }
         Action::FullScreen => toggle_full_screen(hwnd),
+        Action::Slides => toggle_slides(hwnd),
         Action::Copy(text) => copy(hwnd, &text),
         Action::Browse(uri) => browse(hwnd, &uri),
         Action::ShowError(e) => {
@@ -1221,6 +1236,29 @@ fn copy(hwnd: HWND, text: &str) {
         }
         CloseClipboard();
     }
+}
+
+/// Empieza o termina la presentación en el monitor donde está la ventana.
+fn toggle_slides(hwnd: HWND) {
+    let Some((is_on, is_full)) = with(|a| (a.is_presenting(), a.is_full_screen())) else { return };
+    let state = if is_on {
+        if with(App::stop_slides) == Some(false) {
+            toggle_full_screen(hwnd);
+        }
+        ES_CONTINUOUS
+    } else {
+        if with(|a| a.page_count()).unwrap_or(0) == 0 {
+            return;
+        }
+        commit(hwnd);
+        if !is_full {
+            toggle_full_screen(hwnd);
+        }
+        with(|a| a.start_slides(is_full));
+        ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED
+    };
+    // SAFETY: solo indicadores. Evita que la pantalla se apague mientras se expone.
+    unsafe { SetThreadExecutionState(state) };
 }
 
 fn toggle_full_screen(hwnd: HWND) {

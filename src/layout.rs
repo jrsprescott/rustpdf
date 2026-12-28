@@ -36,6 +36,8 @@ pub struct Layout {
     rotation: u8,
     /// Páginas por fila, menos una.
     extra_columns: usize,
+    /// Cada página ocupa una pantalla entera, como en una presentación.
+    slides: bool,
     dpi: f64,
     gap: f64,
     view: (f64, f64),
@@ -72,6 +74,16 @@ impl Layout {
 
     pub fn set_columns(&mut self, columns: usize) {
         self.extra_columns = columns.max(1) - 1;
+    }
+
+    /// Con `on`, cada página ocupa una pantalla; hay que recalcular después con `arrange`.
+    pub fn set_slides(&mut self, on: bool) {
+        self.slides = on;
+    }
+
+    /// Dónde empieza la pantalla de una página en modo presentación.
+    pub fn slide_top(&self, page: usize) -> Option<f64> {
+        self.slides.then(|| page.min(self.len().saturating_sub(1)) as f64 * self.view.1)
     }
 
     /// Sustituye los tamaños tras editar el documento.
@@ -129,6 +141,10 @@ impl Layout {
             return;
         }
         let unit = dpi / 72.0;
+        if self.slides {
+            self.arrange_slides(view);
+            return;
+        }
         let usable = ((view.0 - 2.0 * self.gap).max(50.0), (view.1 - 2.0 * self.gap).max(50.0));
         let columns = self.columns();
         let gaps = self.gap * self.extra_columns as f64;
@@ -163,6 +179,19 @@ impl Layout {
             y += row.iter().map(|s| s.1).fold(0.0, f64::max) + self.gap;
         }
         self.content = (total_w, y);
+    }
+
+    /// Cada página a su mayor tamaño posible, centrada en su propia pantalla.
+    fn arrange_slides(&mut self, view: (f64, f64)) {
+        let place = |i: usize| {
+            let (w, h) = self.size(i);
+            let scale = (view.0 / w).min(view.1 / h);
+            let (w, h) = ((w * scale).round().max(1.0), (h * scale).round().max(1.0));
+            let top = i as f64 * view.1;
+            PxRect { x: ((view.0 - w) / 2.0).floor(), y: top + ((view.1 - h) / 2.0).floor(), w, h }
+        };
+        self.rects = (0..self.len()).map(place).collect();
+        self.content = (view.0, view.1 * self.len() as f64);
     }
 
     pub fn clamp(&self, (x, y): (f64, f64)) -> (f64, f64) {
@@ -229,6 +258,23 @@ mod tests {
         assert_eq!(widest, 980.0);
         assert_eq!(l.content().0, 1000.0);
         assert_eq!(layout(Fit::Page).rect(0).map(|r| r.h), Some(680.0));
+    }
+
+    #[test]
+    fn slides_show_one_whole_page_each() {
+        let mut l = Layout::new(vec![(600.0, 800.0), (1600.0, 900.0), (600.0, 800.0)]);
+        l.set_slides(true);
+        l.arrange((1920.0, 1080.0), 96.0, Fit::Width, 0);
+        for i in 0..3 {
+            let (top, r) = (l.slide_top(i).expect("es una presentación"), l.rect(i).expect("existe"));
+            assert_eq!(l.clamp((0.0, top)), (0.0, top));
+            assert_eq!((l.visible(top, top + 1080.0), l.current(top)), (i..i + 1, i));
+            assert!(r.x >= 0.0 && r.w <= 1920.0 && r.y >= top && r.y + r.h <= top + 1080.0, "{r:?}");
+            assert_eq!(l.anchor_at(0.0, top).map(|a| a.page), Some(i));
+        }
+        assert_eq!(l.rect(1).map(|r| (r.w, r.h)), Some((1920.0, 1080.0)));
+        l.set_slides(false);
+        assert_eq!(l.slide_top(1), None);
     }
 
     #[test]

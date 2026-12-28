@@ -21,7 +21,7 @@ use windows_sys::Win32::Graphics::Gdi::{DeleteObject, HFONT, InvalidateRect};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW, KillTimer, MoveWindow, SW_HIDE,
-    SW_SHOWNA, SendMessageW, SetTimer, SetWindowTextW, ShowWindow, WM_SETFONT,
+    SW_SHOWNA, SendMessageW, SetCursor, SetTimer, SetWindowTextW, ShowWindow, WM_SETFONT,
 };
 
 use crate::batch::Task;
@@ -63,6 +63,8 @@ const CARD_H: i32 = 236;
 const MAX_THUMBS: usize = 80;
 pub const TIMER_SCROLL: usize = 1;
 pub const TIMER_NOTICE: usize = 2;
+/// El 3 lo usa la ventana.
+pub const TIMER_POINTER: usize = 4;
 
 /// Acción que abre ventanas de Windows y por eso se ejecuta fuera del préstamo del estado.
 #[derive(Debug, Clone, PartialEq)]
@@ -74,6 +76,7 @@ pub enum Action {
     SaveAs,
     PrintDialog,
     FullScreen,
+    Slides,
     Close,
     Copy(String),
     Browse(String),
@@ -459,8 +462,18 @@ pub struct App {
     /// Lo que se hará cuando termine de guardarse.
     after_save: Option<Action>,
     full_screen: bool,
+    slides: Option<Slides>,
     auto_scroll: bool,
     shown_page: usize,
+}
+
+/// Vista a la que se vuelve al terminar una presentación.
+struct Slides {
+    fit: Fit,
+    columns: usize,
+    was_full_screen: bool,
+    /// Giro acumulado de la rueda: los paneles táctiles la mueven por fracciones.
+    wheel: f64,
 }
 
 impl App {
@@ -536,6 +549,7 @@ impl App {
             toast: None,
             after_save: None,
             full_screen: false,
+            slides: None,
             auto_scroll: false,
             shown_page: usize::MAX,
         };
@@ -725,6 +739,63 @@ impl App {
 
     pub fn is_full_screen(&self) -> bool {
         self.full_screen
+    }
+
+    // ---- Presentación ----
+
+    pub fn is_presenting(&self) -> bool {
+        self.slides.is_some()
+    }
+
+    /// Muestra una página por pantalla. La ventana ya debe ocupar todo el monitor.
+    pub fn start_slides(&mut self, was_full_screen: bool) {
+        if !self.is_ready() || self.is_presenting() {
+            return;
+        }
+        let page = self.current_page();
+        self.set_auto_scroll(false);
+        self.selection = None;
+        self.picked = None;
+        self.focused = None;
+        self.hover_note = None;
+        self.toast = None;
+        self.slides = Some(Slides { fit: self.fit, columns: self.layout.columns(), was_full_screen, wheel: 0.0 });
+        self.layout.set_columns(1);
+        self.layout.set_slides(true);
+        self.arrange(Some(Anchor { page, fx: 0.0, fy: 0.0 }), (0.0, 0.0));
+        self.place();
+        self.focus_document();
+        self.wake_pointer();
+        self.tell("Flechas o clic para pasar de página · Esc para salir");
+    }
+
+    /// Vuelve a la vista anterior, en la página que se estaba mostrando. Dice si ya había pantalla completa antes.
+    pub fn stop_slides(&mut self) -> bool {
+        let Some(before) = self.slides.take() else { return self.full_screen };
+        let page = self.current_page();
+        self.layout.set_slides(false);
+        self.layout.set_columns(before.columns);
+        self.fit = before.fit;
+        self.notice = None;
+        // SAFETY: ventana propia.
+        unsafe { KillTimer(self.hwnd, TIMER_POINTER) };
+        self.arrange(Some(Anchor { page, fx: 0.0, fy: 0.0 }), (0.0, self.margin()));
+        self.place();
+        before.was_full_screen
+    }
+
+    fn step_slide(&mut self, forward: bool) {
+        // La ayuda del principio no debe tapar lo que se expone.
+        self.notice = None;
+        let page = self.current_page();
+        self.go_to(if forward { page + 1 } else { page.saturating_sub(1) });
+    }
+
+    /// Muestra el puntero y lo esconde si pasa un rato quieto.
+    fn wake_pointer(&self) {
+        const IDLE_MS: u32 = 2000;
+        // SAFETY: ventana propia; el temporizador llega como mensaje.
+        unsafe { SetTimer(self.hwnd, TIMER_POINTER, IDLE_MS, None) };
     }
 
     // ---- Documento ----
@@ -1122,6 +1193,15 @@ impl App {
                     self.set_auto_scroll(false);
                 }
             }
+            TIMER_POINTER => {
+                // SAFETY: ventana propia; sin cursor hasta que el ratón se mueva.
+                unsafe {
+                    KillTimer(self.hwnd, id);
+                    if self.is_presenting() && self.modal.is_none() && GetForegroundWindow() == self.hwnd {
+                        SetCursor(ptr::null_mut());
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -1154,6 +1234,9 @@ impl App {
         self.layout.arrange(self.view(), f64::from(self.dpi), self.fit, current);
         if let Some((x, y)) = anchor.and_then(|a| self.layout.position(a)) {
             self.scroll = (x - at.0, y - at.1);
+        }
+        if let Some(top) = self.layout.slide_top(current) {
+            self.scroll = (0.0, top);
         }
         self.after_scroll();
     }
@@ -1197,7 +1280,9 @@ impl App {
     }
 
     fn go_to(&mut self, page: usize) {
-        if let Some(r) = self.layout.rect(page.min(self.layout.len().saturating_sub(1))) {
+        if let Some(top) = self.layout.slide_top(page) {
+            self.scroll_to(0.0, top);
+        } else if let Some(r) = self.layout.rect(page.min(self.layout.len().saturating_sub(1))) {
             self.scroll_to(self.scroll.0, r.y - self.margin());
         }
     }
@@ -1237,7 +1322,8 @@ impl App {
         let (w, h) = (r.w as i32, r.h as i32);
         let whole = Region { page, full: (w, h), x: 0, y: 0, w, h, rotation: self.layout.rotation() };
         let have = self.bitmaps.get(&page).filter(|b| !b.is_stale).map(|b| b.region);
-        if i64::from(w) * i64::from(h) <= MAX_FULL_PAGE_PIXELS {
+        // Una presentación nunca pasa del tamaño de la pantalla, y así la página siguiente ya está lista.
+        if self.is_presenting() || i64::from(w) * i64::from(h) <= MAX_FULL_PAGE_PIXELS {
             return (have != Some(whole)).then_some(whole);
         }
         let (vw, vh) = self.view();
@@ -1921,7 +2007,7 @@ impl App {
     /// Barra de desplazamiento: carril y tirador.
     fn scroll_bar(&self) -> Option<(RECT, RECT)> {
         let (a, content, view) = (self.area(), self.layout.content().1, self.view().1);
-        if !self.is_ready() || content <= view {
+        if !self.is_ready() || self.is_presenting() || content <= view {
             return None;
         }
         let track = RECT {

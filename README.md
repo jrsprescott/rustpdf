@@ -11,10 +11,10 @@ documento firmado (envía solo el número del certificado).
 
 | Caso | Cómo |
 |---|---|
-| Una PC | Descargar `RustPDF-1.3.0-x64.msi` de [Releases](https://github.com/jrsprescott/rustpdf/releases) y abrirlo (pide administrador e instala para todos los usuarios) |
-| Muchas PC, sin ventanas | `msiexec /i RustPDF-1.3.0-x64.msi /qn` |
+| Una PC | Descargar `RustPDF-1.4.0-x64.msi` de [Releases](https://github.com/jrsprescott/rustpdf/releases) y abrirlo (pide administrador e instala para todos los usuarios) |
+| Muchas PC, sin ventanas | `msiexec /i RustPDF-1.4.0-x64.msi /qn` |
 | Actualizar | Instalar el MSI nuevo encima; reemplaza la versión anterior |
-| Desinstalar | *Configuración → Aplicaciones*, o `msiexec /x RustPDF-1.3.0-x64.msi /qn` |
+| Desinstalar | *Configuración → Aplicaciones*, o `msiexec /x RustPDF-1.4.0-x64.msi /qn` |
 | Sin instalar | Copiar `rustpdf.exe`, `pdfium.dll` y las carpetas `ocr` e `ia` juntos (sin vista previa en el Explorador) |
 
 Windows no permite que un instalador se ponga como lector predeterminado. El usuario lo elige en *Abrir con → Siempre*.
@@ -38,7 +38,7 @@ El MSI no lleva firma de código, así que Windows puede mostrar «Editor descon
 | Escaneos | Escanear, elegir los idiomas que se reconocen, limpiar (hojas en blanco, torcidas o giradas, intercalar reversos), separar lotes con hojas QR, vigilar una carpeta |
 | Expediente | Armar expediente con carátula, índice y folios; marcadores, propiedades, adjuntos, datos ocultos, PDF/A, informe de accesibilidad |
 | Proteger | Censurar zonas, búsquedas o datos personales; poner y quitar contraseña; revisar si trae contenido peligroso |
-| Vista | Una o dos páginas, sepia, nocturno, desplazamiento automático, modo lectura, idioma del programa, registro de errores |
+| Vista | Una o dos páginas, sepia, nocturno, desplazamiento automático, presentación a pantalla completa, modo lectura, idioma del programa, registro de errores |
 
 - **Documentos con firma digital:** se comprueba la firma y se abren en solo lectura. Se pueden imprimir, convertir y
   copiar sin alterarlos. Se avisa si se añadió contenido después de firmar y si el certificado fue revocado. La fecha
@@ -94,6 +94,7 @@ El MSI no lleva firma de código, así que Windows puede mostrar «Editor descon
 | Pasar entre documentos / cerrar uno | Ctrl+Tab, Ctrl+Mayús+Tab / Ctrl+W |
 | Recorrer los botones | F6, Tab, flechas; Intro para pulsar |
 | Cancelar un trabajo | Esc |
+| Presentar (página por pantalla) | F5 o Ctrl+L; flechas, clic, rueda o mando a distancia para avanzar; Esc para salir |
 | Girar la vista / pantalla completa | Ctrl+R / F11 |
 
 ## Desarrollo

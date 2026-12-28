@@ -124,6 +124,7 @@ pub enum Cmd {
     Tint(Tint),
     AutoScroll,
     FullScreen,
+    Slides,
     PrevHit,
     NextHit,
     Find,
@@ -469,7 +470,7 @@ static PROTECT: [Cell; 10] = [
     glyph(Cmd::Review, "\u{EA18}", "Revisar seguridad", "Buscar programas, enlaces engañosos y otros peligros"),
 ];
 
-static VIEW: [Cell; 17] = [
+static VIEW: [Cell; 18] = [
     glyph(Cmd::FitWidth, "\u{E8AB}", "Ancho", "Ajustar al ancho (Ctrl+2)"),
     glyph(Cmd::FitPage, "\u{E9A6}", "Página", "Página completa (Ctrl+0)"),
     glyph(Cmd::ActualSize, "\u{E8A3}", "Tamaño real", "Ver al 100 % (Ctrl+1)"),
@@ -483,6 +484,7 @@ static VIEW: [Cell; 17] = [
     glyph(Cmd::Tint(Tint::Dark), "\u{E708}", "Nocturno", "Páginas oscuras"),
     Cell::Separator,
     glyph(Cmd::AutoScroll, "\u{EC8F}", "Desplazar solo", "Desplazamiento automático"),
+    glyph(Cmd::Slides, "\u{E786}", "Presentar", "Presentar a pantalla completa, página por página (F5)"),
     glyph(Cmd::FullScreen, "\u{E740}", "Modo lectura", "Pantalla completa (F11)"),
     Cell::Separator,
     glyph(Cmd::Language, "\u{E774}", "Idioma", "Elegir el idioma del programa"),

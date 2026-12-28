@@ -28,7 +28,7 @@ impl App {
         }
         let c = Canvas::new(target, w, h);
         let area = self.area();
-        c.fill(rect(0, 0, w, h), self.theme.canvas);
+        c.fill(rect(0, 0, w, h), if self.is_presenting() { 0 } else { self.theme.canvas });
         if self.is_ready() {
             c.clipped(area, || self.paint_pages(&c));
             self.paint_scroll_bar(&c);
@@ -526,7 +526,9 @@ impl App {
         for page in self.visible_pages() {
             let Some(r) = self.layout.rect(page).map(|r| self.on_screen(r)) else { continue };
             let sheet = to_rect(r);
-            self.paint_sheet_shadow(c, sheet, t.canvas);
+            if !self.is_presenting() {
+                self.paint_sheet_shadow(c, sheet, t.canvas);
+            }
             c.fill(sheet, paper);
             if let Some(b) = self.bitmaps.get(&page).filter(|b| b.region.rotation == turns) {
                 // Con otro zoom se estira la imagen anterior hasta que llega la nueva.
@@ -538,6 +540,9 @@ impl App {
                     h: f64::from(b.region.h) * sy,
                 });
                 c.image(&b.pixels, (b.region.w, b.region.h), dest, false);
+            }
+            if self.is_presenting() {
+                continue;
             }
             for (i, hit) in self.hits.pages.get(&page).into_iter().flatten().enumerate() {
                 let color = if self.hits.current == Some((page, i)) { CURRENT_HIT } else { HIT };

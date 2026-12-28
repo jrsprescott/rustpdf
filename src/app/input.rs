@@ -289,6 +289,7 @@ impl App {
             }
             Cmd::AutoScroll => self.set_auto_scroll(!self.auto_scroll),
             Cmd::FullScreen => return Some(Action::FullScreen),
+            Cmd::Slides => return Some(Action::Slides),
             Cmd::Find if !self.full_screen => {
                 // SAFETY: control hijo vivo; -1 selecciona todo el texto.
                 unsafe {
@@ -365,6 +366,24 @@ impl App {
     }
 
     // ---- Teclado ----
+
+    /// Teclas durante una presentación; las que no sirven se ignoran para no cambiar nada sin querer.
+    pub fn slide_key(&mut self, key: u16) -> Option<Action> {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            VK_BACK, VK_DOWN, VK_END, VK_ESCAPE, VK_F5, VK_F11, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN,
+            VK_RIGHT, VK_SPACE, VK_UP,
+        };
+        match key {
+            VK_RIGHT | VK_DOWN | VK_NEXT | VK_RETURN => self.step_slide(true),
+            VK_LEFT | VK_UP | VK_PRIOR | VK_BACK => self.step_slide(false),
+            VK_SPACE => self.step_slide(!is_down(VK_SHIFT)),
+            VK_HOME => self.go_to(0),
+            VK_END => self.go_to(usize::MAX),
+            VK_ESCAPE | VK_F5 | VK_F11 => return Some(Action::Slides),
+            _ => {}
+        }
+        None
+    }
 
     /// Teclas de desplazamiento y de formularios. Devuelve `true` si se usó.
     pub fn key(&mut self, key: u16) -> bool {
@@ -636,6 +655,10 @@ impl App {
 
     pub fn mouse_down(&mut self, x: i32, y: i32) -> Option<Action> {
         self.focused = None;
+        if self.is_presenting() && self.modal.is_none() {
+            self.step_slide(true);
+            return None;
+        }
         if let Some(item) = self.item_at(x, y) {
             return if self.is_enabled(item) || self.locked { self.click_item(item) } else { None };
         }
@@ -842,7 +865,8 @@ impl App {
     }
 
     pub fn double_click(&mut self, x: i32, y: i32) -> Option<Action> {
-        if self.item_at(x, y).is_some() || self.modal.is_some() || !contains(&self.area(), x, y) {
+        if self.is_presenting() || self.item_at(x, y).is_some() || self.modal.is_some() || !contains(&self.area(), x, y)
+        {
             return self.mouse_down(x, y);
         }
         let note = self.note_at(x, y).map(|(page, n)| (page, n.index, n.contents.clone()));
@@ -869,6 +893,10 @@ impl App {
     }
 
     pub fn mouse_move(&mut self, x: i32, y: i32) {
+        if self.is_presenting() && self.modal.is_none() {
+            self.wake_pointer();
+            return;
+        }
         let area = self.area();
         match std::mem::replace(&mut self.drag, Drag::None) {
             Drag::None => {
@@ -988,6 +1016,13 @@ impl App {
         let area = self.area();
         if self.modal.is_some() {
             self.scroll_form((-notches * self.line()) as i32);
+        } else if let Some(slides) = &mut self.slides {
+            slides.wheel += notches;
+            if slides.wheel.abs() >= 1.0 {
+                let forward = slides.wheel < 0.0;
+                slides.wheel = 0.0;
+                self.step_slide(forward);
+            }
         } else if self.has_chat() && at.0 >= area.right {
             self.scroll_chat((-notches * self.line() * 1.5) as i32);
         } else if self.has_side() && at.0 < area.left {
@@ -1004,6 +1039,9 @@ impl App {
 
     /// Forma del cursor para un punto de la ventana.
     pub fn cursor(&self, x: i32, y: i32) -> Pointer {
+        if self.is_presenting() && self.modal.is_none() {
+            return Pointer::Arrow;
+        }
         if let Some(item) = self.item_at(x, y) {
             return if self.is_enabled(item) { Pointer::Hand } else { Pointer::Arrow };
         }
