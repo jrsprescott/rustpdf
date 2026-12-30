@@ -135,6 +135,18 @@ fn written_lines(control: HWND) -> Vec<String> {
 impl App {
     // ---- Aspecto del texto ----
 
+    /// Pestañas que no caben en la ventana.
+    pub fn hidden_tabs(&self) -> Vec<(Tab, &'static str)> {
+        let is_shown = |tab: Tab| self.hots.iter().any(|h| h.item == Item::Tab(tab));
+        ribbon::TABS.into_iter().filter(|t| !is_shown(t.0)).collect()
+    }
+
+    pub fn open_tab(&mut self, tab: Tab) {
+        self.tab = tab;
+        self.place();
+        self.redraw();
+    }
+
     /// Fuente y tamaño con que se escribe.
     pub fn letter(&self) -> (&str, f32) {
         (&self.font, self.text_size)

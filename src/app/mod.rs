@@ -58,7 +58,11 @@ use narration::Narration;
 const MAX_FULL_PAGE_PIXELS: i64 = 5_000_000;
 const ZOOM_STEP: f64 = 1.2;
 const TITLE_H: i32 = 46;
-const RIBBON_H: i32 = 70;
+const RIBBON_H: i32 = 84;
+/// Alto del nombre de cada grupo de la cinta.
+const GROUP_H: i32 = 15;
+/// Espacio entre los colores y la letra.
+const LETTER_GAP: i32 = 10;
 const BANNER_H: i32 = 34;
 /// Franja de versión nueva: más alta para que se note.
 const UPDATE_H: i32 = 46;
@@ -102,6 +106,8 @@ pub enum Action {
     /// Menú con las fuentes instaladas, o con los tamaños, en un punto de la ventana.
     PickFont((i32, i32)),
     PickSize((i32, i32)),
+    /// Menú con las pestañas que no caben.
+    PickTab((i32, i32)),
     ChooseBatch,
     Scan {
         with_text: bool,
@@ -188,6 +194,8 @@ enum Item {
     Card(&'static Button),
     OpenBig,
     Tab(Tab),
+    /// Pestañas que no caben.
+    MoreTabs,
     Color(Rgb),
     Width(f32),
     /// Fuente, tamaño y estilo de lo que se escribe.
@@ -325,6 +333,27 @@ enum Drag {
     Object { page: usize, target: Target, original: Rect, grip: Grip, from: Point, rect: Rect },
     ScrollBar { offset: f64 },
     Signature,
+}
+
+/// Grupo de la cinta, ya colocado.
+struct Group {
+    name: &'static str,
+    cells: &'static [Cell],
+    /// Solo con iconos, por falta de sitio.
+    is_small: bool,
+    /// Ancho de esos iconos.
+    icon: i32,
+    rect: RECT,
+}
+
+/// Lado de cada muestra de color o de grosor.
+fn swatch(is_small: bool) -> i32 {
+    if is_small { 20 } else { 24 }
+}
+
+/// Anchos del espacio inicial, la fuente, el tamaño, la negrita y la cursiva.
+fn letter(is_small: bool) -> [i32; 5] {
+    if is_small { [LETTER_GAP, 96, 42, 24, 24] } else { [LETTER_GAP, 132, 48, 28, 28] }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2120,14 +2149,20 @@ impl App {
         // Sitio que piden el buscador más corto y los botones de la derecha.
         let widths = tabs(24);
         let is_narrow = w - x - widths.iter().sum::<i32>() < self.px(364);
-        let mut widths = if is_narrow { tabs(10) } else { widths };
-        // En una ventana mínima y con palabras largas, todas ceden por igual.
+        let widths = if is_narrow { tabs(12) } else { widths };
         let room = w - x - self.px(if self.is_ready() { 286 } else { 94 });
-        let total: i32 = widths.iter().sum();
+        // Las que no caben enteras pasan a un menú; la abierta siempre se ve.
+        let mut shown: Vec<(Tab, i32)> = ribbon::TABS.iter().zip(widths).map(|(t, width)| (t.0, width)).collect();
+        let more = self.px(30);
+        let sum = |shown: &[(Tab, i32)]| shown.iter().map(|t| t.1).sum::<i32>();
+        let mut total = sum(&shown);
         if total > room {
-            widths.iter_mut().for_each(|width| *width = *width * room / total);
+            while sum(&shown) + more > room && shown.len() > 1 {
+                let last = shown.iter().rposition(|t| t.0 != self.tab).unwrap_or(0);
+                shown.remove(last);
+            }
+            total = sum(&shown) + more;
         }
-        let total: i32 = widths.iter().sum();
         let mut right = w - self.px(8) - size;
         hots.push(Hot { rect: rect(right, top, size, size), item: Item::Small(&ribbon::THEME) });
         right -= size + self.px(2);
@@ -2153,62 +2188,109 @@ impl App {
         }
         // Las pestañas van centradas en la ventana, sin pisar lo que hay a los lados.
         let mut x = ((w - total) / 2).min(right - total - self.px(12)).max(x + self.px(8));
-        for ((tab, _), width) in ribbon::TABS.into_iter().zip(widths) {
+        let has_more = shown.len() < ribbon::TABS.len();
+        for (tab, width) in shown {
             hots.push(Hot { rect: rect(x, top + self.px(1), width, self.px(30)), item: Item::Tab(tab) });
             x += width;
         }
+        if has_more {
+            hots.push(Hot { rect: rect(x, top + self.px(1), more, self.px(30)), item: Item::MoreTabs });
+        }
+    }
+
+    /// Grupos de la pestaña abierta. Si no caben, pierden los rótulos de derecha a izquierda.
+    fn ribbon_groups(&self, w: i32) -> Vec<Group> {
+        /// Espacio entre un grupo y el siguiente.
+        const GAP: i32 = 13;
+        let label_w = |b: &Button| (gfx::text_width(self.fonts.small, b.label) + self.px(16)).max(self.px(56));
+        let measure = |group: &Group, small: bool| {
+            let cell = |c: &Cell| match c {
+                Cell::Button(_) if small => self.px(group.icon),
+                Cell::Button(b) => label_w(b),
+                Cell::Group(_) => 0,
+                Cell::Colors => self.px(swatch(small)) * COLORS.len() as i32,
+                Cell::Widths => self.px(swatch(small)) * WIDTHS.len() as i32,
+                Cell::Letter => letter(small).iter().map(|v| self.px(*v)).sum(),
+            };
+            let name = gfx::text_width(self.fonts.small, group.name) + self.px(4);
+            group.cells.iter().map(cell).sum::<i32>().max(name)
+        };
+        let cells = ribbon::cells(self.tab);
+        let starts: Vec<usize> = (0..cells.len()).filter(|i| matches!(cells[*i], Cell::Group(_))).collect();
+        let mut groups: Vec<Group> = starts
+            .iter()
+            .enumerate()
+            .map(|(i, &start)| {
+                let end = starts.get(i + 1).copied().unwrap_or(cells.len());
+                let Cell::Group(name) = cells[start] else { unreachable!("empieza en un grupo") };
+                Group { name, cells: &cells[start + 1..end], is_small: false, icon: 42, rect: RECT::default() }
+            })
+            .collect();
+        let gap = self.px(GAP);
+        let room = w - self.px(16);
+        let mut widths: Vec<i32> = groups.iter().map(|g| measure(g, false)).collect();
+        let total = |widths: &[i32]| widths.iter().sum::<i32>() + gap * (widths.len() as i32 - 1);
+        for i in (0..groups.len()).rev() {
+            if total(&widths) <= room {
+                break;
+            }
+            groups[i].is_small = true;
+            widths[i] = measure(&groups[i], true);
+        }
+        // En la ventana mínima, además, se juntan los iconos.
+        if total(&widths) > room {
+            for (group, width) in groups.iter_mut().zip(&mut widths) {
+                group.icon = 34;
+                *width = measure(group, true);
+            }
+        }
+        let mut x = self.px(8);
+        for (group, width) in groups.iter_mut().zip(widths) {
+            group.rect = rect(x, self.px(TITLE_H + 5), width, self.px(RIBBON_H - 9));
+            x += width + gap;
+        }
+        groups
     }
 
     fn place_ribbon(&self, hots: &mut Vec<Hot>, w: i32) {
-        let cells = ribbon::cells(self.tab);
-        let label_w = |b: &Button| (gfx::text_width(self.fonts.small, b.label) + self.px(16)).max(self.px(56));
-        // Fuente, tamaño y cada uno de los dos estilos.
-        let letter = |compact: bool| if compact { [96, 42, 24] } else { [132, 48, 28] }.map(|v| self.px(v));
-        let swatch = |compact: bool| self.px(if compact { 20 } else { 24 });
-        let width = |c: &Cell, compact: bool| match c {
-            Cell::Button(_) if compact => self.px(42),
-            Cell::Button(b) => label_w(b),
-            Cell::Separator => self.px(13),
-            Cell::Colors => swatch(compact) * ribbon::COLORS.len() as i32,
-            Cell::Widths => swatch(compact) * WIDTHS.len() as i32,
-            Cell::Letter => letter(compact).iter().sum::<i32>() + letter(compact)[2],
-        };
-        let total: i32 = cells.iter().map(|c| width(c, false)).sum();
-        // Si no caben, los botones se quedan en su icono y la ayuda muestra el nombre.
-        let compact = total > w - self.px(16);
-        let (mut x, top, height) = (self.px(8), self.px(TITLE_H + 5), self.px(RIBBON_H - 10));
-        let swatch = swatch(compact);
-        let middle = top + (height - swatch) / 2;
-        for c in cells {
-            match c {
-                Cell::Button(b) => {
-                    hots.push(Hot { rect: rect(x, top, width(c, compact), height), item: Item::Ribbon(b) });
-                }
-                Cell::Separator => {}
-                Cell::Colors => {
-                    for (i, &color) in COLORS.iter().enumerate() {
-                        let r = rect(x + swatch * i as i32, middle, swatch, swatch);
-                        hots.push(Hot { rect: r, item: Item::Color(color) });
+        let height = self.px(RIBBON_H - 10 - GROUP_H);
+        for group in self.ribbon_groups(w) {
+            let (mut x, top) = (group.rect.left, group.rect.top);
+            let side = self.px(swatch(group.is_small));
+            let middle = top + (height - side) / 2;
+            for c in group.cells {
+                match c {
+                    Cell::Group(_) => {}
+                    Cell::Button(b) => {
+                        let label = (gfx::text_width(self.fonts.small, b.label) + self.px(16)).max(self.px(56));
+                        let width = if group.is_small { self.px(group.icon) } else { label };
+                        hots.push(Hot { rect: rect(x, top, width, height), item: Item::Ribbon(b) });
+                        x += width;
                     }
-                }
-                Cell::Widths => {
-                    for (i, &v) in WIDTHS.iter().enumerate() {
-                        let r = rect(x + swatch * i as i32, middle, swatch, swatch);
-                        hots.push(Hot { rect: r, item: Item::Width(v) });
+                    Cell::Colors => {
+                        for color in COLORS {
+                            hots.push(Hot { rect: rect(x, middle, side, side), item: Item::Color(color) });
+                            x += side;
+                        }
                     }
-                }
-                Cell::Letter => {
-                    let ([font, size, style], tall) = (letter(compact), self.px(28));
-                    let mut left = x;
-                    let y = top + (height - tall) / 2;
-                    let cells = [(Item::Font, font), (Item::Size, size), (Item::Bold, style), (Item::Italic, style)];
-                    for (item, width) in cells {
-                        hots.push(Hot { rect: rect(left, y, width, tall), item });
-                        left += width;
+                    Cell::Widths => {
+                        for v in WIDTHS {
+                            hots.push(Hot { rect: rect(x, middle, side, side), item: Item::Width(v) });
+                            x += side;
+                        }
+                    }
+                    Cell::Letter => {
+                        let tall = self.px(28);
+                        let y = top + (height - tall) / 2;
+                        let items = [Item::Font, Item::Size, Item::Bold, Item::Italic];
+                        x += self.px(LETTER_GAP);
+                        for (item, width) in items.into_iter().zip(&letter(group.is_small)[1..]) {
+                            hots.push(Hot { rect: rect(x, y, self.px(*width), tall), item });
+                            x += self.px(*width);
+                        }
                     }
                 }
             }
-            x += width(c, compact);
         }
     }
 

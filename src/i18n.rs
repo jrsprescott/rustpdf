@@ -198,6 +198,7 @@ mod tests {
         let ribbon = crate::ribbon::TABS.iter().flat_map(|(tab, name)| {
             let buttons = crate::ribbon::cells(*tab).iter().filter_map(|c| match c {
                 crate::ribbon::Cell::Button(b) => Some([b.label, b.hint]),
+                crate::ribbon::Cell::Group(name) => Some([*name, ""]),
                 _ => None,
             });
             buttons.flatten().chain([*name])

@@ -620,6 +620,10 @@ impl App {
                 self.tab = tab;
                 self.place();
             }
+            Item::MoreTabs => {
+                let hot = self.hots.iter().find(|h| h.item == item)?;
+                return Some(Action::PickTab((hot.rect.left, hot.rect.bottom)));
+            }
             Item::Color(c) => {
                 if self.uses_highlight() {
                     self.highlight = c;

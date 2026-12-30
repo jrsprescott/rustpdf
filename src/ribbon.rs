@@ -259,7 +259,8 @@ pub struct Button {
 #[derive(Debug)]
 pub enum Cell {
     Button(Button),
-    Separator,
+    /// Empieza un grupo, con el nombre que se muestra debajo.
+    Group(&'static str),
     Colors,
     Widths,
     /// Fuente, tamaño, negrita y cursiva de lo que se escribe.
@@ -273,21 +274,27 @@ pub enum Tab {
     Edit,
     Pages,
     Convert,
+    Sign,
+    Protect,
     Scans,
     Dossier,
-    Protect,
+    Tools,
     View,
 }
 
-pub const TABS: [(Tab, &str); 9] = [
+/// Cada pestaña responde a una pregunta: qué se quiere hacer. Una función está en una sola;
+/// «Inicio» repite las más usadas.
+pub const TABS: [(Tab, &str); 11] = [
     (Tab::Home, "Inicio"),
-    (Tab::Comment, "Comentar"),
     (Tab::Edit, "Editar"),
+    (Tab::Comment, "Comentar"),
     (Tab::Pages, "Páginas"),
     (Tab::Convert, "Convertir"),
+    (Tab::Sign, "Firmar"),
+    (Tab::Protect, "Proteger"),
     (Tab::Scans, "Escaneos"),
     (Tab::Dossier, "Expediente"),
-    (Tab::Protect, "Proteger"),
+    (Tab::Tools, "Herramientas"),
     (Tab::View, "Vista"),
 ];
 
@@ -353,100 +360,97 @@ pub static STATUS_RIGHT: [Button; 4] = [
     button(Cmd::ZoomIn, "\u{E710}", "", "Acercar (Ctrl++)"),
 ];
 
-static HOME: [Cell; 20] = [
+static HOME: [Cell; 17] = [
+    Cell::Group("Cursor"),
     tool(Tool::Hand, "\u{E815}", "Mano", "Arrastrar para desplazarse"),
     tool(Tool::Select, "\u{E8D3}", "Seleccionar", "Seleccionar y copiar texto"),
-    Cell::Separator,
+    Cell::Group("Archivo"),
     glyph(Cmd::Open, "\u{E8E5}", "Abrir", "Abrir un PDF (Ctrl+O)"),
     glyph(Cmd::Save, "\u{E74E}", "Guardar", "Guardar los cambios (Ctrl+S)"),
     glyph(Cmd::SaveAs, "\u{E792}", "Guardar como", "Guardar con otro nombre (Ctrl+Mayús+S)"),
     glyph(Cmd::Print, "\u{E749}", "Imprimir", "Imprimir (Ctrl+P)"),
-    Cell::Separator,
+    Cell::Group("Lo más usado"),
+    tool(Tool::TextBox, "\u{E8D2}", "Agregar texto", "Escribir en la página"),
     glyph(Cmd::SignDraw, "\u{EE56}", "Dibujar firma", "Dibujar la firma y colocarla en la página"),
-    glyph(Cmd::SignImage, "\u{E8B9}", "Firma imagen", "Colocar una firma guardada como imagen"),
     glyph(Cmd::Seal, "\u{E73A}", "Sello", "Poner un sello con fecha, número y responsable"),
-    Cell::Separator,
-    glyph(Cmd::FindInFolder, "\u{E721}", "En carpeta", "Buscar un texto en los PDF de una carpeta (Ctrl+Mayús+F)"),
     glyph(Cmd::Ocr, "\u{E8C1}", "Reconocer texto", "Permite buscar y copiar en documentos escaneados"),
-    Cell::Separator,
+    glyph(Cmd::Merge, "\u{EA3C}", "Fusionar", "Unir varios archivos en un PDF"),
     glyph(Cmd::Compress, "\u{E73F}", "Comprimir", "Crear una copia que ocupe menos"),
-    cell(Cmd::ToOffice(Kind::Word), Icon::Badge("W", WORD), "A Word", "Convertir a Word"),
-    cell(Cmd::ToOffice(Kind::Excel), Icon::Badge("X", EXCEL), "A Excel", "Convertir a Excel"),
-    Cell::Separator,
+    cell(Cmd::ToOffice(Kind::Word), Icon::Badge("W", WORD), "PDF a Word", "Convertir este PDF a Word"),
     glyph(Cmd::Assistant, "\u{E99A}", "Asistente", "Resumir el documento y hacerle preguntas, sin enviarlo a Internet"),
 ];
 
-static COMMENT: [Cell; 21] = [
+static EDIT: [Cell; 13] = [
+    Cell::Group("Texto del documento"),
+    tool(Tool::EditText, "\u{E8AC}", "Editar texto", "Cambiar una línea del documento"),
+    glyph(Cmd::Replace, "\u{E8EE}", "Reemplazar", "Cambiar un texto en todo el documento (Ctrl+H)"),
+    Cell::Group("Insertar"),
+    tool(Tool::TextBox, "\u{E8D2}", "Agregar texto", "Escribir en la página"),
+    glyph(Cmd::InsertImage, "\u{E8B9}", "Imagen", "Insertar una imagen"),
+    tool(Tool::Link, "\u{E71B}", "Enlace", "Arrastra para crear un enlace; haz clic en uno para cambiarlo"),
+    Cell::Group("Lo insertado"),
+    tool(
+        Tool::EditObject,
+        "\u{E7C2}",
+        "Mover o editar",
+        "Mover, cambiar de tamaño o borrar (Supr). Doble clic para editar",
+    ),
+    glyph(Cmd::Flatten, "\u{E81E}", "Fijar cambios", "Integrar comentarios y formularios en la página"),
+    Cell::Group("Color y letra"),
+    Cell::Colors,
+    Cell::Letter,
+];
+
+static COMMENT: [Cell; 25] = [
+    Cell::Group("Cursor"),
     tool(Tool::Select, "\u{E8D3}", "Seleccionar", "Seleccionar y copiar texto"),
-    Cell::Separator,
+    Cell::Group("Marcar texto"),
     mark(Markup::Highlight, "Resaltar", "Resaltar el texto seleccionado"),
     mark(Markup::Underline, "Subrayar", "Subrayar el texto seleccionado"),
     mark(Markup::StrikeOut, "Tachar", "Tachar el texto seleccionado"),
     mark(Markup::Squiggly, "Ondulado", "Subrayado ondulado"),
-    Cell::Separator,
+    Cell::Group("Notas"),
     tool(Tool::Note, "\u{E70B}", "Nota", "Añadir una nota"),
-    tool(Tool::TextBox, "\u{E8D2}", "Texto", "Escribir en la página"),
     tool(Tool::Callout, "\u{E90A}", "Llamada", "Arrastra desde lo que quieres señalar hasta el texto"),
-    Cell::Separator,
+    glyph(Cmd::Comments, "\u{E8F2}", "Comentarios", "Ver juntos todos los comentarios y guardar la lista"),
+    Cell::Group("Dibujar"),
     tool(Tool::Pen, "\u{EDC6}", "Lápiz", "Dibujar a mano"),
     cell(Cmd::Tool(Tool::Line), Icon::Line, "Línea", "Dibujar una línea"),
     tool(Tool::Arrow, "\u{E72A}", "Flecha", "Dibujar una flecha"),
     tool(Tool::Rectangle, "\u{E739}", "Rectángulo", "Dibujar un rectángulo"),
     tool(Tool::Ellipse, "\u{EA3A}", "Elipse", "Dibujar una elipse"),
     tool(Tool::Eraser, "\u{E75C}", "Borrador", "Borrar un comentario con un clic"),
-    glyph(Cmd::Comments, "\u{E8F2}", "Comentarios", "Ver juntos todos los comentarios y guardar la lista"),
-    Cell::Separator,
+    Cell::Group("Medir"),
+    tool(Tool::Distance, "\u{ED5E}", "Distancia", "Medir de un punto a otro"),
+    tool(Tool::Area, "\u{EF20}", "Área", "Medir un área: marca sus esquinas y termina con doble clic"),
+    glyph(Cmd::Scale, "\u{E799}", "Escala", "Elegir la escala y la unidad de las medidas"),
+    Cell::Group("Color y grosor"),
     Cell::Colors,
     Cell::Widths,
 ];
 
-static EDIT: [Cell; 19] = [
-    tool(Tool::EditText, "\u{E8AC}", "Editar texto", "Cambiar una línea del documento"),
-    glyph(Cmd::Replace, "\u{E8EE}", "Reemplazar", "Cambiar un texto en todo el documento (Ctrl+H)"),
-    tool(Tool::TextBox, "\u{E8D2}", "Agregar texto", "Escribir en la página"),
-    glyph(Cmd::InsertImage, "\u{E8B9}", "Imagen", "Insertar una imagen"),
-    tool(Tool::Link, "\u{E71B}", "Enlace", "Arrastra para crear un enlace; haz clic en uno para cambiarlo"),
-    tool(
-        Tool::EditObject,
-        "\u{E7C2}",
-        "Mover objeto",
-        "Mover, cambiar de tamaño o borrar (Supr). Doble clic para editar",
-    ),
-    Cell::Separator,
-    glyph(Cmd::SignDraw, "\u{EE56}", "Firma", "Dibujar la firma y colocarla en la página"),
-    glyph(Cmd::Seal, "\u{E73A}", "Sello", "Poner un sello con fecha, número y responsable"),
-    Cell::Separator,
-    glyph(Cmd::Band, "\u{E8A1}", "Encabezado", "Poner encabezado y pie en todas las páginas"),
-    glyph(Cmd::Watermark, "\u{EB42}", "Marca de agua", "Añadir un texto a todas las páginas"),
-    glyph(Cmd::NumberPages, "\u{E8EC}", "Numerar", "Numerar todas las páginas"),
-    glyph(Cmd::Folio, "\u{E9D5}", "Foliar", "Poner folios con el formato de la entidad"),
-    glyph(Cmd::Flatten, "\u{E81E}", "Fijar cambios", "Integrar comentarios y formularios en la página"),
-    Cell::Separator,
-    Cell::Colors,
-    Cell::Separator,
-    Cell::Letter,
-];
-
-static PAGES: [Cell; 16] = [
+static PAGES: [Cell; 17] = [
+    Cell::Group("Insertar"),
     glyph(Cmd::InsertBlank, "\u{E8A5}", "En blanco", "Insertar una página en blanco después de la actual"),
     glyph(Cmd::InsertPdf, "\u{E8B5}", "Insertar PDF", "Insertar las páginas de otro PDF o imagen"),
-    Cell::Separator,
+    Cell::Group("Páginas marcadas"),
     glyph(Cmd::DeletePages, "\u{E74D}", "Eliminar", "Eliminar las páginas marcadas en el panel"),
     glyph(Cmd::ExtractPages, "\u{EDE1}", "Extraer", "Guardar las páginas marcadas en otro PDF"),
     glyph(Cmd::RotatePages, "\u{E7AD}", "Girar", "Girar las páginas marcadas"),
-    Cell::Separator,
     glyph(Cmd::PageUp, "\u{E74A}", "Subir", "Mover la página hacia el principio"),
     glyph(Cmd::PageDown, "\u{E74B}", "Bajar", "Mover la página hacia el final"),
-    Cell::Separator,
+    Cell::Group("Unir y dividir"),
     glyph(Cmd::Merge, "\u{EA3C}", "Fusionar", "Unir varios archivos en un PDF"),
     glyph(Cmd::Split, "\u{E8C6}", "Dividir", "Crear un PDF por página"),
-    Cell::Separator,
+    Cell::Group("Todas las páginas"),
+    glyph(Cmd::Band, "\u{E8A1}", "Encabezado", "Poner encabezado y pie en todas las páginas"),
+    glyph(Cmd::Watermark, "\u{EB42}", "Marca de agua", "Añadir un texto a todas las páginas"),
+    glyph(Cmd::NumberPages, "\u{E8EC}", "Numerar", "Numerar todas las páginas"),
     glyph(Cmd::Resize, "\u{E7A8}", "Ajustar", "Pasar a A4, recortar márgenes o varias por hoja"),
-    glyph(Cmd::Compare, "\u{E8AB}", "Comparar", "Marcar lo que cambió respecto a una versión anterior"),
-    glyph(Cmd::Repair, "\u{E90F}", "Reparar PDF", "Intentar recuperar un archivo dañado"),
 ];
 
-static CONVERT: [Cell; 18] = [
+static CONVERT: [Cell; 12] = [
+    Cell::Group("Convertir este PDF"),
     cell(Cmd::ToOffice(Kind::Word), Icon::Badge("W", WORD), "PDF a Word", "Convertir este PDF a Word"),
     cell(Cmd::ToOffice(Kind::Excel), Icon::Badge("X", EXCEL), "PDF a Excel", "Convertir este PDF a Excel"),
     cell(
@@ -457,8 +461,8 @@ static CONVERT: [Cell; 18] = [
     ),
     glyph(Cmd::ToImages, "\u{E8B9}", "PDF a JPG", "Crear una imagen por página"),
     glyph(Cmd::ToText, "\u{E8A5}", "PDF a texto", "Guardar solo el texto"),
-    glyph(Cmd::Translate, "\u{F2B7}", "Traducir", "Traducir la selección o todo el documento, sin enviarlo a Internet"),
-    Cell::Separator,
+    glyph(Cmd::Archive, "\u{E7B8}", "PDF/A", "Crear una copia para archivo a largo plazo"),
+    Cell::Group("Crear un PDF"),
     cell(Cmd::FromOffice(Kind::Word), Icon::Badge("W", WORD), "Word a PDF", "Convertir documentos de Word a PDF"),
     cell(Cmd::FromOffice(Kind::Excel), Icon::Badge("X", EXCEL), "Excel a PDF", "Convertir libros de Excel a PDF"),
     cell(
@@ -468,80 +472,104 @@ static CONVERT: [Cell; 18] = [
         "Convertir presentaciones a PDF",
     ),
     glyph(Cmd::FromImages, "\u{E8B9}", "JPG a PDF", "Unir imágenes en un PDF"),
-    Cell::Separator,
-    glyph(Cmd::Scan, "\u{E8FE}", "Escanear", "Digitalizar hojas a un PDF"),
-    glyph(Cmd::FormData, "\u{E9F9}", "Formularios", "Reunir en una hoja de Excel lo escrito en varios formularios PDF"),
-    glyph(Cmd::Batch, "\u{E8B7}", "Por lotes", "Aplicar una tarea a todos los archivos de una carpeta"),
-    Cell::Separator,
-    glyph(Cmd::Merge, "\u{EA3C}", "Fusionar PDF", "Unir varios archivos en un PDF"),
-    glyph(Cmd::Compress, "\u{E73F}", "Comprimir", "Crear una copia que ocupe menos"),
 ];
 
-static SCANS: [Cell; 10] = [
-    glyph(Cmd::Scan, "\u{E8FE}", "Escanear", "Digitalizar hojas a un PDF"),
-    glyph(Cmd::CleanScan, "\u{E771}", "Limpiar", "Quitar hojas en blanco, enderezar e intercalar caras"),
-    glyph(Cmd::Ocr, "\u{E8C1}", "Reconocer texto", "Permite buscar y copiar en documentos escaneados"),
-    glyph(Cmd::Handwriting, "\u{EE56}", "Letra manuscrita", "Pasar a texto lo escrito a mano, sin enviarlo a Internet"),
-    glyph(Cmd::OcrLanguages, "\u{F2B7}", "Idiomas", "Elegir o descargar los idiomas que se reconocen"),
-    Cell::Separator,
-    glyph(Cmd::SplitLot, "\u{E8C6}", "Separar por QR", "Repartir un lote escaneado en archivos"),
-    glyph(Cmd::Sheets, "\u{ED14}", "Hojas QR", "Crear hojas separadoras para imprimir"),
-    Cell::Separator,
-    glyph(Cmd::Watch, "\u{E890}", "Vigilar carpeta", "Procesar lo que llegue a una carpeta; otra pulsación lo detiene"),
+static SIGN: [Cell; 7] = [
+    Cell::Group("Firma a mano y sello"),
+    glyph(Cmd::SignDraw, "\u{EE56}", "Dibujar firma", "Dibujar la firma y colocarla en la página"),
+    glyph(Cmd::SignImage, "\u{E8B9}", "Firma con imagen", "Colocar una firma guardada como imagen"),
+    glyph(Cmd::Seal, "\u{E73A}", "Sello", "Poner un sello con fecha, número y responsable"),
+    Cell::Group("Firma con certificado"),
+    glyph(Cmd::SignDigital, "\u{EB95}", "Firma digital", "Firmar una copia con tu certificado o DNI electrónico"),
+    glyph(Cmd::SignMany, "\u{E762}", "Firmar varios", "Firmar de una vez varios PDF con el mismo certificado"),
 ];
 
-static DOSSIER: [Cell; 16] = [
-    glyph(Cmd::Dossier, "\u{E8F1}", "Armar expediente", "Unir archivos con carátula, índice y folios"),
-    glyph(Cmd::Merge, "\u{EA3C}", "Fusionar", "Unir varios archivos en un PDF"),
-    glyph(Cmd::Folio, "\u{E9D5}", "Foliar", "Numerar las hojas del documento"),
-    glyph(Cmd::CheckNumbers, "\u{E9D9}", "Revisar folios", "Buscar páginas faltantes, repetidas o fuera de su sitio"),
-    Cell::Separator,
-    glyph(Cmd::AddBookmark, "\u{E8A4}", "Marcador", "Añadir un marcador a la página actual"),
-    glyph(Cmd::RenameBookmark, "\u{E8AC}", "Renombrar", "Cambiar el nombre del marcador elegido en el índice"),
-    glyph(Cmd::RemoveBookmark, "\u{E74D}", "Quitar", "Quitar el marcador elegido en el índice"),
-    glyph(Cmd::AutoBookmarks, "\u{E8FD}", "Crear índice", "Crear los marcadores a partir de los títulos del documento"),
-    Cell::Separator,
-    glyph(Cmd::Properties, "\u{E946}", "Propiedades", "Ver y cambiar título, autor y asunto"),
-    glyph(Cmd::Attachments, "\u{E723}", "Adjuntos", "Ver, guardar, quitar o agregar archivos adjuntos"),
-    glyph(Cmd::HiddenData, "\u{ED1A}", "Datos ocultos", "Quitar autor, comentarios, adjuntos y programas"),
-    Cell::Separator,
-    glyph(Cmd::Archive, "\u{E7B8}", "PDF/A", "Crear una copia para archivo a largo plazo"),
-    glyph(Cmd::Audit, "\u{E776}", "Accesibilidad", "Informe de lo que impide leerlo con un lector de pantalla"),
-];
-
-static PROTECT: [Cell; 13] = [
+static PROTECT: [Cell; 12] = [
+    Cell::Group("Contraseña"),
+    glyph(Cmd::Protect, "\u{E72E}", "Poner contraseña", "Crear una copia que pida contraseña"),
+    glyph(Cmd::Unlock, "\u{E785}", "Quitar contraseña", "Crear una copia sin contraseña"),
+    Cell::Group("Censurar"),
     tool(Tool::Redact, "\u{E7E6}", "Marcar zona", "Arrastra sobre lo que quieras borrar para siempre"),
     glyph(Cmd::RedactHits, "\u{E721}", "Marcar búsqueda", "Marcar todas las coincidencias del buscador"),
     glyph(Cmd::RedactPersonal, "\u{E77B}", "Datos personales", "Marcar posibles DNI, celulares y correos"),
     glyph(Cmd::RedactClear, "\u{E711}", "Quitar marcas", "Quitar las marcas sin censurar nada"),
     glyph(Cmd::RedactApply, "\u{E73E}", "Aplicar censura", "Borrar de verdad lo marcado"),
-    Cell::Separator,
-    glyph(Cmd::Protect, "\u{E72E}", "Poner contraseña", "Crear una copia que pida contraseña"),
-    glyph(Cmd::Unlock, "\u{E785}", "Quitar contraseña", "Crear una copia sin contraseña"),
-    Cell::Separator,
-    glyph(Cmd::SignDigital, "\u{EB95}", "Firma digital", "Firmar una copia con tu certificado o DNI electrónico"),
-    glyph(Cmd::SignMany, "\u{E762}", "Firmar varios", "Firmar de una vez varios PDF con el mismo certificado"),
-    Cell::Separator,
+    Cell::Group("Privacidad y seguridad"),
+    glyph(Cmd::HiddenData, "\u{ED1A}", "Datos ocultos", "Quitar autor, comentarios, adjuntos y programas"),
     glyph(Cmd::Review, "\u{EA18}", "Revisar seguridad", "Buscar programas, enlaces engañosos y otros peligros"),
 ];
 
-static VIEW: [Cell; 24] = [
+static SCANS: [Cell; 11] = [
+    Cell::Group("Digitalizar"),
+    glyph(Cmd::Scan, "\u{E8FE}", "Escanear", "Digitalizar hojas a un PDF"),
+    glyph(Cmd::CleanScan, "\u{E771}", "Limpiar", "Quitar hojas en blanco, enderezar e intercalar caras"),
+    Cell::Group("Reconocer"),
+    glyph(Cmd::Ocr, "\u{E8C1}", "Reconocer texto", "Permite buscar y copiar en documentos escaneados"),
+    glyph(Cmd::Handwriting, "\u{EE56}", "Letra manuscrita", "Pasar a texto lo escrito a mano, sin enviarlo a Internet"),
+    glyph(Cmd::OcrLanguages, "\u{F2B7}", "Idiomas a leer", "Elegir o descargar los idiomas que se reconocen"),
+    Cell::Group("Lotes"),
+    glyph(Cmd::SplitLot, "\u{E8C6}", "Separar por QR", "Repartir un lote escaneado en archivos"),
+    glyph(Cmd::Sheets, "\u{ED14}", "Hojas QR", "Crear hojas separadoras para imprimir"),
+    glyph(Cmd::Watch, "\u{E890}", "Vigilar carpeta", "Procesar lo que llegue a una carpeta; otra pulsación lo detiene"),
+];
+
+static DOSSIER: [Cell; 9] = [
+    Cell::Group("Armar y foliar"),
+    glyph(Cmd::Dossier, "\u{E8F1}", "Armar expediente", "Unir archivos con carátula, índice y folios"),
+    glyph(Cmd::Folio, "\u{E9D5}", "Foliar", "Poner folios con el formato de la entidad"),
+    glyph(Cmd::CheckNumbers, "\u{E9D9}", "Revisar folios", "Buscar páginas faltantes, repetidas o fuera de su sitio"),
+    Cell::Group("Índice"),
+    glyph(Cmd::AutoBookmarks, "\u{E8FD}", "Crear índice", "Crear los marcadores a partir de los títulos del documento"),
+    glyph(Cmd::AddBookmark, "\u{E8A4}", "Marcador", "Añadir un marcador a la página actual"),
+    glyph(Cmd::RenameBookmark, "\u{E8AC}", "Renombrar marcador", "Cambiar el nombre del marcador elegido en el índice"),
+    glyph(Cmd::RemoveBookmark, "\u{E74D}", "Quitar marcador", "Quitar el marcador elegido en el índice"),
+];
+
+static TOOLS: [Cell; 18] = [
+    Cell::Group("Este documento"),
+    glyph(Cmd::Compress, "\u{E73F}", "Comprimir", "Crear una copia que ocupe menos"),
+    glyph(Cmd::Compare, "\u{E8AB}", "Comparar", "Marcar lo que cambió respecto a una versión anterior"),
+    glyph(Cmd::Translate, "\u{F2B7}", "Traducir", "Traducir la selección o todo el documento, sin enviarlo a Internet"),
+    glyph(Cmd::Assistant, "\u{E99A}", "Asistente", "Resumir el documento y hacerle preguntas, sin enviarlo a Internet"),
+    Cell::Group("Información"),
+    glyph(Cmd::Properties, "\u{E946}", "Propiedades", "Ver y cambiar título, autor y asunto"),
+    glyph(Cmd::Attachments, "\u{E723}", "Adjuntos", "Ver, guardar, quitar o agregar archivos adjuntos"),
+    glyph(Cmd::Audit, "\u{E776}", "Accesibilidad", "Informe de lo que impide leerlo con un lector de pantalla"),
+    Cell::Group("Otros archivos"),
+    glyph(
+        Cmd::FindInFolder,
+        "\u{E721}",
+        "Buscar en carpeta",
+        "Buscar un texto en los PDF de una carpeta (Ctrl+Mayús+F)",
+    ),
+    glyph(Cmd::Batch, "\u{E8B7}", "Por lotes", "Aplicar una tarea a todos los archivos de una carpeta"),
+    glyph(
+        Cmd::FormData,
+        "\u{E9F9}",
+        "Formularios a Excel",
+        "Reunir en una hoja de Excel lo escrito en varios formularios PDF",
+    ),
+    glyph(Cmd::Repair, "\u{E90F}", "Reparar PDF", "Intentar recuperar un archivo dañado"),
+    Cell::Group("Programa"),
+    glyph(Cmd::Language, "\u{E774}", "Idioma", "Elegir el idioma del programa"),
+    glyph(Cmd::Updates, "\u{E895}", "Actualizar", "Buscar una versión nueva de RustPDF"),
+    glyph(Cmd::ShowLog, "\u{E7BA}", "Registro", "Ver los errores anotados en este equipo"),
+];
+
+static VIEW: [Cell; 17] = [
+    Cell::Group("Tamaño"),
     glyph(Cmd::FitWidth, "\u{E8AB}", "Ancho", "Ajustar al ancho (Ctrl+2)"),
     glyph(Cmd::FitPage, "\u{E9A6}", "Página", "Página completa (Ctrl+0)"),
     glyph(Cmd::ActualSize, "\u{E8A3}", "Tamaño real", "Ver al 100 % (Ctrl+1)"),
     glyph(Cmd::RotateView, "\u{E7AD}", "Girar vista", "Girar la vista sin cambiar el archivo (Ctrl+R)"),
-    Cell::Separator,
+    Cell::Group("Disposición"),
     glyph(Cmd::Columns(1), "\u{E7C3}", "Una página", "Una página por fila"),
     glyph(Cmd::Columns(2), "\u{E89A}", "Dos páginas", "Dos páginas por fila"),
-    Cell::Separator,
+    Cell::Group("Color de la página"),
     glyph(Cmd::Tint(Tint::None), "\u{E706}", "Normal", "Colores originales"),
     glyph(Cmd::Tint(Tint::Sepia), "\u{E793}", "Sepia", "Fondo cálido para leer"),
     glyph(Cmd::Tint(Tint::Dark), "\u{E708}", "Nocturno", "Páginas oscuras"),
-    Cell::Separator,
-    tool(Tool::Distance, "\u{ED5E}", "Distancia", "Medir de un punto a otro"),
-    tool(Tool::Area, "\u{EF20}", "Área", "Medir un área: marca sus esquinas y termina con doble clic"),
-    glyph(Cmd::Scale, "\u{E799}", "Escala", "Elegir la escala y la unidad de las medidas"),
-    Cell::Separator,
+    Cell::Group("Lectura"),
     glyph(
         Cmd::ReadAloud,
         "\u{E767}",
@@ -551,10 +579,6 @@ static VIEW: [Cell; 24] = [
     glyph(Cmd::AutoScroll, "\u{EC8F}", "Desplazar solo", "Desplazamiento automático"),
     glyph(Cmd::Slides, "\u{E786}", "Presentar", "Presentar a pantalla completa, página por página (F5)"),
     glyph(Cmd::FullScreen, "\u{E740}", "Modo lectura", "Pantalla completa (F11)"),
-    Cell::Separator,
-    glyph(Cmd::Language, "\u{E774}", "Idioma", "Elegir el idioma del programa"),
-    glyph(Cmd::Updates, "\u{E895}", "Actualizar", "Buscar una versión nueva de RustPDF"),
-    glyph(Cmd::ShowLog, "\u{E7BA}", "Registro", "Ver los errores anotados en este equipo"),
 ];
 
 pub fn cells(tab: Tab) -> &'static [Cell] {
@@ -564,20 +588,35 @@ pub fn cells(tab: Tab) -> &'static [Cell] {
         Tab::Edit => &EDIT,
         Tab::Pages => &PAGES,
         Tab::Convert => &CONVERT,
+        Tab::Sign => &SIGN,
         Tab::Scans => &SCANS,
         Tab::Dossier => &DOSSIER,
         Tab::Protect => &PROTECT,
+        Tab::Tools => &TOOLS,
         Tab::View => &VIEW,
     }
 }
 
+/// Botón de una orden y la pestaña donde está. «Inicio» solo cuenta para lo que no está en otra.
+pub fn all() -> impl Iterator<Item = (Tab, &'static Button)> {
+    let tabs = TABS.iter().skip(1).chain(TABS.first());
+    tabs.flat_map(|(tab, _)| {
+        cells(*tab).iter().filter_map(|c| if let Cell::Button(b) = c { Some((*tab, b)) } else { None })
+    })
+}
+
 /// Botones de la pantalla inicial.
 pub fn cards() -> impl Iterator<Item = &'static Button> {
-    CONVERT.iter().filter_map(|c| match c {
-        // Reunir formularios no crea un PDF.
-        Cell::Button(b) if b.cmd.works_empty() && b.cmd != Cmd::FormData => Some(b),
-        _ => None,
-    })
+    const START: [Cmd; 7] = [
+        Cmd::FromOffice(Kind::Word),
+        Cmd::FromOffice(Kind::Excel),
+        Cmd::FromOffice(Kind::PowerPoint),
+        Cmd::FromImages,
+        Cmd::Scan,
+        Cmd::Batch,
+        Cmd::Merge,
+    ];
+    START.iter().filter_map(|cmd| all().find(|(_, b)| b.cmd == *cmd).map(|(_, b)| b))
 }
 
 #[cfg(test)]
@@ -605,5 +644,26 @@ mod tests {
     #[test]
     fn start_screen_offers_conversions() {
         assert_eq!(cards().count(), 7);
+        assert!(cards().all(|b| b.cmd.works_empty()));
+    }
+
+    /// Lo mismo en dos pestañas, o con dos nombres, confunde.
+    #[test]
+    fn every_function_has_one_place_and_one_name() {
+        let buttons: Vec<_> = all().collect();
+        for (tab, button) in &buttons {
+            if button.cmd == Cmd::Tool(Tool::Select) {
+                continue;
+            }
+            let places = buttons.iter().filter(|(t, b)| b.cmd == button.cmd && *t != Tab::Home).count();
+            assert!(places <= 1, "«{}» está en {places} pestañas", button.label);
+            let same = buttons.iter().filter(|(_, b)| b.cmd == button.cmd).all(|(_, b)| *b == *button);
+            assert!(same, "«{}» tiene otro nombre en otra pestaña", button.label);
+            let twins = buttons.iter().filter(|(t, b)| t == tab && b.label == button.label).count();
+            assert_eq!(twins, 1, "«{}» se repite en su pestaña", button.label);
+        }
+        for (tab, name) in TABS {
+            assert!(matches!(cells(tab).first(), Some(Cell::Group(_))), "«{name}» empieza con un grupo");
+        }
     }
 }

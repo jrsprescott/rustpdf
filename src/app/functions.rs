@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::i18n::tr;
-use crate::ribbon::{TABS, cells};
 use crate::text::words;
 
 /// Función encontrada, con la pestaña donde está su botón si está en una.
@@ -61,12 +60,10 @@ const SYNONYMS: [(Cmd, &str); 43] = [
 /// Lo que se ofrece antes de escribir nada.
 const SUGGESTED: [Cmd; MAX_FUNCTIONS] = [Cmd::Folio, Cmd::SignDigital, Cmd::Compress, Cmd::Ocr, Cmd::Merge];
 
-/// Todas las funciones, una vez cada una, en la primera pestaña donde aparecen.
+/// Todas las funciones, una vez cada una, en su propia pestaña antes que en «Inicio».
 fn all() -> Vec<Function> {
     let mut out: Vec<Function> = Vec::new();
-    let buttons = TABS.iter().flat_map(|(tab, _)| {
-        cells(*tab).iter().filter_map(|c| if let Cell::Button(b) = c { Some((Some(*tab), b)) } else { None })
-    });
+    let buttons = ribbon::all().map(|(tab, b)| (Some(tab), b));
     for (tab, button) in buttons.chain([(None, &ribbon::THEME), (None, &ribbon::QUICK[0])]) {
         if !out.iter().any(|(_, b)| b.cmd == button.cmd) {
             out.push((tab, button));

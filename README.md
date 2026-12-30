@@ -11,17 +11,17 @@ documento firmado (envía solo el número del certificado).
 
 | Caso | Cómo |
 |---|---|
-| Una PC | Descargar `RustPDF-1.8.0-x64.msi` de [Releases](https://github.com/jrsprescott/rustpdf/releases) y abrirlo (pide administrador e instala para todos los usuarios) |
-| Muchas PC, sin ventanas | `msiexec /i RustPDF-1.8.0-x64.msi /qn` |
+| Una PC | Descargar `RustPDF-1.9.0-x64.msi` de [Releases](https://github.com/jrsprescott/rustpdf/releases) y abrirlo (pide administrador e instala para todos los usuarios) |
+| Muchas PC, sin ventanas | `msiexec /i RustPDF-1.9.0-x64.msi /qn` |
 | Actualizar | Pulsar «Actualizar» en el aviso, o instalar el MSI nuevo encima; reemplaza la versión anterior |
-| Sin avisos de versiones nuevas | `msiexec /i RustPDF-1.8.0-x64.msi /qn ACTUALIZAR=0` (se recuerda en las siguientes; `ACTUALIZAR=1` los devuelve) |
-| Sin icono en el escritorio | `msiexec /i RustPDF-1.8.0-x64.msi /qn ESCRITORIO=0` (se recuerda en las siguientes; `ESCRITORIO=1` lo devuelve) |
-| Desinstalar | *Configuración → Aplicaciones*, o `msiexec /x RustPDF-1.8.0-x64.msi /qn` |
+| Sin avisos de versiones nuevas | `msiexec /i RustPDF-1.9.0-x64.msi /qn ACTUALIZAR=0` (se recuerda en las siguientes; `ACTUALIZAR=1` los devuelve) |
+| Sin icono en el escritorio | `msiexec /i RustPDF-1.9.0-x64.msi /qn ESCRITORIO=0` (se recuerda en las siguientes; `ESCRITORIO=1` lo devuelve) |
+| Desinstalar | *Configuración → Aplicaciones*, o `msiexec /x RustPDF-1.9.0-x64.msi /qn` |
 | Sin instalar | Copiar `rustpdf.exe`, `pdfium.dll` y las carpetas `ocr` e `ia` juntos (sin vista previa en el Explorador) |
 
 Al abrirse, y como mucho una vez al día, RustPDF pregunta a GitHub si hay una versión nueva y lo muestra en una franja
 azul. **Nada se descarga ni se instala sin pulsar «Actualizar»**, y Windows pide permiso de administrador. No se envía
-ningún dato del usuario ni de sus documentos. Cada persona puede quitar el aviso en *Vista → Actualizar*. Solo se
+ningún dato del usuario ni de sus documentos. Cada persona puede quitar el aviso en *Herramientas → Actualizar*. Solo se
 aceptan versiones firmadas con la clave del proyecto, que no está en GitHub.
 
 Windows no permite que un instalador se ponga como lector predeterminado. El usuario lo elige en *Abrir con → Siempre*.
@@ -37,17 +37,21 @@ El MSI no lleva firma de código, así que Windows puede mostrar «Editor descon
 
 ## Qué hace
 
+Cada función está en una sola pestaña, según lo que se quiere hacer. «Inicio» repite las más usadas.
+
 | Pestaña | Funciones |
 |---|---|
-| Inicio | Seleccionar, guardar, imprimir, firma dibujada o por imagen, sello, asistente, rellenar formularios, reconocer texto (OCR), buscar en una carpeta |
-| Comentar | Resaltar, subrayar, tachar, nota, texto, llamada, lápiz, formas, borrador, lista de comentarios |
-| Editar | Cambiar una línea de texto, buscar y reemplazar, enlaces, encabezado y pie, agregar texto con la fuente, el tamaño y el color que elijas, insertar imágenes y firmas quitándoles el fondo, mover, editar con doble clic y borrar lo insertado, marca de agua, numerar, foliar |
-| Páginas | Insertar, eliminar, extraer, girar, mover, fusionar, dividir, ajustar a A4, recortar márgenes, 2 o 4 por hoja, comparar versiones, reparar |
-| Convertir | PDF a Word, Excel, PowerPoint, JPG y texto; traducir a PDF con el mismo diseño o a Word; reunir formularios en Excel; Office e imágenes a PDF; escanear, trabajo por lotes, comprimir |
-| Escaneos | Escanear, reconocer texto, leer letra manuscrita, elegir los idiomas, limpiar (hojas en blanco, torcidas o giradas, intercalar reversos), separar lotes con hojas QR, vigilar una carpeta |
-| Expediente | Armar expediente con carátula, índice y folios; revisar la numeración; marcadores a mano o automáticos, propiedades, adjuntos, datos ocultos, PDF/A, informe de accesibilidad |
-| Proteger | Censurar zonas, búsquedas o datos personales; poner y quitar contraseña; firmar uno o varios documentos con certificado o DNI electrónico; revisar si trae contenido peligroso |
-| Vista | Una o dos páginas, sepia, nocturno, medir distancias y áreas, leer en voz alta, desplazamiento automático, presentación a pantalla completa, modo lectura, idioma del programa, registro de errores |
+| Inicio | Mano, seleccionar, abrir, guardar, imprimir y lo más usado de las demás pestañas |
+| Editar | Cambiar una línea de texto, buscar y reemplazar; agregar texto con la fuente, el tamaño y el color que elijas, imágenes sin fondo y enlaces; mover, editar con doble clic y borrar lo insertado; fijar cambios |
+| Comentar | Resaltar, subrayar, tachar, nota, llamada, lista de comentarios, lápiz, formas, borrador, medir distancias y áreas |
+| Páginas | Insertar, eliminar, extraer, girar, mover, fusionar, dividir; encabezado y pie, marca de agua, numerar, ajustar a A4, recortar márgenes, 2 o 4 por hoja |
+| Convertir | PDF a Word, Excel, PowerPoint, JPG, texto y PDF/A; Office e imágenes a PDF |
+| Firmar | Firma dibujada o con imagen y sello; firmar uno o varios documentos con certificado o DNI electrónico |
+| Proteger | Poner y quitar contraseña; censurar zonas, búsquedas o datos personales; quitar datos ocultos; revisar si trae contenido peligroso |
+| Escaneos | Escanear, limpiar (hojas en blanco, torcidas o giradas, intercalar reversos), reconocer texto (OCR), leer letra manuscrita, elegir los idiomas, separar lotes con hojas QR, vigilar una carpeta |
+| Expediente | Armar expediente con carátula, índice y folios; foliar, revisar la numeración; marcadores a mano o automáticos |
+| Herramientas | Comprimir, comparar versiones, traducir, asistente; propiedades, adjuntos, informe de accesibilidad; buscar en una carpeta, trabajo por lotes, reunir formularios en Excel, reparar; idioma, actualizaciones y registro de errores |
+| Vista | Zoom, una o dos páginas, sepia, nocturno, leer en voz alta, desplazamiento automático, presentación a pantalla completa, modo lectura |
 
 - **Elementos insertados:** el panel «Elementos» reúne los textos, imágenes, firmas, sellos, dibujos y notas del
   documento. Desde él, o con doble clic en la página, se vuelven a editar, también después de guardar.
@@ -79,7 +83,7 @@ El MSI no lleva firma de código, así que Windows puede mostrar «Editor descon
   campo. Solo lee campos rellenables; los archivos con problemas quedan anotados.
 - **Buscar y reemplazar:** cambia el texto dentro de cada línea. No cambia lo que está partido entre dos líneas ni lo que es
   imagen, y avisa de cuántos casos quedaron sin cambiar.
-- **Medir:** elige primero la escala del plano en «Vista → Escala». El resultado depende de que el PDF conserve su tamaño real.
+- **Medir:** elige primero la escala del plano en «Comentar → Escala». El resultado depende de que el PDF conserve su tamaño real.
 - **Leer en voz alta:** usa las voces instaladas en Windows, sin Internet.
 - **Asistente:** resume el documento y responde preguntas citando la página. Las preguntas habituales se pueden guardar. Funciona en el propio equipo, con llama.cpp;
   el documento no sale de él. La primera vez hay que descargar un modelo: «Ligero» (1,2 GB, para PC con 8 GB de memoria)
@@ -90,7 +94,7 @@ El MSI no lleva firma de código, así que Windows puede mostrar «Editor descon
 - **Contenido peligroso:** al abrir un PDF se avisa si trae programas, archivos ejecutables, envío de datos o enlaces que
   dicen una cosa y abren otra. RustPDF no ejecuta nada de eso y puede quitarlo; en los firmados solo avisa.
 - **Idiomas:** el programa está en español, inglés, portugués, francés, alemán e italiano (las traducciones se hicieron con
-  ayuda de IA). El reconocimiento de texto trae español e inglés; los demás se descargan en «Escaneos → Idiomas».
+  ayuda de IA). El reconocimiento de texto trae español e inglés; los demás se descargan en «Escaneos → Idiomas a leer».
 - **Censura:** borra de verdad lo marcado. La página pasa a ser una imagen con su texto visible buscable, y del documento
   se quitan también autor, índice, adjuntos y formularios. Si la página usa plantillas o campos, que otras páginas
   podrían compartir, todo el documento pasa a imagen. La búsqueda de datos personales solo sugiere: revisa siempre.

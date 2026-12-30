@@ -814,6 +814,13 @@ fn run(hwnd: HWND, action: Action) {
                 with(|a| a.set_look(Look::Font(names[name].clone())));
             }
         }
+        Action::PickTab(at) => {
+            let Some(tabs) = with(|a| a.hidden_tabs()) else { return };
+            let names: Vec<String> = tabs.iter().map(|t| i18n::tr(t.1).into_owned()).collect();
+            if let Some(i) = pick(hwnd, at, &names, None) {
+                with(|a| a.open_tab(tabs[i].0));
+            }
+        }
         Action::PickSize(at) => {
             let Some(current) = with(|a| a.letter().1) else { return };
             let names = app::SIZES.map(|s| s.to_string());

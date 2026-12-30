@@ -36,6 +36,7 @@ impl App {
             Item::Tab(tab) => {
                 ribbon::TABS.iter().find(|t| t.0 == tab).map_or_else(String::new, |t| format!("Pestaña {}", t.1))
             }
+            Item::MoreTabs => "Más pestañas".into(),
             Item::Color(c) => format!("Color {}", color_name(c).to_lowercase()),
             Item::Width(w) => format!("Grosor {w} puntos"),
             Item::Font => format!("Tipo de letra: {}", self.font),

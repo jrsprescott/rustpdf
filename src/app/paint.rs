@@ -80,21 +80,22 @@ impl App {
         c.fill(rect(0, 0, w, title + ribbon), t.surface);
         c.fill(rect(0, title + ribbon - 1, w, 1), t.border);
         // Fondo común de las pestañas, como un control segmentado.
-        let tabs = self.hots.iter().filter(|h| matches!(h.item, Item::Tab(_))).map(|h| h.rect);
+        let tabs = self.hots.iter().filter(|h| matches!(h.item, Item::Tab(_) | Item::MoreTabs)).map(|h| h.rect);
         if let Some(all) = tabs.reduce(|a, b| RECT { right: b.right, ..a }) {
             c.round(inset(all, -self.px(3)), self.px(11), Some(mix(t.canvas, t.surface, 60)), None);
         }
-        let mut x = self.px(8);
-        for cell in ribbon::cells(self.tab) {
-            // Los separadores se dibujan entre los botones ya colocados.
-            if let Cell::Button(b) = cell
-                && let Some(hot) = self.hots.iter().find(|h| h.item == Item::Ribbon(b))
-            {
-                if hot.rect.left > x + self.px(4) {
-                    let middle = (x + hot.rect.left) / 2;
-                    c.fill(rect(middle, title + self.px(14), 1, ribbon - self.px(28)), t.border);
-                }
-                x = hot.rect.right;
+        let groups = self.ribbon_groups(w);
+        for (i, group) in groups.iter().enumerate() {
+            let r = group.rect;
+            c.text(
+                self.fonts.small,
+                group.name,
+                RECT { top: r.bottom - self.px(GROUP_H), ..r },
+                t.muted,
+                Align::Center,
+            );
+            if i > 0 {
+                c.fill(rect(r.left - self.px(7), r.top + self.px(4), 1, r.bottom - r.top - self.px(8)), t.border);
             }
         }
         if self.docs_height() > 0 {
@@ -170,6 +171,12 @@ impl App {
                     t.muted
                 };
                 c.text(self.fonts.bold, label, r, color, Align::Center);
+            }
+            Item::MoreTabs => {
+                if hovered {
+                    c.round(r, self.px(8), Some(mix(t.canvas, t.surface, 150)), None);
+                }
+                c.text(self.fonts.icons, "\u{E712}", r, if hovered { t.text } else { t.muted }, Align::Center);
             }
             Item::Color(color) => {
                 let current = if self.uses_highlight() { self.highlight } else { self.color };
@@ -859,7 +866,8 @@ impl App {
         let Some(hot) = hot else { return };
         let hint = match hot.item {
             Item::Ribbon(b) | Item::Small(b) | Item::Card(b) => b.hint.to_owned(),
-            Item::Font
+            Item::MoreTabs
+            | Item::Font
             | Item::Size
             | Item::Bold
             | Item::Italic
