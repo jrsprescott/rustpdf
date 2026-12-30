@@ -3,12 +3,14 @@
 mod access;
 mod chat;
 mod dialog;
+mod elements;
 mod form;
 mod functions;
 mod input;
 mod narration;
 mod paint;
 
+pub use elements::{Look, SIZES, field_on_page};
 pub use input::Pointer;
 
 use std::cell::RefCell;
@@ -20,10 +22,11 @@ use std::rc::Rc;
 
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::{DeleteObject, HFONT, InvalidateRect};
+use windows_sys::Win32::UI::Controls::{EM_SETMARGINS, EM_SETSEL};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW, KillTimer, MoveWindow, SW_HIDE,
-    SW_SHOWNA, SendMessageW, SetCursor, SetTimer, SetWindowTextW, ShowWindow, WM_SETFONT,
+    EC_LEFTMARGIN, EC_RIGHTMARGIN, GetClientRect, GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW, KillTimer,
+    MoveWindow, SW_HIDE, SW_SHOWNA, SendMessageW, SetCursor, SetTimer, SetWindowTextW, ShowWindow, WM_SETFONT,
 };
 
 use crate::batch::Task;
@@ -33,9 +36,9 @@ use crate::gfx::{self, rect, text_width};
 use crate::layout::{Anchor, Fit, Layout, PxRect};
 use crate::lots::Marker;
 use crate::orders::{self, Ask, Make, Order, TranslatedAs};
-use crate::pdfium::{AnnotInfo, Edit, LineInfo, Link, PdfError, Region, Rgb, Target};
+use crate::pdfium::{AnnotInfo, Edit, LineInfo, Link, PdfError, Region, Rgb, Target, Typed};
 use crate::recovery::Orphan;
-use crate::ribbon::{self, Button, COLORS, Cell, Cmd, Kind, SIZES, Tab, Tint, Tool, WIDTHS};
+use crate::ribbon::{self, Button, COLORS, Cell, Cmd, Kind, Tab, Tint, Tool, WIDTHS};
 use crate::seals::Draft;
 use crate::settings::Settings;
 use crate::sign::Signing;
@@ -96,6 +99,9 @@ pub enum Action {
     ChooseStamp {
         is_signature: bool,
     },
+    /// Menú con las fuentes instaladas, o con los tamaños, en un punto de la ventana.
+    PickFont((i32, i32)),
+    PickSize((i32, i32)),
     ChooseBatch,
     Scan {
         with_text: bool,
@@ -170,6 +176,8 @@ enum Side {
     Thumbs,
     Outline,
     Signatures,
+    /// Lo que se ha insertado en el documento.
+    Elements,
 }
 
 /// Zona sensible al ratón fuera de la página.
@@ -182,7 +190,18 @@ enum Item {
     Tab(Tab),
     Color(Rgb),
     Width(f32),
-    Size(f32),
+    /// Fuente, tamaño y estilo de lo que se escribe.
+    Font,
+    Size,
+    Bold,
+    Italic,
+    /// Editar o borrar lo elegido.
+    EditPicked,
+    DeletePicked,
+    /// Fila del panel de elementos, y sus botones.
+    Element(usize),
+    ElementEdit(usize),
+    ElementDelete(usize),
     Side(Side),
     Recent(usize),
     Banner,
@@ -353,6 +372,12 @@ enum InlineKind {
     New {
         arrow_to: Option<Point>,
     },
+    /// Texto ya insertado que se vuelve a editar, y la zona que ocupa.
+    Again {
+        annot: usize,
+        original: Box<Typed>,
+        cover: Rect,
+    },
     /// Línea existente y versión del documento a la que pertenece.
     Line(Box<LineInfo>, u64),
 }
@@ -368,6 +393,8 @@ struct Fonts {
     bold: HFONT,
     title: HFONT,
     icons: HFONT,
+    /// Flecha de una lista desplegable.
+    mini: HFONT,
     ribbon: HFONT,
     mark: HFONT,
     /// Título de un cuadro o de un panel.
@@ -384,6 +411,7 @@ impl Fonts {
             bold: gfx::font("Segoe UI Semibold", px(14), 600),
             title: gfx::font("Segoe UI Semibold", px(26), 600),
             icons: gfx::icon_font(px(16)),
+            mini: gfx::icon_font(px(9)),
             ribbon: gfx::icon_font(px(21)),
             mark: gfx::font("Segoe UI Semibold", px(20), 600),
             heading: gfx::font("Segoe UI Semibold", px(18), 600),
@@ -395,7 +423,7 @@ impl Fonts {
 impl Drop for Fonts {
     fn drop(&mut self) {
         let first = [self.text, self.small, self.bold, self.title, self.icons, self.ribbon, self.mark];
-        for f in first.into_iter().chain([self.heading, self.note]) {
+        for f in first.into_iter().chain([self.heading, self.note, self.mini]) {
             // SAFETY: fuente propia que ya no está seleccionada en ningún contexto.
             unsafe { DeleteObject(f) };
         }
@@ -459,7 +487,11 @@ pub struct App {
     color: Rgb,
     highlight: Rgb,
     width: f32,
+    /// Letra con la que se escribe sobre la página.
+    font: String,
     text_size: f32,
+    bold: bool,
+    italic: bool,
     tint: Tint,
     layout: Layout,
     fit: Fit,
@@ -484,6 +516,14 @@ pub struct App {
     marked: BTreeSet<usize>,
     mark_anchor: usize,
     picked: Option<(usize, Target, Rect)>,
+    /// Datos de lo elegido, si es algo insertado. Se consultan con `picked_info`.
+    picked_data: Option<AnnotInfo>,
+    /// Falta saber qué quedó elegido tras un cambio: hasta entonces su número puede ser de otro.
+    is_awaiting: bool,
+    /// Lo insertado en cada página, para el panel.
+    elements: BTreeMap<usize, Vec<AnnotInfo>>,
+    /// Ya se pidió lo insertado en todo el documento.
+    lists_elements: bool,
     stamp: Option<Stamp>,
     /// Sello que se colocará con un clic, y si va en todas las páginas.
     seal: Option<(Draft, bool)>,
@@ -523,6 +563,7 @@ struct Slides {
 
 impl App {
     pub fn new(hwnd: HWND, controls: Controls, worker: Worker, dpi: u32, settings: Rc<RefCell<Settings>>) -> Self {
+        let letter = settings.borrow().letter.clone();
         let mut app = Self {
             hwnd,
             controls,
@@ -558,7 +599,10 @@ impl App {
             color: COLORS[4],
             highlight: COLORS[0],
             width: WIDTHS[1],
-            text_size: SIZES[1],
+            font: letter.font,
+            text_size: letter.tenths as f32 / 10.0,
+            bold: letter.bold,
+            italic: letter.italic,
             tint: Tint::None,
             layout: Layout::default(),
             fit: Fit::Width,
@@ -582,6 +626,10 @@ impl App {
             marked: BTreeSet::new(),
             mark_anchor: 0,
             picked: None,
+            picked_data: None,
+            is_awaiting: false,
+            elements: BTreeMap::new(),
+            lists_elements: false,
             stamp: None,
             seal: None,
             threats: Vec::new(),
@@ -896,6 +944,9 @@ impl App {
         self.selection = None;
         self.drag = Drag::None;
         self.picked = None;
+        self.is_awaiting = false;
+        self.elements.clear();
+        self.lists_elements = false;
         self.stamp = None;
         self.seal = None;
         self.modal = None;
@@ -1212,6 +1263,9 @@ impl App {
             Event::Rendered { region, mut pixels } => {
                 tint_pixels(&mut pixels, self.tint);
                 self.bitmaps.insert(region.page, Bitmap { region, pixels, is_stale: false });
+                if self.inline.as_ref().is_some_and(|i| i.page == region.page) {
+                    self.place_input();
+                }
                 self.trim();
             }
             Event::Thumb { region, pixels } => {
@@ -1240,6 +1294,7 @@ impl App {
                 self.progress = None;
                 self.warn(&e);
                 self.picked = None;
+                self.is_awaiting = false;
                 self.stale(None);
                 self.request();
             }
@@ -1258,8 +1313,13 @@ impl App {
                 self.after_save = None;
                 actions.push(Action::ShowError(e));
             }
-            Event::Picked { page, found } => {
-                self.picked = found.map(|(target, rect)| (page, target, rect));
+            Event::Picked { page, found, info } => self.on_picked(page, found, info),
+            Event::Elements { page, annots } => self.on_elements(page, annots),
+            Event::Grabbed { page, annot, image } => {
+                let info = self.picked_info().filter(|i| i.index == annot);
+                if let Some(rect) = info.map(|i| i.rect).filter(|_| self.is_shown && self.modal.is_none()) {
+                    self.open_image(image, elements::Goal::Replace { page, annot, rect });
+                }
             }
             Event::Line(line, version) if self.is_shown => self.edit_line(line, version),
             Event::FormFocus(false) => self.form = None,
@@ -1306,6 +1366,7 @@ impl App {
         self.selection = None;
         self.stale(page);
         self.request();
+        self.renew_elements(page);
         self.place();
     }
 
@@ -1585,6 +1646,7 @@ impl App {
             Side::Thumbs => self.thumb_tops().last().copied().unwrap_or(0),
             Side::Outline => self.outline.len() as i32 * self.px(28) + self.px(12),
             Side::Signatures => self.signatures.len() as i32 * self.px(CARD_H + 8) + self.px(12),
+            Side::Elements => self.elements_height(),
         }
     }
 
@@ -1592,6 +1654,9 @@ impl App {
         let a = self.side_area();
         self.side_scroll = y.clamp(0, (self.side_height() - (a.bottom - a.top)).max(0));
         self.request_thumbs();
+        if self.side == Side::Elements {
+            self.place();
+        }
         self.redraw();
     }
 
@@ -1623,14 +1688,27 @@ impl App {
 
     fn start_inline(&mut self, page: usize, at: Point, size: f32, kind: InlineKind, text: &str) {
         self.close_inline();
-        let height = (f64::from(size) * self.scale()).round().clamp(8.0, 400.0) as i32;
-        let font = gfx::font("Arial", height, 400);
+        let font = if let InlineKind::Line(..) = kind {
+            gfx::font("Arial", (f64::from(size) * self.scale()).round().clamp(8.0, 400.0) as i32, 400)
+        } else {
+            self.inline_font(size)
+        };
         self.inline = Some(Inline { page, at, size, kind, font });
         set_font(self.controls.input, font);
         self.put(self.controls.input, text);
+        let end = text.encode_utf16().count() + text.matches('\n').count();
+        self.clear_margins();
+        // SAFETY: control hijo vivo y mensaje sin punteros: el cursor, al final.
+        unsafe { SendMessageW(self.controls.input, EM_SETSEL, end, end as isize) };
         self.place_input();
         self.focus(self.controls.input);
         self.redraw();
+    }
+
+    /// Quita los márgenes del campo. Windows los repone cada vez que cambia la fuente.
+    fn clear_margins(&self) {
+        // SAFETY: control hijo vivo y mensaje sin punteros.
+        unsafe { SendMessageW(self.controls.input, EM_SETMARGINS, (EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize, 0) };
     }
 
     fn close_inline(&mut self) {
@@ -1641,6 +1719,7 @@ impl App {
             // SAFETY: fuente propia que el control ya no usa.
             unsafe { DeleteObject(inline.font) };
             self.show(self.controls.input, None);
+            self.set_backdrop(None);
             self.redraw();
         }
     }
@@ -1654,27 +1733,10 @@ impl App {
     pub fn commit_inline(&mut self) -> Option<Action> {
         let inline = self.inline.as_ref()?;
         let text = get_text(self.controls.input).replace("\r\n", "\n");
-        let (page, at, size) = (inline.page, inline.at, inline.size);
+        let page = inline.page;
         let mut action = None;
         match &inline.kind {
-            _ if text.trim().is_empty() && matches!(inline.kind, InlineKind::New { .. }) => {}
-            InlineKind::New { arrow_to } => {
-                let style = crate::pdfium::TextStyle {
-                    family: crate::pdfium::Family::Sans,
-                    bold: false,
-                    italic: false,
-                    size,
-                    color: self.color,
-                };
-                let lines = text.lines().map(str::to_owned).collect();
-                let frame = arrow_to.map(|_| Rect { x0: at.0 - 0.006, y0: at.1 - 0.004, x1: at.0, y1: at.1 });
-                let mut edits = vec![Edit::Text { page, at, lines, style, frame }];
-                if let Some(to) = *arrow_to {
-                    let strokes = arrow((at.0 - 0.006, at.1 + 0.008), to, self.aspect(page));
-                    edits.insert(0, Edit::Ink { page, strokes, color: self.color, width: 1.0 });
-                }
-                self.worker.change(Change::Edit(edits));
-            }
+            InlineKind::New { .. } | InlineKind::Again { .. } => self.commit_typed(),
             InlineKind::Line(line, version) if line.text != text => {
                 let version = *version;
                 let text = text.replace('\n', " ");
@@ -1716,14 +1778,15 @@ impl App {
                 })
             }
             (Some(Modal::Form(f)), _) => self.form_input(f),
+            (None, Some(i)) if !matches!(i.kind, InlineKind::Line(..)) => self.inline_rect(i),
             (None, Some(i)) => self.layout.rect(i.page).map(|p| {
                 let (area, r) = (self.area(), self.on_screen(p));
                 let left = (r.x + f64::from(i.at.0) * r.w) as i32;
                 let top = (r.y + f64::from(i.at.1) * r.h) as i32;
                 let line = (f64::from(i.size) * self.scale() * 1.25) as i32;
                 let (w, h) = match &i.kind {
-                    InlineKind::New { .. } => (self.px(280), line * 4),
                     InlineKind::Line(l, _) => (((l.rect.x1 - l.rect.x0) as f64 * r.w) as i32 + self.px(120), line),
+                    _ => (self.px(280), line * 4),
                 };
                 let right = (left + w).min(area.right - self.px(14)).max(left + self.px(60));
                 RECT { left, top, right, bottom: (top + h).min(area.bottom) }
@@ -1733,6 +1796,7 @@ impl App {
         // Fuera de la zona de páginas taparía la cinta o el panel.
         let r = r.filter(|r| self.modal.is_some() || (r.top >= self.area().top && r.top < r.bottom));
         self.show(self.controls.input, r);
+        self.set_backdrop(r);
     }
 
     // ---- Cuadros de diálogo ----
@@ -1764,6 +1828,7 @@ impl App {
                 FormKind::Functions(_) => "Usar",
                 FormKind::Found(_) => "Abrir",
                 FormKind::Seal => "Colocar",
+                FormKind::Image(ref task) if matches!(task.goal, elements::Goal::Insert { .. }) => "Colocar",
                 FormKind::Updates(Some(_)) => "Actualizar",
                 FormKind::Updates(None) => "Buscar ahora",
                 FormKind::Threats { can_remove: true, .. } => "Quitarlo",
@@ -1977,14 +2042,20 @@ impl App {
                 hots.push(Hot { rect: close, item: Item::DangerClose });
             }
             if self.has_side() {
-                let mut tabs = vec![Side::Thumbs, Side::Outline];
-                if self.locked {
-                    tabs.push(Side::Signatures);
+                // En un documento firmado no se inserta nada: su sitio lo ocupan las firmas.
+                let last = if self.locked { (Side::Signatures, "Firmas") } else { (Side::Elements, "Elementos") };
+                let tabs = [(Side::Thumbs, "Páginas"), (Side::Outline, "Índice"), last];
+                // Cada pestaña recibe sitio según lo largo de su nombre.
+                let widths = tabs.map(|t| text_width(self.fonts.note, t.1) + self.px(10));
+                let (all, room) = (widths.iter().sum::<i32>().max(1), self.px(SIDE_W - 16));
+                let (mut x, top) = (self.px(8), self.area().top + self.px(6));
+                for ((side, _), width) in tabs.into_iter().zip(widths) {
+                    let width = width * room / all;
+                    hots.push(Hot { rect: rect(x, top, width, self.px(28)), item: Item::Side(side) });
+                    x += width;
                 }
-                let (top, width) = (self.area().top + self.px(6), self.px(SIDE_W - 16) / tabs.len() as i32);
-                for (i, side) in tabs.into_iter().enumerate() {
-                    let r = rect(self.px(8) + width * i as i32, top, width, self.px(28));
-                    hots.push(Hot { rect: r, item: Item::Side(side) });
+                if self.side == Side::Elements {
+                    self.place_elements(&mut hots);
                 }
             }
         }
@@ -2091,19 +2162,22 @@ impl App {
     fn place_ribbon(&self, hots: &mut Vec<Hot>, w: i32) {
         let cells = ribbon::cells(self.tab);
         let label_w = |b: &Button| (gfx::text_width(self.fonts.small, b.label) + self.px(16)).max(self.px(56));
-        let swatch = self.px(24);
+        // Fuente, tamaño y cada uno de los dos estilos.
+        let letter = |compact: bool| if compact { [96, 42, 24] } else { [132, 48, 28] }.map(|v| self.px(v));
+        let swatch = |compact: bool| self.px(if compact { 20 } else { 24 });
         let width = |c: &Cell, compact: bool| match c {
             Cell::Button(_) if compact => self.px(42),
             Cell::Button(b) => label_w(b),
             Cell::Separator => self.px(13),
-            Cell::Colors => swatch * ribbon::COLORS.len() as i32,
-            Cell::Widths => swatch * WIDTHS.len() as i32,
-            Cell::Sizes => self.px(30) * SIZES.len() as i32,
+            Cell::Colors => swatch(compact) * ribbon::COLORS.len() as i32,
+            Cell::Widths => swatch(compact) * WIDTHS.len() as i32,
+            Cell::Letter => letter(compact).iter().sum::<i32>() + letter(compact)[2],
         };
         let total: i32 = cells.iter().map(|c| width(c, false)).sum();
         // Si no caben, los botones se quedan en su icono y la ayuda muestra el nombre.
         let compact = total > w - self.px(16);
         let (mut x, top, height) = (self.px(8), self.px(TITLE_H + 5), self.px(RIBBON_H - 10));
+        let swatch = swatch(compact);
         let middle = top + (height - swatch) / 2;
         for c in cells {
             match c {
@@ -2123,10 +2197,14 @@ impl App {
                         hots.push(Hot { rect: r, item: Item::Width(v) });
                     }
                 }
-                Cell::Sizes => {
-                    for (i, &v) in SIZES.iter().enumerate() {
-                        let r = rect(x + self.px(30) * i as i32, middle, self.px(30), swatch);
-                        hots.push(Hot { rect: r, item: Item::Size(v) });
+                Cell::Letter => {
+                    let ([font, size, style], tall) = (letter(compact), self.px(28));
+                    let mut left = x;
+                    let y = top + (height - tall) / 2;
+                    let cells = [(Item::Font, font), (Item::Size, size), (Item::Bold, style), (Item::Italic, style)];
+                    for (item, width) in cells {
+                        hots.push(Hot { rect: rect(left, y, width, tall), item });
+                        left += width;
                     }
                 }
             }

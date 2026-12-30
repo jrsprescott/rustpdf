@@ -38,6 +38,11 @@ const SAVE_FULL: u32 = 2;
 const SAVE_UNLOCKED: u32 = 3;
 /// Lado de una nota adhesiva, en puntos.
 const NOTE_SIZE: f64 = 22.0;
+/// Dónde se anota con qué se escribió un texto o qué es un sello, para poder volver a editarlo.
+const MARKER: &CStr = c"RustPDF";
+const MEASURE: &str = "medida";
+/// Tipo de una anotación que es solo una imagen.
+pub const IMAGE: &str = "Imagen";
 /// Interlineado respecto al tamaño de letra.
 pub const LINE_SPACING: f64 = 1.2;
 
@@ -72,6 +77,55 @@ pub struct TextStyle {
     pub italic: bool,
     pub size: f32,
     pub color: Rgb,
+}
+
+/// Texto escrito por la persona, con la fuente que eligió.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Typed {
+    /// Esquina superior izquierda, de 0 a 1.
+    pub at: (f32, f32),
+    pub lines: Vec<String>,
+    pub style: TextStyle,
+    /// Familia instalada en Windows.
+    pub font: String,
+}
+
+impl Typed {
+    /// Datos para volver a editarlo. `origin` va de la esquina del recuadro al texto, y `height` es su alto, en puntos.
+    fn marker(&self, origin: (f64, f64), height: f64) -> String {
+        let TextStyle { bold, italic, size, color: Rgb(r, g, b), .. } = self.style;
+        let (bold, italic) = (u8::from(bold), u8::from(italic));
+        let (x, y) = origin;
+        format!("texto;{bold};{italic};{size};{r:02x}{g:02x}{b:02x};{x:.2};{y:.2};{height:.2};{}", self.font)
+    }
+
+    /// Interpreta lo guardado para un recuadro y una página de ese tamaño. `None` si no es un texto o está dañado.
+    fn parse(marker: &str, contents: &str, rect: Rect, (w, h): (f64, f64)) -> Option<Self> {
+        let parts: Vec<&str> = marker.splitn(9, ';').collect();
+        let ["texto", bold, italic, size, color, x, y, height, font] = parts[..] else { return None };
+        let number = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite());
+        let [size, x, y, height] = [number(size)?, number(x)?, number(y)?, number(height)?];
+        let color = u32::from_str_radix(color, 16).ok()?;
+        let [_, r, g, b] = color.to_be_bytes();
+        // Si se cambió el tamaño del recuadro, la letra creció con él.
+        let scale = f64::from(rect.y1 - rect.y0) * h / height.max(0.1);
+        let size = size * scale;
+        if !(0.5..=2000.0).contains(&size) || font.is_empty() {
+            return None;
+        }
+        Some(Self {
+            at: (rect.x0 + (x * scale / w) as f32, rect.y0 + (y * scale / h) as f32),
+            lines: contents.lines().map(str::to_owned).collect(),
+            style: TextStyle {
+                family: Family::Sans,
+                bold: bold == "1",
+                italic: italic == "1",
+                size: ((size * 10.0).round() / 10.0) as f32,
+                color: Rgb(r, g, b),
+            },
+            font: font.to_owned(),
+        })
+    }
 }
 
 /// Imagen lista para insertar.
@@ -202,6 +256,20 @@ pub enum Edit {
         style: TextStyle,
         frame: Option<Rect>,
     },
+    /// Texto con la fuente elegida, que después se puede volver a editar.
+    Typed {
+        page: usize,
+        typed: Typed,
+        /// Dibuja alrededor un recuadro que abarca al menos esa zona.
+        frame: Option<Rect>,
+    },
+    /// Cambia el color o el grosor de una figura, un dibujo o una marca.
+    Restyle {
+        page: usize,
+        annot: usize,
+        color: Option<Rgb>,
+        width: Option<f32>,
+    },
     Image {
         page: usize,
         rect: Rect,
@@ -277,6 +345,8 @@ impl Edit {
             | Self::Shape { page, .. }
             | Self::Note { page, .. }
             | Self::Text { page, .. }
+            | Self::Typed { page, .. }
+            | Self::Restyle { page, .. }
             | Self::Image { page, .. }
             | Self::Move { page, .. }
             | Self::Delete { page, .. }
@@ -300,6 +370,13 @@ pub struct AnnotInfo {
     /// Resaltados y similares siguen al texto y no se mueven.
     pub movable: bool,
     pub contents: String,
+    /// Si es un texto escrito encima, con qué letra; se puede volver a editar.
+    pub typed: Option<Box<Typed>>,
+}
+
+/// Letras que las fuentes estándar de PDF saben escribir.
+fn is_western(text: &str) -> bool {
+    text.chars().all(|c| matches!(c, ' '..='~' | '\u{A0}'..='\u{FF}') || "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ".contains(c))
 }
 
 /// Línea de texto existente que se va a editar.
@@ -580,10 +657,7 @@ impl Document {
 
     fn load_font(&self, style: &TextStyle, text: &str, data: Option<&[u8]>) -> Result<Font<'_>, PdfError> {
         let api = &self.0.api;
-        let encodable = text
-            .chars()
-            .all(|c| matches!(c, ' '..='~' | '\u{A0}'..='\u{FF}') || "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ".contains(c));
-        let system = if data.is_none() && !encodable { crate::fonts::system_font(style) } else { None };
+        let system = if data.is_none() && !is_western(text) { crate::fonts::system_font(style) } else { None };
         // SAFETY: documento abierto; PDFium copia los datos de la fuente.
         let handle = unsafe {
             match data.or(system.as_deref()) {
@@ -636,7 +710,29 @@ impl Document {
                 annot.color(*color);
                 annot.set_string(c"Contents", text)
             }
-            Edit::Text { page, at, lines, style, frame } => self.add_text(*page, *at, lines, style, *frame),
+            Edit::Text { page, at, lines, style, frame } => {
+                let font = match style.family {
+                    Family::Sans => "Arial",
+                    Family::Serif => "Times New Roman",
+                    Family::Mono => "Courier New",
+                };
+                let typed = Typed { at: *at, lines: lines.clone(), style: style.clone(), font: font.to_owned() };
+                self.add_text(*page, &typed, *frame)
+            }
+            Edit::Typed { page, typed, frame } => self.add_text(*page, typed, *frame),
+            Edit::Restyle { page, annot, color, width } => {
+                let page = self.edit_page(*page)?;
+                let annot = page.annot(*annot)?;
+                // PDFium no cambia el color mientras haya un dibujo hecho.
+                annot.drop_appearance();
+                if let Some(color) = color {
+                    annot.color(*color);
+                }
+                if let Some(width) = width {
+                    annot.border(*width);
+                }
+                Ok(())
+            }
             Edit::Seal { pages, at, seal } => pages.iter().try_for_each(|&p| self.add_seal(p, *at, seal)),
             Edit::Image { page, rect, image } => {
                 let page = self.edit_page(*page)?;
@@ -767,50 +863,84 @@ impl Document {
         Ok(())
     }
 
-    fn add_text(
-        &self,
-        page: usize,
-        at: (f32, f32),
-        lines: &[String],
-        style: &TextStyle,
-        frame: Option<Rect>,
-    ) -> Result<(), PdfError> {
+    fn add_text(&self, page: usize, typed: &Typed, frame: Option<Rect>) -> Result<(), PdfError> {
+        /// Inclinación con que se imita la cursiva.
+        const SLANT: f64 = 0.21;
+        const FILL_AND_STROKE: c_int = 2;
+        let Typed { at, lines, style, font } = typed;
+        let api = &self.0.api;
         let page = self.edit_page(page)?;
         let f = page.frame()?;
-        let font = self.load_font(style, &lines.concat(), None)?;
+        let text = lines.concat();
+        let standard = match font.as_str() {
+            "Arial" => Some(Family::Sans),
+            "Times New Roman" => Some(Family::Serif),
+            "Courier New" => Some(Family::Mono),
+            _ => None,
+        };
+        let (font, fakes_bold, slant) = match standard {
+            Some(family) => (self.load_font(&TextStyle { family, ..style.clone() }, &text, None)?, false, 0.0),
+            None => {
+                let face =
+                    crate::fonts::face(font, style.bold, style.italic, is_western(&text)).map_err(PdfError::Edit)?;
+                let slant = if face.fakes_italic { SLANT } else { 0.0 };
+                (self.load_font(style, &text, Some(&face.data))?, face.fakes_bold, slant)
+            }
+        };
         let size = f64::from(style.size);
-        let (x, mut y) = (f64::from(at.0) * f.size.0, f64::from(at.1) * f.size.1 + size * 0.95);
+        let (x, top) = (f64::from(at.0) * f.size.0, f64::from(at.1) * f.size.1);
+        let mut y = top + size * 0.95;
         let mut objects = Vec::new();
-        let mut right = x;
+        // Recuadro que ocupa: izquierda, arriba, derecha y abajo, en puntos.
+        let mut used = [x, top, x, top];
         for line in lines {
             if !line.trim().is_empty() {
                 let object = self.text_object(font.handle, style.size, line)?;
                 page.fill(object, style.color, 255);
-                right = right.max(x + f64::from(page.bounds(object).right));
-                objects.push((object, f.upright(x, y, 1.0, 1.0)));
+                if fakes_bold {
+                    let Rgb(r, g, b) = style.color;
+                    // SAFETY: objeto de texto propio, todavía suelto.
+                    unsafe {
+                        (api.object_stroke)(object, r.into(), g.into(), b.into(), 255);
+                        (api.object_stroke_width)(object, style.size / 30.0);
+                        (api.text_render_mode)(object, FILL_AND_STROKE);
+                    }
+                }
+                let b = page.bounds(object);
+                let [left, right, up, down] = [b.left, b.right, b.top, b.bottom].map(f64::from);
+                used[0] = used[0].min(x + left + slant * down);
+                used[1] = used[1].min(y - up);
+                used[2] = used[2].max(x + right + slant * up);
+                used[3] = used[3].max(y - down);
+                let m = f.upright(x, y, 1.0, 1.0);
+                let m = [m[0], m[1], m[2] + slant * m[0], m[3] + slant * m[1], m[4], m[5]];
+                objects.push((object, m));
             }
             y += size * LINE_SPACING;
         }
         if objects.is_empty() {
             return Err(failed("El texto está vacío."));
         }
-        let top = f64::from(at.1) * f.size.1;
-        let used = Rect {
-            x0: at.0,
-            y0: (top / f.size.1) as f32,
-            x1: ((right + 2.0) / f.size.0) as f32,
-            y1: ((y - size * 0.9) / f.size.1) as f32,
+        used[2] += 2.0;
+        used[3] = used[3].max(y - size * 0.9);
+        let [x0, y0, x1, y1] = used;
+        let area = Rect {
+            x0: (x0 / f.size.0) as f32,
+            y0: (y0 / f.size.1) as f32,
+            x1: (x1 / f.size.0) as f32,
+            y1: (y1 / f.size.1) as f32,
         };
-        if let Some(outline) = frame.map(|r| f.rect(r.union(used))) {
+        if let Some(outline) = frame.map(|r| f.rect(r.union(area))) {
             let border = page.create(ANNOT_SQUARE, &outline)?;
             border.color(style.color);
             border.border(1.0);
         }
-        let annot = page.create(ANNOT_STAMP, &f.rect(used))?;
+        let annot = page.create(ANNOT_STAMP, &f.rect(area))?;
         for (object, matrix) in objects {
             annot.append(object, matrix)?;
         }
-        annot.set_string(c"Contents", &lines.join("\n"))
+        annot.set_string(c"Contents", &lines.join("\n"))?;
+        annot.set_string(MARKER, &typed.marker((x - x0, top - y0), y1 - y0))
     }
 
     /// Dibuja el sello como una sola anotación, sin salirse de la página.
@@ -977,7 +1107,8 @@ impl Document {
         unsafe { (self.0.api.path_mode)(back, 1, 1) };
         annot.append(back, f.upright(x, y + h, 1.0, 1.0))?;
         annot.append(object, f.upright(x + PAD, y + PAD + f64::from(SIZE) * 0.8, 1.0, 1.0))?;
-        annot.set_string(c"Contents", text)
+        annot.set_string(c"Contents", text)?;
+        annot.set_string(MARKER, MEASURE)
     }
 
     fn add_band(&self, band: &Band) -> Result<(), PdfError> {
@@ -1270,16 +1401,36 @@ impl Document {
                 }
                 let r = annot.rect();
                 let rect = self.0.normalize(handle, r.left.into(), r.top.into(), r.right.into(), r.bottom.into());
+                let contents = annot.string(c"Contents");
+                let (kind_name, typed) = match kind {
+                    ANNOT_STAMP => page.stamp(&annot, &contents, rect),
+                    _ => (annot_name(kind), None),
+                };
                 Some(AnnotInfo {
                     index: i,
                     rect,
                     is_note: kind == ANNOT_TEXT,
-                    kind: annot_name(kind),
+                    kind: kind_name,
                     movable: matches!(kind, ANNOT_TEXT | ANNOT_SQUARE | ANNOT_CIRCLE | ANNOT_STAMP | ANNOT_INK),
-                    contents: annot.string(c"Contents"),
+                    contents,
+                    typed: typed.map(Box::new),
                 })
             })
             .collect())
+    }
+
+    /// Imagen de una anotación tal como se ve, con su transparencia.
+    ///
+    /// # Errors
+    ///
+    /// Si la anotación ya no existe o no contiene una imagen que se pueda leer.
+    pub fn annot_image(&self, index: usize, annot: usize) -> Result<Image, PdfError> {
+        let page = self.edit_page(index)?;
+        let annot = page.annot(annot)?;
+        let object = annot.objects().into_iter().find(|o| page.object_type(*o) == OBJECT_IMAGE);
+        let found = object.and_then(|o| page.rendered(o).or_else(|| page.bitmap(o)));
+        let (data, width, height) = found.ok_or_else(|| failed("No se pudo leer esta imagen."))?;
+        Ok(Image::Pixels { data, width, height })
     }
 
     /// Texto que queda bajo un resaltado, un subrayado o un tachado.
@@ -1717,6 +1868,37 @@ impl OpenPage<'_> {
         if handle.is_null() { Err(failed("La anotación ya no existe.")) } else { Ok(Annot { page: self, handle }) }
     }
 
+    /// Qué hay en un sello: su tipo y, si es un texto que se puede volver a editar, con qué se escribió.
+    fn stamp(&self, annot: &Annot<'_>, contents: &str, rect: Rect) -> (&'static str, Option<Typed>) {
+        let marker = annot.string(MARKER);
+        if marker == MEASURE {
+            return ("Medida", None);
+        }
+        let size = self.frame().map_or((1.0, 1.0), |f| f.size);
+        if let Some(typed) = Typed::parse(&marker, contents, rect, size) {
+            return ("Texto", Some(typed));
+        }
+        let objects = annot.objects();
+        let all = |kind| !objects.is_empty() && objects.iter().all(|o| self.object_type(*o) == kind);
+        if all(OBJECT_IMAGE) {
+            return (IMAGE, None);
+        }
+        if !all(OBJECT_TEXT) || contents.trim().is_empty() {
+            return (if objects.is_empty() { "Texto o imagen" } else { "Sello" }, None);
+        }
+        // Escrito con una versión anterior: el tamaño se deduce del alto del recuadro.
+        let (mut style, _) = self.style(objects[0]);
+        let lines: Vec<String> = contents.lines().map(str::to_owned).collect();
+        let height = f64::from(rect.y1 - rect.y0) * size.1;
+        style.size = ((height / (lines.len() as f64 * LINE_SPACING + 0.05) * 10.0).round() / 10.0) as f32;
+        let font = match style.family {
+            Family::Sans => "Arial",
+            Family::Serif => "Times New Roman",
+            Family::Mono => "Courier New",
+        };
+        ("Texto", Some(Typed { at: (rect.x0, rect.y0), lines, style, font: font.to_owned() }))
+    }
+
     fn object_count(&self) -> usize {
         // SAFETY: página abierta.
         usize::try_from(unsafe { (self.doc.0.api.page_objects)(self.handle) }).unwrap_or(0)
@@ -2025,6 +2207,16 @@ impl Annot<'_> {
         }
     }
 
+    /// Objetos de su dibujo.
+    fn objects(&self) -> Vec<Handle> {
+        let api = &self.page.doc.0.api;
+        // SAFETY: anotación abierta; los objetos le pertenecen y solo se leen mientras lo esté.
+        unsafe {
+            let count = (api.annot_objects)(self.handle).max(0);
+            (0..count).map(|i| (api.annot_object)(self.handle, i)).filter(|o| !o.is_null()).collect()
+        }
+    }
+
     fn append(&self, object: Handle, matrix: [f64; 6]) -> Result<(), PdfError> {
         self.page.transform(object, matrix);
         // SAFETY: objeto suelto; la anotación pasa a ser su dueña.
@@ -2259,6 +2451,102 @@ mod tests {
             assert!(inside(area, target), "{area:?} en {edit:?}");
             assert!(area.x1 - area.x0 > 0.18, "no creció: {area:?} en {edit:?}");
         }
+    }
+
+    #[test]
+    fn typed_text_can_be_edited_again() {
+        let _guard = TEST_LOCK.lock();
+        let library = library();
+        let only = |doc: &Document, page| {
+            let mut all = doc.annotations(page).expect("se leen");
+            assert_eq!(all.len(), 1, "{all:?}");
+            all.remove(0)
+        };
+        // La página 1 está girada.
+        for (page, font, bold, italic) in [
+            (0, "Arial", false, false),
+            (0, "Verdana", true, false),
+            (1, "Georgia", false, true),
+            (0, "Tahoma", true, true),
+        ] {
+            let doc = fixture(&library);
+            let before = draw(&doc, page);
+            let typed = Typed {
+                at: (0.55, 0.55),
+                lines: vec!["Áñ gj;".into(), String::new(), "fin".into()],
+                style: TextStyle { bold, italic, ..style(16.0) },
+                font: font.into(),
+            };
+            doc.apply(&Edit::Typed { page, typed: typed.clone(), frame: None }).expect("se escribe");
+            let doc = reopen(&library, &doc);
+            let a = only(&doc, page);
+            let read = a.typed.clone().expect("se puede editar");
+            assert_eq!(
+                (a.kind, &read.lines, &read.style, &read.font),
+                ("Texto", &typed.lines, &typed.style, &typed.font)
+            );
+            assert!((read.at.0 - 0.55).abs() < 0.001 && (read.at.1 - 0.55).abs() < 0.001, "{:?}", read.at);
+            let width = doc.page_size(page).expect("existe").0.round() as usize;
+            let seen = difference(&before, &draw(&doc, page), width).expect("se ve");
+            assert!(inside(seen, a.rect) && seen.x1 - seen.x0 > 0.04, "{font}: {seen:?} en {:?}", a.rect);
+
+            // Al agrandarlo crece la letra, y al reescribirlo igual queda en el mismo sitio.
+            let (w, h) = (a.rect.x1 - a.rect.x0, a.rect.y1 - a.rect.y0);
+            let rect = Rect { x0: 0.1, y0: 0.5, x1: 0.1 + w * 2.0, y1: 0.5 + h * 2.0 };
+            doc.apply(&Edit::Move { page, target: Target::Annot(a.index), rect }).expect("se mueve");
+            let a = only(&doc, page);
+            let again = *a.typed.expect("se puede editar");
+            assert!((again.style.size - 32.0).abs() < 0.3, "{again:?}");
+            doc.apply(&Edit::Delete { page, target: Target::Annot(a.index) }).expect("se borra");
+            doc.apply(&Edit::Typed { page, typed: again, frame: None }).expect("se escribe");
+            let new = only(&doc, page).rect;
+            assert!((new.x0 - rect.x0).abs() < 0.005 && (new.y1 - rect.y1).abs() < 0.01, "{new:?} y {rect:?}");
+        }
+    }
+
+    #[test]
+    fn inserted_elements_know_what_they_are() {
+        let _guard = TEST_LOCK.lock();
+        let library = library();
+        let doc = fixture(&library);
+        let clear = Image::Pixels { data: [[0u8, 0, 255, 255], [0; 4]].concat().repeat(200), width: 20, height: 20 };
+        let seal = Seal { title: "RECIBIDO".into(), lines: vec!["Mesa".into()], color: Rgb(0, 0, 200) };
+        let ink = |at: f32| vec![vec![(0.1, at), (0.3, at + 0.05)]];
+        for edit in [
+            Edit::Image { page: 0, rect: AREA, image: clear },
+            Edit::Seal { pages: vec![0], at: (0.3, 0.7), seal },
+            Edit::Measure {
+                page: 0,
+                strokes: ink(0.8),
+                label: "3 m".into(),
+                at: (0.2, 0.8),
+                color: Rgb(0, 0, 0),
+                width: 1.0,
+            },
+            Edit::Ink { page: 0, strokes: ink(0.9), color: Rgb(0, 0, 200), width: 1.0 },
+        ] {
+            doc.apply(&edit).expect("se aplica");
+        }
+        let doc = reopen(&library, &doc);
+        let all = doc.annotations(0).expect("se leen");
+        let kinds: Vec<_> = all.iter().map(|a| a.kind).collect();
+        assert_eq!(kinds, [IMAGE, "Sello", "Dibujo", "Medida", "Dibujo"]);
+        let Image::Pixels { data, width, height } = doc.annot_image(0, all[0].index).expect("se lee") else {
+            panic!("no es un JPEG")
+        };
+        assert!(width >= 20 && height >= 20);
+        let (solid, clear) =
+            (data.chunks(4).filter(|p| p[3] > 200).count(), data.chunks(4).filter(|p| p[3] < 50).count());
+        assert!(solid > data.len() / 16 && clear > data.len() / 16, "conserva la transparencia: {solid} y {clear}");
+        assert!(doc.annot_image(0, all[1].index).is_err());
+
+        let before = draw(&doc, 0);
+        let edit = Edit::Restyle { page: 0, annot: all[4].index, color: Some(Rgb(220, 0, 0)), width: Some(3.0) };
+        doc.apply(&edit).expect("cambia el color");
+        let after = draw(&reopen(&library, &doc), 0);
+        let seen = difference(&before, &after, W as usize).expect("se ve");
+        assert!(inside(seen, all[4].rect), "{seen:?}");
+        assert!(after.iter().any(|p| p & 0xFF_FFFF == 0xDC_0000), "quedó rojo");
     }
 
     #[test]

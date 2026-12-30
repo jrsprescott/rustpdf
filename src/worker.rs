@@ -19,7 +19,8 @@ use crate::details::Details;
 use crate::dossier::Dossier;
 use crate::orders::{self, Ask, Copy, Make, Order, Outcome};
 use crate::pdfium::{
-    self, AnnotInfo, Document, Edit, Library, LineInfo, Link, OcrWord, PdfError, Purpose, RawSignature, Region, Target,
+    self, AnnotInfo, Document, Edit, Image, Library, LineInfo, Link, OcrWord, PdfError, Purpose, RawSignature, Region,
+    Target,
 };
 use crate::print::Printer;
 use crate::recovery::{self, Backup, Orphan};
@@ -89,9 +90,19 @@ pub enum Change {
         page: usize,
         at: (f32, f32),
     },
+    /// Elegir una anotación, o la última de la página.
+    Select {
+        page: usize,
+        annot: Option<usize>,
+    },
     Line {
         page: usize,
         index: usize,
+    },
+    /// Leer la imagen de una anotación, para volver a prepararla.
+    Grab {
+        page: usize,
+        annot: usize,
     },
 }
 
@@ -100,7 +111,13 @@ impl Change {
     fn modifies(&self) -> bool {
         !matches!(
             self,
-            Self::Pick { .. } | Self::Line { .. } | Self::Save(_) | Self::FindPersonal | Self::Replace { .. }
+            Self::Pick { .. }
+                | Self::Select { .. }
+                | Self::Line { .. }
+                | Self::Grab { .. }
+                | Self::Save(_)
+                | Self::FindPersonal
+                | Self::Replace { .. }
         )
     }
 }
@@ -172,6 +189,19 @@ pub enum Event {
     Picked {
         page: usize,
         found: Option<(Target, Rect)>,
+        /// Sus datos, si es una anotación.
+        info: Option<AnnotInfo>,
+    },
+    /// Lo que hay insertado en una página.
+    Elements {
+        page: usize,
+        annots: Vec<AnnotInfo>,
+    },
+    /// Imagen de una anotación.
+    Grabbed {
+        page: usize,
+        annot: usize,
+        image: Image,
     },
     /// Línea para editar y versión del documento a la que pertenece.
     Line(LineInfo, u64),
@@ -260,6 +290,8 @@ struct Queue {
     renders: VecDeque<Region>,
     rendering: Option<Region>,
     texts: VecDeque<usize>,
+    /// Páginas de las que falta saber qué tienen insertado.
+    elements: VecDeque<usize>,
     changes: VecDeque<Change>,
     thumbs: VecDeque<Region>,
     job: Option<JobRequest>,
@@ -367,6 +399,7 @@ impl Worker {
             q.open = Some((doc, source));
             q.renders.clear();
             q.texts.clear();
+            q.elements.clear();
             q.thumbs.clear();
             q.changes.clear();
             q.search = None;
@@ -648,6 +681,17 @@ impl Worker {
         self.update(|q| q.texts.push_back(page));
     }
 
+    /// Pide lo insertado en unas páginas. Sin prisa: primero va lo que se está viendo.
+    pub fn elements(&self, pages: impl IntoIterator<Item = usize>) {
+        self.update(|q| {
+            for page in pages {
+                if !q.elements.contains(&page) {
+                    q.elements.push_back(page);
+                }
+            }
+        });
+    }
+
     /// Busca desde `from` y da la vuelta. Una consulta vacía cancela.
     pub fn search(&mut self, query: &str, from: usize) {
         self.search += 1;
@@ -713,6 +757,7 @@ enum Task {
     Backup,
     Render(Region),
     Text(usize),
+    Elements(usize),
     Search { id: u32, query: String, page: Option<usize> },
     Change(Change),
     Thumb(Region),
@@ -754,6 +799,9 @@ fn next_task(shared: &Shared) -> Option<Task> {
             }
             if let Some(region) = q.thumbs.pop_front() {
                 return Some(Task::Thumb(region));
+            }
+            if let Some(page) = q.elements.pop_front() {
+                return Some(Task::Elements(page));
             }
         }
         let left = q.backup_at.map(|at| at.saturating_duration_since(Instant::now()));
@@ -1004,7 +1052,8 @@ fn run(shared: &Arc<Shared>, dll: &Path, ocr_folder: &Path, publish: &Publish) {
     let mut active: Option<Active> = None;
     let mut id = 0;
     while let Some(task) = next_task(shared) {
-        let is_background = matches!(task, Task::JobStep | Task::Thumb(_) | Task::Backup | Task::Print);
+        let is_background =
+            matches!(task, Task::JobStep | Task::Thumb(_) | Task::Elements(_) | Task::Backup | Task::Print);
         let _turn = if is_background { pdfium::background_turn() } else { pdfium::turn() };
         match task {
             Task::Open(new_id, source) => {
@@ -1144,6 +1193,10 @@ fn run(shared: &Arc<Shared>, dll: &Path, ocr_folder: &Path, publish: &Publish) {
                 let links = doc.links(page).unwrap_or_default();
                 let annots = doc.annotations(page).unwrap_or_default();
                 send(id, Event::Text { page, text, links, annots });
+            }
+            Task::Elements(page) => {
+                let annots = doc.annotations(page).unwrap_or_default();
+                send(id, Event::Elements { page, annots });
             }
             Task::Search { id: search, page: None, .. } => send(id, Event::SearchDone { search }),
             Task::Search { id: search, query, page: Some(page) } => {
@@ -1498,8 +1551,25 @@ fn on_change(session: &mut Session, change: Change, is_ocr: bool, send: &dyn Fn(
         }
         Change::Pick { page, at } => {
             let found = session.doc().ok().filter(|_| !session.locked).and_then(|d| d.pick(page, at).ok().flatten());
-            send(Event::Picked { page, found });
+            let info = found.and_then(|(target, _)| match target {
+                Target::Annot(i) => session.doc().ok()?.annotations(page).ok()?.into_iter().find(|a| a.index == i),
+                Target::Object(_) => None,
+            });
+            send(Event::Picked { page, found, info });
             Ok(None)
+        }
+        Change::Select { page, annot } => {
+            let all = session.doc().ok().filter(|_| !session.locked).and_then(|d| d.annotations(page).ok());
+            let info = all.and_then(|a| a.into_iter().rfind(|a| annot.is_none_or(|i| a.index == i)));
+            let found = info.as_ref().map(|a| (Target::Annot(a.index), a.rect));
+            send(Event::Picked { page, found, info });
+            Ok(None)
+        }
+        Change::Grab { page, annot } => {
+            session.doc().and_then(|d| d.annot_image(page, annot).map_err(|e| e.to_string())).map(|image| {
+                send(Event::Grabbed { page, annot, image });
+                None
+            })
         }
         Change::Line { page, index } => {
             session.doc().and_then(|d| d.line_info(page, index).map_err(|e| e.to_string())).map(|line| {
@@ -1719,6 +1789,31 @@ mod tests {
 
     fn temp(name: &str) -> PathBuf {
         env::temp_dir().join(format!("rustpdf-{}-{name}", process::id()))
+    }
+
+    #[test]
+    fn selects_lists_and_reads_what_was_inserted() {
+        let _guard = crate::pdfium::TEST_LOCK.lock();
+        let mut w = worker();
+        open(&mut w, fixture("basico.pdf"), None).expect("el PDF es válido");
+        let count = |w: &Worker| {
+            w.elements([0]);
+            wait(w, |e| if let Event::Elements { page: 0, annots } = e { Some(annots.len()) } else { None })
+        };
+        let before = count(&w);
+        let image = Image::Pixels { data: [0, 0, 255, 255].repeat(900 * 600), width: 900, height: 600 };
+        let rect = Rect { x0: 0.6, y0: 0.6, x1: 0.8, y1: 0.7 };
+        w.edit(Edit::Image { page: 0, rect, image });
+        w.change(Change::Select { page: 0, annot: None });
+        let picked = |e| if let Event::Picked { found, info, .. } = e { Some(found.zip(info)) } else { None };
+        let ((target, _), info) = wait(&w, picked).expect("queda elegida la última");
+        assert_eq!((target, info.kind), (Target::Annot(info.index), crate::pdfium::IMAGE));
+        assert_eq!(count(&w), before + 1);
+        w.change(Change::Grab { page: 0, annot: info.index });
+        let width = wait(&w, |e| if let Event::Grabbed { image, .. } = e { Some(image.size().0) } else { None });
+        assert!(width.abs_diff(900) <= 2, "volver a editarla no le quita resolución: {width}");
+        w.change(Change::Select { page: 0, annot: Some(999) });
+        assert!(wait(&w, picked).is_none());
     }
 
     #[test]

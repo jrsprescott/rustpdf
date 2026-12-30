@@ -50,6 +50,7 @@ impl App {
         for hot in &self.hots {
             self.paint_hot(&c, hot);
         }
+        self.paint_bar(&c);
         self.paint_toast(&c);
         self.paint_notice(&c, area);
         if self.modal.is_some() {
@@ -57,7 +58,7 @@ impl App {
         } else {
             self.paint_hint(&c, w, h);
         }
-        if let Some(hot) = self.hots.iter().find(|h| self.focused == Some(h.item)) {
+        if let Some(hot) = self.all_hots().iter().rev().find(|h| self.focused == Some(h.item)) {
             let is_switch = matches!((&self.modal, hot.item), (Some(Modal::Form(f)), Item::Choice(row, _))
                 if f.rows.get(row).is_some_and(|r| r.look == Look::Switch));
             // El rótulo de un interruptor llega hasta el borde: el anillo va por fuera.
@@ -137,7 +138,7 @@ impl App {
         );
     }
 
-    fn paint_hot(&self, c: &Canvas, hot: &Hot) {
+    pub(super) fn paint_hot(&self, c: &Canvas, hot: &Hot) {
         let t = &self.theme;
         let (r, hovered, enabled) = (hot.rect, self.hover == Some(hot.item), self.is_enabled(hot.item));
         let ink = if enabled { t.text } else { mix(t.muted, t.surface, 130) };
@@ -187,19 +188,48 @@ impl App {
                 let (a, b) = (r.left as f32 + self.px(6) as f32, r.right as f32 - self.px(6) as f32);
                 c.line(&[(a, y), (b, y)], t.text, v * self.dpi as f32 / 96.0);
             }
-            Item::Size(v) => {
-                if self.text_size == v {
-                    c.round(r, self.px(6), Some(mix(t.surface, t.accent, 40)), None);
+            Item::Font | Item::Size => {
+                let r =
+                    RECT { top: r.top + self.px(1), right: r.right - self.px(3), bottom: r.bottom - self.px(1), ..r };
+                c.round(r, self.px(6), Some(if hovered { t.hover } else { t.raised }), Some(t.border));
+                let arrow = RECT { left: r.right - self.px(17), ..r };
+                c.text(self.fonts.mini, "\u{E70D}", arrow, t.muted, Align::Center);
+                let inner = RECT { left: r.left + self.px(7), right: arrow.left, ..r };
+                let text = if hot.item == Item::Font { self.font.clone() } else { self.text_size.to_string() };
+                c.plain(self.fonts.small, &text, inner, t.text, Align::Left);
+            }
+            Item::Bold | Item::Italic => {
+                let is_on = if hot.item == Item::Bold { self.bold } else { self.italic };
+                if is_on {
+                    c.round(r, self.px(6), Some(mix(t.surface, t.accent, 50)), None);
                 } else if hovered {
                     c.round(r, self.px(6), Some(t.hover), None);
                 }
-                c.text(self.fonts.small, &format!("{v:.0}"), r, t.text, Align::Center);
+                let glyph = if hot.item == Item::Bold { "\u{E8DD}" } else { "\u{E8DB}" };
+                c.text(self.fonts.icons, glyph, r, if is_on { t.accent } else { t.text }, Align::Center);
+            }
+            Item::EditPicked | Item::DeletePicked => {
+                if hovered {
+                    c.round(r, self.px(6), Some(t.hover), None);
+                }
+                let has_label = r.right - r.left > self.px(40);
+                let icon = if has_label { RECT { right: r.left + self.px(32), ..r } } else { r };
+                let glyph = match hot.item {
+                    Item::DeletePicked => "\u{E74D}",
+                    _ if has_label => "\u{E771}",
+                    _ => "\u{E70F}",
+                };
+                c.text(self.fonts.icons, glyph, icon, t.text, Align::Center);
+                if has_label {
+                    c.text(self.fonts.text, self.edit_label(), RECT { left: icon.right, ..r }, t.text, Align::Left);
+                }
             }
             Item::Side(side) => {
                 let label = match side {
                     Side::Thumbs => "Páginas",
                     Side::Outline => "Índice",
                     Side::Signatures => "Firmas",
+                    Side::Elements => "Elementos",
                 };
                 let color = if self.side == side { t.accent } else { t.muted };
                 let pill = inset(r, self.px(2));
@@ -491,6 +521,7 @@ impl App {
             Side::Thumbs => self.paint_thumbs(c, list),
             Side::Outline => self.paint_outline(c, list),
             Side::Signatures => self.paint_signatures(c, list),
+            Side::Elements => self.paint_elements(c, list),
         });
     }
 
@@ -605,12 +636,19 @@ impl App {
         if let Some(r) = moving.and_then(|(p, r)| self.rect_on_screen(p, r)) {
             c.outline(r, LIGHT.accent, 1.5);
             let k = self.px(4);
-            for (x, y) in [(r.left, r.top), (r.right, r.top), (r.left, r.bottom), (r.right, r.bottom)] {
+            let corners = [(r.left, r.top), (r.right, r.top), (r.left, r.bottom), (r.right, r.bottom)];
+            for (x, y) in corners.into_iter().filter(|_| self.can_move_picked()) {
                 c.ellipse(rect(x - k, y - k, k * 2, k * 2), Some(PAPER), Some((LIGHT.accent, 1.5)));
             }
         }
         if let (Some(i), None) = (&self.inline, &self.modal) {
             // Recuadro del campo donde se escribe.
+            if !matches!(i.kind, InlineKind::Line(..)) {
+                if let Some(r) = self.inline_rect(i) {
+                    c.ring(inset(r, -self.px(4)), self.px(3), LIGHT.accent, 1.5);
+                }
+                return;
+            }
             let page = self.layout.rect(i.page).map(|r| self.on_screen(r));
             if let Some(r) = page {
                 let (x, y) = ((r.x + f64::from(i.at.0) * r.w) as f32, (r.y + f64::from(i.at.1) * r.h) as f32);
@@ -817,18 +855,29 @@ impl App {
         }
         // La ayuda sirve igual para quien usa el teclado.
         let target = self.hover.or(self.focused);
-        let hot = self.hots.iter().rev().find(|x| target == Some(x.item));
+        let hot = self.all_hots().into_iter().rev().find(|x| target == Some(x.item));
         let Some(hot) = hot else { return };
-        let (Item::Ribbon(b) | Item::Small(b) | Item::Card(b)) = hot.item else { return };
+        let hint = match hot.item {
+            Item::Ribbon(b) | Item::Small(b) | Item::Card(b) => b.hint.to_owned(),
+            Item::Font
+            | Item::Size
+            | Item::Bold
+            | Item::Italic
+            | Item::EditPicked
+            | Item::DeletePicked
+            | Item::ElementEdit(_)
+            | Item::ElementDelete(_) => self.item_name(hot.item),
+            _ => return,
+        };
         let t = &self.theme;
-        let (width, height) = (c.measure(self.fonts.small, b.hint) + self.px(18), self.px(26));
+        let (width, height) = (c.measure(self.fonts.small, &hint) + self.px(18), self.px(26));
         let left =
             ((hot.rect.left + hot.rect.right - width) / 2).clamp(self.px(4), (w - width - self.px(4)).max(self.px(4)));
         let below = hot.rect.bottom + self.px(6);
         let top = if below + height > h { hot.rect.top - height - self.px(6) } else { below };
         let r = rect(left, top, width, height);
         c.round(r, self.px(8), Some(t.text), None);
-        c.text(self.fonts.small, b.hint, r, t.surface, Align::Center);
+        c.text(self.fonts.small, &hint, r, t.surface, Align::Center);
     }
 
     /// Casilla para guardar la firma y las que ya están guardadas.

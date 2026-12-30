@@ -1,9 +1,12 @@
 //! Órdenes, ratón, teclado, búsqueda y selección.
 
+use windows_sys::Win32::Foundation::POINT;
+use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
 use windows_sys::Win32::UI::Controls::EM_SETSEL;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONTROL, VK_SHIFT};
-use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, SendMessageW};
 
+use super::elements::Look;
 use super::*;
 use crate::assistant;
 use crate::dossier::Bookmark;
@@ -348,7 +351,7 @@ impl App {
                 self.selection = (count > 0).then(|| ((page, 0), (page, count - 1)));
             }
             Cmd::Delete => {
-                if let Some((page, target, _)) = self.picked.take() {
+                if let Some((page, target, _)) = self.picked.take_if(|_| !self.is_awaiting) {
                     self.worker.edit(Edit::Delete { page, target });
                 }
             }
@@ -476,7 +479,7 @@ impl App {
         match (&self.modal, &self.inline) {
             (Some(Modal::Text { purpose, .. }), _) => *purpose != Prompt::Watermark,
             (Some(_), _) => false,
-            (_, Some(i)) => matches!(i.kind, InlineKind::New { .. }),
+            (_, Some(i)) => !matches!(i.kind, InlineKind::Line(..)),
             _ => false,
         }
     }
@@ -538,17 +541,8 @@ impl App {
     pub(super) fn show_hit(&mut self, hit: (usize, usize)) {
         self.hits.current = Some(hit);
         let rect = self.hits.pages.get(&hit.0).and_then(|h| h.get(hit.1)).and_then(|r| r.first()).copied();
-        if let (Some(rect), Some(page)) = (rect, self.layout.rect(hit.0)) {
-            let r = within(rect, page, self.layout.rotation());
-            let (w, h) = self.view();
-            let (mut x, mut y) = self.scroll;
-            if r.y < y || r.y + r.h > y + h {
-                y = r.y - h / 3.0;
-            }
-            if r.x < x || r.x + r.w > x + w {
-                x = r.x - w / 3.0;
-            }
-            self.scroll_to(x, y);
+        if let Some(rect) = rect {
+            self.reveal(hit.0, rect);
         }
     }
 
@@ -599,7 +593,15 @@ impl App {
         Some((page, note))
     }
 
+    /// Lo elegido se puede arrastrar: los resaltados siguen a su texto.
+    pub(super) fn can_move_picked(&self) -> bool {
+        self.picked_info().is_none_or(|i| i.movable)
+    }
+
     fn item_at(&self, x: i32, y: i32) -> Option<Item> {
+        if let Some(hot) = self.bar().and_then(|b| b.1.into_iter().find(|h| contains(&h.rect, x, y))) {
+            return Some(hot.item);
+        }
         // Con un cuadro abierto lo demás no responde.
         let modal = self.modal.is_some();
         self.hots.iter().rev().find(|h| contains(&h.rect, x, y) && (!modal || h.item.is_modal())).map(|h| h.item)
@@ -622,13 +624,27 @@ impl App {
                 if self.uses_highlight() {
                     self.highlight = c;
                 } else {
-                    self.color = c;
+                    self.set_look(Look::Color(c));
                 }
             }
-            Item::Width(w) => self.width = w,
-            Item::Size(s) => self.text_size = s,
+            Item::Width(w) => self.set_look(Look::Width(w)),
+            Item::Bold => self.set_look(Look::Bold),
+            Item::Italic => self.set_look(Look::Italic),
+            Item::Font | Item::Size => {
+                let hot = self.all_hots().into_iter().rev().find(|h| h.item == item && self.is_near(h.rect))?;
+                let at = (hot.rect.left, hot.rect.bottom);
+                return Some(if item == Item::Font { Action::PickFont(at) } else { Action::PickSize(at) });
+            }
+            Item::EditPicked => {
+                if let (Some((page, ..)), Some(info)) = (self.picked, self.picked_info().cloned()) {
+                    self.edit_element(page, info);
+                }
+            }
+            Item::DeletePicked => return self.command(Cmd::Delete),
+            Item::Element(_) | Item::ElementEdit(_) | Item::ElementDelete(_) => self.click_element(item),
             Item::Side(side) => {
                 self.side = side;
+                self.request_elements();
                 self.scroll_side(0);
             }
             Item::Recent(i) => return self.settings.borrow().recent.get(i).map(|r| Action::OpenPath(r.path.clone())),
@@ -708,7 +724,10 @@ impl App {
 
     /// Las notas y el resaltado tienen su propio color: suele ser claro.
     pub(super) fn uses_highlight(&self) -> bool {
-        self.tab == Tab::Comment && matches!(self.tool, Tool::Select | Tool::Note | Tool::Markup(Markup::Highlight))
+        let has_target = self.inline.is_some() || self.picked.is_some();
+        self.tab == Tab::Comment
+            && !has_target
+            && matches!(self.tool, Tool::Select | Tool::Note | Tool::Markup(Markup::Highlight))
     }
 
     pub fn mouse_down(&mut self, x: i32, y: i32) -> Option<Action> {
@@ -728,6 +747,9 @@ impl App {
                 strokes.push(vec![pad_point(pad, x, y)]);
                 self.drag = Drag::Signature;
             }
+            return None;
+        }
+        if self.is_on_bar(x, y) {
             return None;
         }
         if self.inline.is_some() {
@@ -779,6 +801,22 @@ impl App {
                 return None;
             }
         };
+        if matches!(self.tool, Tool::Select | Tool::EditObject) && !self.is_awaiting {
+            if let Some((p, target, rect)) = self.picked
+                && self.can_move_picked()
+                && let Some(grip) = self.grip_at(p, rect, x, y)
+            {
+                let from = self.point_in(p, x, y);
+                self.drag = Drag::Object { page: p, target, original: rect, grip, from, rect };
+                return None;
+            }
+            self.picked = None;
+            if let Some(info) = self.element_at(page, at, self.tool == Tool::Select).cloned() {
+                self.form = None;
+                self.grab_element(page, at, info);
+                return None;
+            }
+        }
         match self.tool {
             Tool::Hand => self.drag = Drag::Pan { from: (x, y), scroll: self.scroll },
             Tool::Select | Tool::Markup(_) => {
@@ -792,7 +830,11 @@ impl App {
                 self.selection = self.text_position(x, y).map(|p| (p, p));
             }
             Tool::Note => self.open_prompt(Prompt::Note { page, at }, "Nota nueva", ""),
-            Tool::TextBox => self.start_inline(page, at, self.text_size, InlineKind::New { arrow_to: None }, ""),
+            Tool::TextBox => match self.element_at(page, at, true).filter(|a| a.typed.is_some()).cloned() {
+                // Sobre un texto ya escrito se cambia ese, en vez de poner otro encima.
+                Some(info) => self.edit_element(page, info),
+                None => self.start_inline(page, at, self.text_size, InlineKind::New { arrow_to: None }, ""),
+            },
             Tool::Pen => self.drag = Drag::Stroke { page, points: vec![at] },
             Tool::Link => {
                 let links = self.pages.get(&page).map(|p| p.links.as_slice()).unwrap_or_default();
@@ -834,15 +876,8 @@ impl App {
                 }
             }
             Tool::EditObject => {
-                if let Some((p, target, rect)) = self.picked
-                    && let Some(grip) = self.grip_at(p, rect, x, y)
-                {
-                    let from = self.point_in(p, x, y);
-                    self.drag = Drag::Object { page: p, target, original: rect, grip, from, rect };
-                } else {
-                    self.picked = None;
-                    self.worker.change(Change::Pick { page, at });
-                }
+                self.is_awaiting = true;
+                self.worker.change(Change::Pick { page, at });
             }
             Tool::Place => self.place_stamp(page, at),
         }
@@ -861,7 +896,7 @@ impl App {
             self.settings.borrow().save();
             self.set_tool(if everywhere { Tool::Select } else { Tool::EditObject });
             if !everywhere {
-                self.worker.change(Change::Pick { page, at });
+                self.select(page, None);
                 self.tell("Arrástrala para moverla o usa las esquinas para cambiar el tamaño");
             }
             return;
@@ -886,7 +921,7 @@ impl App {
         });
         // Queda seleccionada para ajustarla.
         self.set_tool(Tool::EditObject);
-        self.worker.change(Change::Pick { page, at: (x0 + w / 2.0, y0 + h / 2.0) });
+        self.select(page, None);
         self.tell("Arrástrala para moverla o usa las esquinas para cambiar el tamaño");
     }
 
@@ -933,12 +968,16 @@ impl App {
                     self.go_to(*page);
                 }
             }
-            Side::Signatures => {}
+            Side::Signatures | Side::Elements => {}
         }
         self.redraw();
     }
 
     pub fn double_click(&mut self, x: i32, y: i32) -> Option<Action> {
+        if let (Some(Item::Element(i)), false) = (self.item_at(x, y), self.is_presenting()) {
+            self.click_element(Item::ElementEdit(i));
+            return None;
+        }
         if self.is_presenting() || self.item_at(x, y).is_some() || self.modal.is_some() || !contains(&self.area(), x, y)
         {
             return self.mouse_down(x, y);
@@ -951,6 +990,13 @@ impl App {
         }
         if self.tool == Tool::Area && self.outline_drawn.is_some() {
             self.finish_area();
+            return None;
+        }
+        let is_choosing = matches!(self.tool, Tool::Select | Tool::EditObject);
+        if let Some((page, at)) = self.on_page(x, y).filter(|_| is_choosing && self.inline.is_none())
+            && let Some(info) = self.element_at(page, at, self.tool == Tool::Select).cloned()
+        {
+            self.edit_element(page, info);
             return None;
         }
         if !matches!(self.tool, Tool::Select | Tool::Markup(_)) {
@@ -1071,6 +1117,10 @@ impl App {
             Drag::Object { page, target, original, rect, .. } if rect != original => {
                 self.picked = Some((page, target, rect));
                 self.worker.edit(Edit::Move { page, target, rect });
+                if let Target::Annot(annot) = target {
+                    // Al cambiar de tamaño, la letra de un texto también cambia.
+                    self.select(page, Some(annot));
+                }
             }
             _ => {}
         }
@@ -1164,6 +1214,28 @@ impl App {
         }
     }
 
+    fn picked_grip(&self, x: i32, y: i32) -> Option<Grip> {
+        let (page, _, rect) = self.picked.filter(|_| self.can_move_picked())?;
+        self.grip_at(page, rect, x, y)
+    }
+
+    fn is_over_element(&self, x: i32, y: i32) -> bool {
+        let is_strict = self.tool == Tool::Select;
+        self.on_page(x, y).is_some_and(|(page, at)| self.element_at(page, at, is_strict).is_some())
+    }
+
+    /// Está a la vista y, si hay varios iguales, es el que se acaba de usar.
+    fn is_near(&self, r: RECT) -> bool {
+        let mut p = POINT::default();
+        // SAFETY: ventana propia y punto local.
+        unsafe {
+            GetCursorPos(&mut p);
+            ScreenToClient(self.hwnd, &mut p);
+        }
+        contains(&r, p.x, p.y)
+            || !self.hots.iter().any(|h| matches!(h.item, Item::Font | Item::Size) && contains(&h.rect, p.x, p.y))
+    }
+
     /// Forma del cursor para un punto de la ventana.
     pub fn cursor(&self, x: i32, y: i32) -> Pointer {
         if self.is_presenting() && self.modal.is_none() {
@@ -1185,15 +1257,16 @@ impl App {
         };
         match self.tool {
             Tool::Hand => Pointer::Hand,
+            Tool::Select | Tool::EditObject if self.picked_grip(x, y).is_some() => match self.picked_grip(x, y) {
+                Some(Grip::Corner(right, bottom)) => Pointer::Resize { rising: right != bottom },
+                _ => Pointer::Move,
+            },
+            Tool::Select | Tool::EditObject if self.is_over_element(x, y) => Pointer::Move,
             Tool::Select if self.link_at(x, y).is_some() => Pointer::Hand,
             Tool::Select | Tool::Markup(_) | Tool::EditText if over_text() => Pointer::Text,
             Tool::Select | Tool::Markup(_) | Tool::EditText => Pointer::Arrow,
             Tool::TextBox => Pointer::Text,
-            Tool::EditObject => match self.picked.and_then(|(p, _, r)| self.grip_at(p, r, x, y)) {
-                Some(Grip::Body) => Pointer::Move,
-                Some(Grip::Corner(right, bottom)) => Pointer::Resize { rising: right != bottom },
-                None => Pointer::Arrow,
-            },
+            Tool::EditObject => Pointer::Arrow,
             _ => Pointer::Cross,
         }
     }

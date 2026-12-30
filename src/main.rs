@@ -13,6 +13,7 @@ mod compare;
 mod compress;
 mod convert;
 mod crypt;
+mod cutout;
 mod details;
 mod dossier;
 mod download;
@@ -72,9 +73,10 @@ use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, CreateSolidBrush, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DeleteObject, DrawTextW, EndPaint,
-    GetDC, GetMonitorInfoW, HDC, HGDIOBJ, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
-    PAINTSTRUCT, ReleaseDC, ScreenToClient, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+    BeginPaint, ClientToScreen, CreateSolidBrush, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DeleteObject, DrawTextW,
+    EndPaint, GetDC, GetMonitorInfoW, HDC, HGDIOBJ, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromWindow, PAINTSTRUCT, ReleaseDC, ScreenToClient, SelectObject, SetBkColor, SetBkMode, SetTextColor,
+    TRANSPARENT,
 };
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
 use windows_sys::Win32::System::DataExchange::{
@@ -104,33 +106,33 @@ use windows_sys::Win32::UI::Shell::{
     SHChangeNotify, SHGetPathFromIDListEx, SetWindowSubclass, ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, CS_DBLCLKS, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, EN_CHANGE, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_CENTER, ES_MULTILINE, ES_NUMBER, ES_PASSWORD,
-    ES_WANTRETURN, FindWindowW, GWL_STYLE, GetClientRect, GetCursorPos, GetMessageW, GetWindowLongPtrW,
-    GetWindowPlacement, GetWindowTextLengthW, GetWindowThreadProcessId, HTCLIENT, HWND_TOP, IDC_ARROW, IDC_CROSS,
-    IDC_HAND, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENWSE, IDNO, IDYES, IsIconic, KillTimer, LoadCursorW,
-    LoadIconW, MB_ICONERROR, MB_ICONQUESTION, MB_YESNO, MB_YESNOCANCEL, MINMAXINFO, MSG, MessageBoxW, PostMessageW,
-    PostQuitMessage, RegisterClassExW, SMTO_ABORTIFHUNG, SW_RESTORE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SendMessageTimeoutW,
-    SendMessageW, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos,
-    SetWindowTextW, ShowWindow, TranslateMessage, WINDOWPLACEMENT, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLEAR, WM_CLOSE,
-    WM_COMMAND, WM_COPYDATA, WM_CTLCOLOREDIT, WM_CUT, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ENDSESSION,
-    WM_ERASEBKGND, WM_GETFONT, WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_PASTE, WM_QUERYENDSESSION, WM_SETCURSOR,
-    WM_SETTEXT, WM_SIZE, WM_TIMER, WM_UNDO, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+    AllowSetForegroundWindow, AppendMenuW, CS_DBLCLKS, CW_USEDEFAULT, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
+    DestroyMenu, DestroyWindow, DispatchMessageW, EN_CHANGE, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_CENTER, ES_MULTILINE,
+    ES_NUMBER, ES_PASSWORD, ES_WANTRETURN, FindWindowW, GWL_STYLE, GetClientRect, GetCursorPos, GetMessageW,
+    GetWindowLongPtrW, GetWindowPlacement, GetWindowTextLengthW, GetWindowThreadProcessId, HTCLIENT, HWND_TOP,
+    IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENWSE, IDNO, IDYES, IsIconic,
+    KillTimer, LoadCursorW, LoadIconW, MB_ICONERROR, MB_ICONQUESTION, MB_YESNO, MB_YESNOCANCEL, MF_CHECKED, MF_STRING,
+    MINMAXINFO, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SMTO_ABORTIFHUNG, SW_RESTORE,
+    SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    SWP_NOZORDER, SendMessageTimeoutW, SendMessageW, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
+    SetWindowPlacement, SetWindowPos, SetWindowTextW, ShowWindow, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu,
+    TranslateMessage, WINDOWPLACEMENT, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLEAR, WM_CLOSE, WM_COMMAND, WM_COPYDATA,
+    WM_CTLCOLOREDIT, WM_CUT, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ENDSESSION, WM_ERASEBKGND, WM_GETFONT,
+    WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_PASTE, WM_QUERYENDSESSION, WM_SETCURSOR, WM_SETTEXT, WM_SIZE, WM_TIMER,
+    WM_UNDO, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
 };
 
 use windows_sys::Win32::System::Power::{
     ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
 };
 
-use app::{Action, App, Controls, Pointer};
+use app::{Action, App, Controls, Look, Pointer};
 use convert::{Export, IMAGE_EXTENSIONS, extension};
 use i18n::tr;
 use pdfium::Edit;
 use ribbon::{Cmd, Kind};
 use settings::Settings;
-use stamps::Stamp;
 use theme::{Theme, colorref};
 use worker::{Change, PrintJob, Source, Worker};
 
@@ -656,6 +658,26 @@ fn on_key(hwnd: HWND, focus: HWND, key: u16) -> bool {
     }
 }
 
+/// Menú de Windows en un punto de la ventana. Devuelve cuál se eligió.
+fn pick(hwnd: HWND, at: (i32, i32), names: &[String], current: Option<usize>) -> Option<usize> {
+    let mut point = POINT { x: at.0, y: at.1 };
+    // SAFETY: menú propio, que se destruye aquí; cada texto vive durante la llamada que lo copia.
+    let chosen = unsafe {
+        ClientToScreen(hwnd, &mut point);
+        let menu = CreatePopupMenu();
+        for (i, name) in names.iter().enumerate() {
+            // Un «&» del nombre subrayaría la letra siguiente.
+            let text = wide(&name.replace('&', "&&"));
+            let state = if current == Some(i) { MF_CHECKED } else { 0 };
+            AppendMenuW(menu, MF_STRING | state, i + 1, text.as_ptr());
+        }
+        let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, 0, hwnd, ptr::null());
+        DestroyMenu(menu);
+        chosen
+    };
+    usize::try_from(chosen).ok()?.checked_sub(1).filter(|i| *i < names.len())
+}
+
 const PDF: (&str, &str) = ("Documentos PDF", "*.pdf");
 
 fn patterns(extensions: &[&str]) -> String {
@@ -779,16 +801,25 @@ fn run(hwnd: HWND, action: Action) {
             if let Some(path) = choose_files(hwnd, ("Imágenes", &images), false).pop() {
                 match convert::load_image(&path) {
                     Ok(image) => {
-                        let stamp = Stamp::Image(image);
-                        let question = "¿Guardar esta firma para reutilizarla?\n\nQuedará cifrada y solo podrá usarla \
-                                        tu usuario de Windows. No lo hagas si compartes la sesión con otras personas.";
-                        if is_signature && ask(hwnd, question, MB_YESNO) == IDYES {
-                            with(|a| a.keep_stamp(&stamp));
-                        }
-                        with(|a| a.set_stamp(stamp));
+                        with(|a| a.prepare_image(image, is_signature));
                     }
                     Err(e) => show_error(hwnd, &e),
                 }
+            }
+        }
+        Action::PickFont(at) => {
+            let Some(current) = with(|a| a.letter().0.to_owned()) else { return };
+            let names = fonts::families();
+            if let Some(name) = pick(hwnd, at, names, names.iter().position(|n| *n == current)) {
+                with(|a| a.set_look(Look::Font(names[name].clone())));
+            }
+        }
+        Action::PickSize(at) => {
+            let Some(current) = with(|a| a.letter().1) else { return };
+            let names = app::SIZES.map(|s| s.to_string());
+            let now = app::SIZES.iter().position(|s| f32::from(*s) == current);
+            if let Some(size) = pick(hwnd, at, &names, now) {
+                with(|a| a.set_look(Look::Size(app::SIZES[size].into())));
             }
         }
         Action::InsertPdf => insert_pages(hwnd),
@@ -1634,6 +1665,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 });
             }
             WM_CTLCOLOREDIT => {
+                if let Some(brush) = app::field_on_page(lp as HWND, wp as HDC) {
+                    return brush;
+                }
                 let (text, back, brush) = FIELD.get();
                 SetTextColor(wp as HDC, text);
                 SetBkColor(wp as HDC, back);

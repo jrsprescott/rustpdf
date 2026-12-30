@@ -1,18 +1,26 @@
 //! Fuentes de Windows y, si falta alguna, descarga desde Google Fonts.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::{env, fs, ptr};
 
 use windows_sys::Win32::Graphics::Gdi::{
-    AddFontResourceW, CreateCompatibleDC, CreateFontW, DeleteDC, DeleteObject, GetFontData, GetTextFaceW, SelectObject,
+    AddFontResourceW, CreateCompatibleDC, CreateFontW, DEFAULT_CHARSET, DeleteDC, DeleteObject, EnumFontFamiliesExW,
+    GetFontData, GetTextFaceW, HDC, LOGFONTW, NEWTEXTMETRICW, SYMBOL_CHARSET, SelectObject, TEXTMETRICW,
+    TRUETYPE_FONTTYPE,
 };
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
 
 use crate::download::{self, Failure};
 use crate::pdfium::{Family, TextStyle};
+use crate::sfnt;
 use crate::wide;
 
 const GDI_ERROR: u32 = u32::MAX;
+/// Las que más se usan en documentos: van primero en la lista.
+const COMMON: [&str; 8] =
+    ["Arial", "Calibri", "Times New Roman", "Cambria", "Courier New", "Georgia", "Tahoma", "Verdana"];
 const MAX_DOWNLOAD: usize = 20 << 20;
 
 /// Fuente de Windows equivalente al estilo, con todos sus caracteres.
@@ -46,6 +54,108 @@ pub fn is_standard(family: &str) -> bool {
     ["helvetica", "times", "courier", "arial"].iter().any(|s| family.to_lowercase().starts_with(s))
 }
 
+/// Familias instaladas que se pueden incrustar en un PDF: primero las comunes y después el resto, por orden.
+pub fn families() -> &'static [String] {
+    static FOUND: OnceLock<Vec<String>> = OnceLock::new();
+    FOUND.get_or_init(|| {
+        let all = enumerate();
+        let is_common = |name: &str| COMMON.contains(&name);
+        let first = COMMON.iter().map(|c| (*c).to_owned()).filter(|c| all.contains(c));
+        let mut out: Vec<String> = first.collect();
+        let mut rest: Vec<String> = all.iter().filter(|n| !is_common(n)).cloned().collect();
+        rest.sort_by_key(|n| n.to_lowercase());
+        out.extend(rest);
+        out
+    })
+}
+
+fn enumerate() -> BTreeSet<String> {
+    /// OpenType con contornos de PostScript: PDFium no las incrusta bien.
+    const POSTSCRIPT: u32 = 0x0002_0000;
+    /// # Safety
+    /// Solo la llama Windows, con `found` apuntando al conjunto de quien enumera.
+    unsafe extern "system" fn add(font: *const LOGFONTW, metric: *const TEXTMETRICW, kind: u32, found: isize) -> i32 {
+        if kind != TRUETYPE_FONTTYPE {
+            return 1;
+        }
+        // SAFETY: con una fuente TrueType las medidas son un `NEWTEXTMETRICW`; el conjunto sigue vivo.
+        let (font, flags, found) =
+            unsafe { (&*font, (*metric.cast::<NEWTEXTMETRICW>()).ntmFlags, &mut *(found as *mut BTreeSet<String>)) };
+        let end = font.lfFaceName.iter().position(|&c| c == 0).unwrap_or(font.lfFaceName.len());
+        let name = String::from_utf16_lossy(&font.lfFaceName[..end]);
+        // Las que empiezan por arroba son para escritura vertical.
+        if flags & POSTSCRIPT == 0 && font.lfCharSet != SYMBOL_CHARSET && !name.starts_with('@') && !name.is_empty() {
+            found.insert(name);
+        }
+        1
+    }
+    let mut found = BTreeSet::new();
+    let all = LOGFONTW { lfCharSet: DEFAULT_CHARSET, ..Default::default() };
+    // SAFETY: estructura y conjunto locales, vivos durante la llamada; el contexto se libera aquí.
+    unsafe {
+        let dc = CreateCompatibleDC(ptr::null_mut());
+        EnumFontFamiliesExW(dc, &all, Some(add), (&raw mut found) as isize, 0);
+        DeleteDC(dc);
+    }
+    found
+}
+
+/// Fuente lista para incrustar, y qué le falta para verse como se pidió.
+pub struct Face {
+    pub data: Vec<u8>,
+    /// La familia no tiene negrita o cursiva propia: hay que imitarla al dibujar.
+    pub fakes_bold: bool,
+    pub fakes_italic: bool,
+}
+
+/// Fuente instalada con las letras que necesita un texto; recortada si solo usa las occidentales.
+///
+/// # Errors
+///
+/// Si no está instalada o su fabricante no permite incrustarla.
+pub fn face(family: &str, bold: bool, italic: bool, is_western: bool) -> Result<Face, String> {
+    let missing = || format!("No se pudo usar la fuente «{family}». Elige otra.");
+    let data = installed(family, bold, italic).ok_or_else(missing)?;
+    let traits = sfnt::traits(&data).ok_or_else(missing)?;
+    if traits.is_restricted {
+        return Err(format!("El fabricante de «{family}» no permite incrustarla en documentos. Elige otra."));
+    }
+    let subset = if is_western { sfnt::western_with(&data, &[b"OS/2", b"name", b"post"]) } else { None };
+    Ok(Face {
+        data: subset.map_or(data, |s| s.data),
+        fakes_bold: bold && !traits.is_bold,
+        fakes_italic: italic && !traits.is_italic,
+    })
+}
+
+/// Lee una fuente que comparte archivo con otras: sus tablas se piden una a una.
+///
+/// # Safety
+/// `dc` debe tener seleccionada la fuente, y `data` ser lo que Windows devuelve de ella.
+unsafe fn from_collection(dc: HDC, data: &[u8]) -> Option<Vec<u8>> {
+    let mut tables = Vec::new();
+    for tag in sfnt::tags(data)? {
+        let id = u32::from_le_bytes(tag);
+        // SAFETY: el búfer tiene el tamaño que informa la primera llamada.
+        let table = unsafe {
+            let size = GetFontData(dc, id, 0, ptr::null_mut(), 0);
+            if size == GDI_ERROR {
+                continue;
+            }
+            let mut table = vec![0u8; size as usize];
+            GetFontData(dc, id, 0, table.as_mut_ptr().cast(), size);
+            table
+        };
+        tables.push((tag, table));
+    }
+    tables.sort_by_key(|t| t.0);
+    if let Some((_, head)) = tables.iter_mut().find(|t| t.0 == *b"head") {
+        head.get_mut(8..12)?.fill(0);
+    }
+    let tables: Vec<(&[u8], Vec<u8>)> = tables.iter().map(|(tag, data)| (&tag[..], data.clone())).collect();
+    sfnt::assemble(&tables)
+}
+
 /// Archivo de una fuente instalada; `None` si Windows la sustituiría por otra.
 pub fn installed(family: &str, bold: bool, italic: bool) -> Option<Vec<u8>> {
     let name = wide(family);
@@ -64,6 +174,9 @@ pub fn installed(family: &str, bold: bool, italic: bool) -> Option<Vec<u8>> {
             data = vec![0u8; size as usize];
             if GetFontData(dc, 0, 0, data.as_mut_ptr().cast(), size) != size {
                 data.clear();
+            }
+            if GetFontData(dc, u32::from_le_bytes(*b"ttcf"), 0, ptr::null_mut(), 0) != GDI_ERROR {
+                data = from_collection(dc, &data).unwrap_or_default();
             }
         }
         SelectObject(dc, old);
@@ -160,6 +273,19 @@ mod tests {
             ("Calibri,Bold", "Calibri"),
         ] {
             assert_eq!(family_name(font), family);
+        }
+    }
+
+    #[test]
+    fn lists_fonts_that_can_be_embedded() {
+        let all = families();
+        assert_eq!(all.first().map(String::as_str), Some("Arial"));
+        assert!(all.iter().all(|f| !f.starts_with('@') && f != "Wingdings"), "{all:?}");
+        let face = face("Verdana", true, false, true).expect("Windows trae Verdana");
+        assert!(!face.fakes_bold && face.data.len() < 120_000, "{}", face.data.len());
+        // Cambria comparte archivo con Cambria Math.
+        if all.iter().any(|f| f == "Cambria") {
+            assert!(super::face("Cambria", false, false, true).is_ok());
         }
     }
 

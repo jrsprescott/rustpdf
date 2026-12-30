@@ -12,7 +12,7 @@ pub(super) type Function = (Option<Tab>, &'static Button);
 pub(super) const MAX_FUNCTIONS: usize = 5;
 
 /// Otras formas de pedir lo mismo. Las del botón y su explicación ya se buscan.
-const SYNONYMS: [(Cmd, &str); 40] = [
+const SYNONYMS: [(Cmd, &str); 43] = [
     (Cmd::Ocr, "ocr escaneado buscable copiar imagen texto reconocimiento"),
     (Cmd::Folio, "folios foliado foliacion numerar expediente"),
     (Cmd::CheckNumbers, "faltan paginas faltantes perdidas desordenadas invertidas folios numeracion"),
@@ -22,7 +22,10 @@ const SYNONYMS: [(Cmd, &str); 40] = [
     (Cmd::FormData, "campos encuesta respuestas tabla reunir recopilar datos"),
     (Cmd::SignMany, "lote masivo varias muchos firmar certificado"),
     (Cmd::SignDraw, "rubrica visto bueno firmar mano"),
-    (Cmd::SignImage, "rubrica escaneada firmar"),
+    (Cmd::SignImage, "rubrica escaneada firmar quitar fondo transparente"),
+    (Cmd::InsertImage, "foto logo quitar fondo transparente blanco pegar insertar"),
+    (Cmd::Tool(Tool::TextBox), "letra fuente tipografia tamano negrita cursiva insertar"),
+    (Cmd::Tool(Tool::EditObject), "arrastrar desplazar editar elemento insertado"),
     (Cmd::Seal, "sellar tampon recibido mesa partes visto bueno"),
     (Cmd::Compress, "reducir peso achicar tamano ligero correo megas"),
     (Cmd::Merge, "juntar combinar unir concatenar varios"),

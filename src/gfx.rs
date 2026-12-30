@@ -6,9 +6,9 @@ use windows_sys::Win32::Foundation::{RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CLEARTYPE_QUALITY, COLORONCOLOR, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush,
     DIB_RGB_COLORS, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER,
-    DT_WORDBREAK, DeleteDC, DeleteObject, DrawTextW, FillRect, GetTextExtentPoint32W, GetTextFaceW, HALFTONE, HBITMAP,
-    HDC, HFONT, HGDIOBJ, IntersectClipRect, SRCCOPY, SelectClipRgn, SelectObject, SetBkMode, SetStretchBltMode,
-    SetTextColor, StretchDIBits, TRANSPARENT,
+    DT_WORDBREAK, DeleteDC, DeleteObject, DrawTextW, FillRect, GetTextExtentPoint32W, GetTextFaceW, GetTextMetricsW,
+    HALFTONE, HBITMAP, HDC, HFONT, HGDIOBJ, IntersectClipRect, SRCCOPY, SelectClipRgn, SelectObject, SetBkMode,
+    SetStretchBltMode, SetTextColor, StretchDIBits, TEXTMETRICW, TRANSPARENT,
 };
 use windows_sys::Win32::Graphics::GdiPlus::{
     CombineModeReplace, DashCapRound, FillModeAlternate, FlushIntentionSync, GdipAddPathArcI, GdipAddPathEllipse,
@@ -50,9 +50,27 @@ pub fn contains(r: &RECT, x: i32, y: i32) -> bool {
 }
 
 pub fn font(name: &str, height: i32, weight: i32) -> HFONT {
-    let name = wide(name);
+    styled_font(name, height, weight, false)
+}
+
+pub fn styled_font(name: &str, height: i32, weight: i32, italic: bool) -> HFONT {
+    let (name, italic) = (wide(name), italic.into());
     // SAFETY: `name` termina en NUL y vive durante la llamada.
-    unsafe { CreateFontW(-height, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY.into(), 0, name.as_ptr()) }
+    unsafe { CreateFontW(-height, 0, 0, 0, weight, italic, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY.into(), 0, name.as_ptr()) }
+}
+
+/// Distancia de lo alto de una línea a la base de la letra, en píxeles.
+pub fn ascent(font: HFONT) -> i32 {
+    let mut m = TEXTMETRICW::default();
+    // SAFETY: el contexto temporal y la selección se deshacen aquí mismo.
+    unsafe {
+        let dc = CreateCompatibleDC(ptr::null_mut());
+        let old = SelectObject(dc, font);
+        GetTextMetricsW(dc, &mut m);
+        SelectObject(dc, old);
+        DeleteDC(dc);
+    }
+    m.tmAscent
 }
 
 /// Fuente de iconos: la de Windows 11 o, si falta, la de Windows 10.

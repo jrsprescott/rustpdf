@@ -1,6 +1,6 @@
 //! Distribución y dibujo de los cuadros de diálogo: cabecera con icono, contenido y pie con botones.
 
-use super::form::{Look, Row};
+use super::form::{FormKind, Look, Row};
 use super::functions::MAX_FUNCTIONS;
 use super::input::SIGNATURE_INK;
 use super::paint::{PAPER, rgb};
@@ -134,9 +134,9 @@ impl App {
         let mut l = FormLayout::default();
         // Primero se mide desde cero; después se lleva todo a su sitio.
         let mut y = 0;
-        if form.has_preview() {
-            l.preview = Some(rect(0, y, inner, self.px(132)));
-            y += self.px(146);
+        if let Some(height) = form.preview_height() {
+            l.preview = Some(rect(0, y, inner, self.px(height)));
+            y += self.px(height + 14);
         }
         for _ in &form.fields {
             let label_w = self.px(LABEL_W);
@@ -379,7 +379,10 @@ impl App {
         c.text(self.fonts.note, &form.message(), l.note, color, Align::Wrap);
         c.clipped(l.body, || {
             if let Some(r) = l.preview {
-                self.paint_seal_preview(c, &self.seal_preview(form), r);
+                match &form.kind {
+                    FormKind::Image(task) => self.paint_picture(c, &task.preview, r),
+                    _ => self.paint_seal_preview(c, &self.seal_preview(form), r),
+                }
             }
             for (i, (field, (label, r))) in form.fields.iter().zip(&l.fields).enumerate() {
                 let is_active = i == form.active;
@@ -529,6 +532,18 @@ impl App {
             let at = |x: i32, y: i32| ((r.left + self.px(x)) as f32, (r.top + self.px(y)) as f32);
             c.line(&[at(4, 9), at(8, 13), at(14, 5)], t.on_accent, 1.8 * self.dpi as f32 / 96.0);
         }
+    }
+
+    /// Muestra de una imagen, entera y sin deformar.
+    fn paint_picture(&self, c: &Canvas, preview: &Preview, r: RECT) {
+        let t = &self.theme;
+        c.round(r, self.px(10), Some(t.raised), Some(t.border));
+        let Some((pixels, w, h)) = preview else { return };
+        let room = inset(r, self.px(8));
+        let (rw, rh) = (f64::from(room.right - room.left), f64::from(room.bottom - room.top));
+        let k = (rw / f64::from(*w)).min(rh / f64::from(*h)).min(3.0);
+        let (sw, sh) = (((f64::from(*w) * k) as i32).max(1), ((f64::from(*h) * k) as i32).max(1));
+        c.image(pixels, (*w, *h), rect((r.left + r.right - sw) / 2, (r.top + r.bottom - sh) / 2, sw, sh), true);
     }
 
     /// El sello a tamaño reducido, si hace falta, sobre un papel.

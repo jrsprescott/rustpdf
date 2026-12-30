@@ -11,12 +11,12 @@ documento firmado (envía solo el número del certificado).
 
 | Caso | Cómo |
 |---|---|
-| Una PC | Descargar `RustPDF-1.7.1-x64.msi` de [Releases](https://github.com/jrsprescott/rustpdf/releases) y abrirlo (pide administrador e instala para todos los usuarios) |
-| Muchas PC, sin ventanas | `msiexec /i RustPDF-1.7.1-x64.msi /qn` |
+| Una PC | Descargar `RustPDF-1.8.0-x64.msi` de [Releases](https://github.com/jrsprescott/rustpdf/releases) y abrirlo (pide administrador e instala para todos los usuarios) |
+| Muchas PC, sin ventanas | `msiexec /i RustPDF-1.8.0-x64.msi /qn` |
 | Actualizar | Pulsar «Actualizar» en el aviso, o instalar el MSI nuevo encima; reemplaza la versión anterior |
-| Sin avisos de versiones nuevas | `msiexec /i RustPDF-1.7.1-x64.msi /qn ACTUALIZAR=0` (se recuerda en las siguientes; `ACTUALIZAR=1` los devuelve) |
-| Sin icono en el escritorio | `msiexec /i RustPDF-1.7.1-x64.msi /qn ESCRITORIO=0` (se recuerda en las siguientes; `ESCRITORIO=1` lo devuelve) |
-| Desinstalar | *Configuración → Aplicaciones*, o `msiexec /x RustPDF-1.7.1-x64.msi /qn` |
+| Sin avisos de versiones nuevas | `msiexec /i RustPDF-1.8.0-x64.msi /qn ACTUALIZAR=0` (se recuerda en las siguientes; `ACTUALIZAR=1` los devuelve) |
+| Sin icono en el escritorio | `msiexec /i RustPDF-1.8.0-x64.msi /qn ESCRITORIO=0` (se recuerda en las siguientes; `ESCRITORIO=1` lo devuelve) |
+| Desinstalar | *Configuración → Aplicaciones*, o `msiexec /x RustPDF-1.8.0-x64.msi /qn` |
 | Sin instalar | Copiar `rustpdf.exe`, `pdfium.dll` y las carpetas `ocr` e `ia` juntos (sin vista previa en el Explorador) |
 
 Al abrirse, y como mucho una vez al día, RustPDF pregunta a GitHub si hay una versión nueva y lo muestra en una franja
@@ -41,7 +41,7 @@ El MSI no lleva firma de código, así que Windows puede mostrar «Editor descon
 |---|---|
 | Inicio | Seleccionar, guardar, imprimir, firma dibujada o por imagen, sello, asistente, rellenar formularios, reconocer texto (OCR), buscar en una carpeta |
 | Comentar | Resaltar, subrayar, tachar, nota, texto, llamada, lápiz, formas, borrador, lista de comentarios |
-| Editar | Cambiar una línea de texto, buscar y reemplazar, enlaces, encabezado y pie, agregar texto e imágenes, mover y borrar objetos, marca de agua, numerar, foliar |
+| Editar | Cambiar una línea de texto, buscar y reemplazar, enlaces, encabezado y pie, agregar texto con la fuente, el tamaño y el color que elijas, insertar imágenes y firmas quitándoles el fondo, mover, editar con doble clic y borrar lo insertado, marca de agua, numerar, foliar |
 | Páginas | Insertar, eliminar, extraer, girar, mover, fusionar, dividir, ajustar a A4, recortar márgenes, 2 o 4 por hoja, comparar versiones, reparar |
 | Convertir | PDF a Word, Excel, PowerPoint, JPG y texto; traducir a PDF con el mismo diseño o a Word; reunir formularios en Excel; Office e imágenes a PDF; escanear, trabajo por lotes, comprimir |
 | Escaneos | Escanear, reconocer texto, leer letra manuscrita, elegir los idiomas, limpiar (hojas en blanco, torcidas o giradas, intercalar reversos), separar lotes con hojas QR, vigilar una carpeta |
@@ -49,6 +49,8 @@ El MSI no lleva firma de código, así que Windows puede mostrar «Editor descon
 | Proteger | Censurar zonas, búsquedas o datos personales; poner y quitar contraseña; firmar uno o varios documentos con certificado o DNI electrónico; revisar si trae contenido peligroso |
 | Vista | Una o dos páginas, sepia, nocturno, medir distancias y áreas, leer en voz alta, desplazamiento automático, presentación a pantalla completa, modo lectura, idioma del programa, registro de errores |
 
+- **Elementos insertados:** el panel «Elementos» reúne los textos, imágenes, firmas, sellos, dibujos y notas del
+  documento. Desde él, o con doble clic en la página, se vuelven a editar, también después de guardar.
 - **Documentos con firma digital:** se comprueba la firma y se abren en solo lectura. Se pueden imprimir, convertir y
   copiar sin alterarlos. Se avisa si se añadió contenido después de firmar y si el certificado fue revocado. La fecha
   que se muestra es la que declara el firmante, no la de un sello de tiempo.

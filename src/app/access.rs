@@ -38,10 +38,18 @@ impl App {
             }
             Item::Color(c) => format!("Color {}", color_name(c).to_lowercase()),
             Item::Width(w) => format!("Grosor {w} puntos"),
-            Item::Size(s) => format!("Letra de {s} puntos"),
+            Item::Font => format!("Tipo de letra: {}", self.font),
+            Item::Size => format!("Letra de {} puntos", self.text_size),
+            Item::Bold => "Negrita".into(),
+            Item::Italic => "Cursiva".into(),
+            Item::EditPicked => self.edit_label().into(),
+            Item::DeletePicked | Item::ElementDelete(_) => "Eliminar".into(),
+            Item::ElementEdit(_) => "Editar".into(),
+            Item::Element(i) => self.element_name(i),
             Item::Side(Side::Thumbs) => "Panel de páginas".into(),
             Item::Side(Side::Outline) => "Panel de índice".into(),
             Item::Side(Side::Signatures) => "Panel de firmas".into(),
+            Item::Side(Side::Elements) => "Panel de elementos insertados".into(),
             Item::Recent(i) => {
                 let settings = self.settings.borrow();
                 settings.recent.get(i).map_or_else(String::new, |r| format!("Reciente: {}", r.path.display()))
@@ -98,7 +106,9 @@ impl App {
             Item::Doc(i) => Some(self.doc_at == i),
             Item::Color(c) => Some(c == if self.uses_highlight() { self.highlight } else { self.color }),
             Item::Width(w) => Some(self.width == w),
-            Item::Size(s) => Some(self.text_size == s),
+            Item::Bold => Some(self.bold),
+            Item::Italic => Some(self.italic),
+            Item::Element(i) => Some(self.is_element_picked(i)),
             Item::ModalKeep => Some(matches!(self.modal, Some(Modal::Signature { keep: true, .. }))),
             Item::Choice(row, option) => match &self.modal {
                 Some(Modal::Form(f)) => Some(f.rows.get(row).is_some_and(|r| match r.look {
@@ -121,7 +131,7 @@ impl App {
     fn items(&self) -> Vec<(NodeId, Hot)> {
         let mut used = HashSet::from([ROOT, DOCUMENT, TEXT, STATUS]);
         let modal = self.modal.is_some();
-        let mut hots: Vec<Hot> = self.hots.iter().filter(|h| !modal || h.item.is_modal()).copied().collect();
+        let mut hots: Vec<Hot> = self.all_hots().into_iter().filter(|h| !modal || h.item.is_modal()).collect();
         // Orden de lectura: por filas de arriba abajo y, en cada una, de izquierda a derecha.
         let middle = |h: &Hot| (h.rect.top + h.rect.bottom) / 2;
         hots.sort_by_key(middle);
@@ -151,7 +161,8 @@ impl App {
             let role = match hot.item {
                 Item::Tab(_) | Item::Side(_) | Item::Doc(_) => Role::Tab,
                 Item::Choice(row, _) if self.has_marks(row) => Role::CheckBox,
-                Item::Choice(..) | Item::Color(_) | Item::Width(_) | Item::Size(_) => Role::RadioButton,
+                Item::Choice(..) | Item::Color(_) | Item::Width(_) => Role::RadioButton,
+                Item::Bold | Item::Italic => Role::CheckBox,
                 Item::ModalKeep => Role::CheckBox,
                 _ => Role::Button,
             };

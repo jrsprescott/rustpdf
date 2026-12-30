@@ -6,8 +6,8 @@
 mod edit;
 
 pub use edit::{
-    Align, AnnotInfo, Band, Edit, Family, Folio, Image, LineInfo, Markup, OcrWord, Place, Rgb, Shape, Target, TextSpan,
-    TextStyle, Written,
+    Align, AnnotInfo, Band, Edit, Family, Folio, IMAGE, Image, LineInfo, Markup, OcrWord, Place, Rgb, Shape, Target,
+    TextSpan, TextStyle, Typed, Written,
 };
 
 use std::cell::RefCell;
@@ -265,6 +265,8 @@ pdfium_api! {
     annot_set_string: FPDFAnnot_SetStringValue(Handle, *const c_char, *const u16) -> c_int;
     annot_string: FPDFAnnot_GetStringValue(Handle, *const c_char, *mut u16, c_ulong) -> c_ulong;
     annot_append: FPDFAnnot_AppendObject(Handle, Handle) -> c_int;
+    annot_objects: FPDFAnnot_GetObjectCount(Handle) -> c_int;
+    annot_object: FPDFAnnot_GetObject(Handle, c_int) -> Handle;
     annot_set_ap: FPDFAnnot_SetAP(Handle, c_int, *const u16) -> c_int;
     object_destroy: FPDFPageObj_Destroy(Handle);
     object_type: FPDFPageObj_GetType(Handle) -> c_int;

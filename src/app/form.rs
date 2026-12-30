@@ -1,5 +1,6 @@
 //! Cuadro de diálogo con un campo de texto y filas de opciones.
 
+use super::elements::{Goal, ImageTask};
 use super::functions::{self, Function};
 use super::*;
 use crate::batch::{TASKS, Task};
@@ -28,6 +29,8 @@ use crate::translate;
 
 pub(super) enum FormKind {
     Folio,
+    /// Quitar el fondo de una imagen y retocarla antes de colocarla.
+    Image(Box<ImageTask>),
     Protect,
     Batch(PathBuf),
     Scan,
@@ -244,6 +247,7 @@ impl Form {
     pub fn icon(&self) -> &'static str {
         match self.kind {
             FormKind::Folio => "\u{E9D5}",
+            FormKind::Image(_) => "\u{E8B9}",
             FormKind::Protect => "\u{E72E}",
             FormKind::Batch(_) => "\u{E8B7}",
             FormKind::Scan => "\u{E8FE}",
@@ -288,9 +292,13 @@ impl Form {
         matches!(self.kind, FormKind::Functions(_))
     }
 
-    /// Muestra cómo quedará el sello.
-    pub fn has_preview(&self) -> bool {
-        matches!(self.kind, FormKind::Seal)
+    /// Alto de la muestra de cómo quedará, si la lleva.
+    pub fn preview_height(&self) -> Option<i32> {
+        match self.kind {
+            FormKind::Seal => Some(132),
+            FormKind::Image(_) => Some(200),
+            _ => None,
+        }
     }
 }
 
@@ -379,6 +387,32 @@ impl App {
                     switch("Añadir debajo el número en letras", false),
                 ],
             ),
+            FormKind::Image(task) => {
+                let is_signature = matches!(task.goal, Goal::Insert { is_signature: true });
+                let start = task.picture.suggest(is_signature);
+                let mut rows = vec![
+                    Row {
+                        chosen: start.backdrop as usize,
+                        ..row("Fondo", &["Quitar todo", "Quitar alrededor", "Dejarlo"])
+                    },
+                    Row { chosen: start.strength, ..row("Intensidad", &["Suave", "Normal", "Fuerte"]) },
+                    Row { chosen: start.ink as usize, ..row("Tinta", &["Original", "Más oscura", "Azul", "Negra"]) },
+                    switch("Recortar los bordes vacíos", start.trims),
+                ];
+                if is_signature {
+                    rows.push(switch("Guardar esta firma para reutilizarla", false));
+                }
+                (
+                    if is_signature { "Preparar la firma" } else { "Preparar la imagen" },
+                    if is_signature {
+                        "Los cuadros grises señalan lo transparente. Si la guardas, quedará cifrada y solo podrá usarla tu usuario de Windows."
+                    } else {
+                        "Los cuadros grises señalan lo transparente. «Quitar alrededor» conserva el blanco que está dentro del dibujo."
+                    },
+                    Vec::new(),
+                    rows,
+                )
+            }
             FormKind::Protect => (
                 "Poner contraseña",
                 "Se creará una copia cifrada que pide esta contraseña. Si la olvidas, no hay forma de recuperarla.",
@@ -752,6 +786,8 @@ impl App {
         let first = rows.first().filter(|r| r.look != Look::Facts).map(|r| Item::Choice(0, r.chosen));
         // Este cuadro puede salir solo: una tecla pulsada sin querer no debe cambiar ni instalar nada.
         let first = if matches!(kind, FormKind::Updates(_)) { Some(Item::ModalCancel) } else { first };
+        // Lo propuesto suele bastar: Intro coloca la imagen sin más.
+        let first = first.filter(|_| !matches!(kind, FormKind::Image(_)));
         let text = fields.first().map(|f| f.text.clone()).unwrap_or_default();
         self.modal =
             Some(Modal::Form(Box::new(Form { kind, title, note, fields, active: 0, rows, error: None, scroll: 0 })));
@@ -778,6 +814,7 @@ impl App {
         let text = form.fields.first().map(|f| f.text.clone()).unwrap_or_default();
         let chosen = |i: usize| form.rows.get(i).map_or(0, |r| r.chosen);
         let error = match &form.kind {
+            FormKind::Image(task) => self.accept_image(&form, task)?,
             FormKind::Folio => match Folio::parse(&text) {
                 Some((prefix, first, digits)) => {
                     self.worker.edit(Edit::Folio(Folio {
@@ -1142,7 +1179,12 @@ impl App {
             action.chosen = 1;
             self.redraw();
         }
-        if matches!(&self.modal, Some(Modal::Form(f)) if f.has_preview()) {
+        if matches!(&self.modal, Some(Modal::Form(f)) if matches!(f.kind, FormKind::Seal)) {
+            self.redraw();
+        }
+        if self.modal.is_none() && self.inline.is_some() {
+            // El campo crece con lo que se escribe.
+            self.place_input();
             self.redraw();
         }
     }
@@ -1198,7 +1240,7 @@ impl App {
         }
         // El modelo de sello propone su texto, que después se puede cambiar.
         if at == 0
-            && form.has_preview()
+            && matches!(form.kind, FormKind::Seal)
             && let (Some((_, text)), Some(field)) = (seals::MODELS.get(option), form.fields.first_mut())
         {
             let text = i18n::tr(text);
@@ -1208,6 +1250,7 @@ impl App {
             }
         }
         self.place();
+        self.renew_preview();
     }
 
     /// Pasa a escribir en otro campo del cuadro.

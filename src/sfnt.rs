@@ -95,6 +95,11 @@ fn parts(outline: &[u8]) -> Option<Vec<usize>> {
 /// Deja los dibujos de las letras de Windows occidental y vacía los demás, sin cambiar su numeración.
 /// `None` si la fuente no es TrueType o está dañada.
 pub fn western(font: &[u8]) -> Option<Subset> {
+    western_with(font, &[])
+}
+
+/// Como [`western`], pero conserva además las tablas pedidas, si están.
+pub fn western_with(font: &[u8], kept: &[&[u8]]) -> Option<Subset> {
     let (head, hhea, hmtx, cmap) =
         (table(font, b"head")?, table(font, b"hhea")?, table(font, b"hmtx")?, table(font, b"cmap")?);
     let (glyf, loca, maxp) = (table(font, b"glyf")?, table(font, b"loca")?, table(font, b"maxp")?);
@@ -133,7 +138,8 @@ pub fn western(font: &[u8]) -> Option<Subset> {
     new_head.get_mut(8..12)?.fill(0);
     new_head.get_mut(50..52)?.copy_from_slice(&1u16.to_be_bytes());
     let mut tables: Vec<(&[u8], Vec<u8>)> = vec![(b"glyf", new_glyf), (b"head", new_head), (b"loca", new_loca)];
-    for tag in [&b"cmap"[..], b"cvt ", b"fpgm", b"hhea", b"hmtx", b"maxp", b"prep"] {
+    let needed = [&b"cmap"[..], b"cvt ", b"fpgm", b"hhea", b"hmtx", b"maxp", b"prep"];
+    for &tag in needed.iter().chain(kept) {
         tables.extend(table(font, tag).map(|t| (tag, t.to_vec())));
     }
     tables.sort_by_key(|t| t.0);
@@ -147,6 +153,29 @@ pub fn western(font: &[u8]) -> Option<Subset> {
     })
 }
 
+/// Lo que una fuente dice de sí misma.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Traits {
+    pub is_bold: bool,
+    pub is_italic: bool,
+    /// Su fabricante no permite incrustarla en documentos.
+    pub is_restricted: bool,
+}
+
+pub fn traits(font: &[u8]) -> Option<Traits> {
+    const RESTRICTED: u16 = 2;
+    let style = u16_at(table(font, b"head")?, 44)?;
+    // Los permisos son excluyentes: basta mirar los cuatro bits bajos.
+    let rights = table(font, b"OS/2").and_then(|t| u16_at(t, 8)).unwrap_or(0) & 0xF;
+    Some(Traits { is_bold: style & 1 != 0, is_italic: style & 2 != 0, is_restricted: rights == RESTRICTED })
+}
+
+/// Nombres de las tablas de una fuente, sin mirar su contenido.
+pub fn tags(font: &[u8]) -> Option<Vec<[u8; 4]>> {
+    let count = usize::from(u16_at(font, 4)?);
+    (0..count).map(|i| font.get(12 + i * 16..16 + i * 16)?.try_into().ok()).collect()
+}
+
 fn checksum(data: &[u8]) -> u32 {
     data.chunks(4).fold(0, |sum, c| {
         let mut word = [0; 4];
@@ -155,7 +184,8 @@ fn checksum(data: &[u8]) -> u32 {
     })
 }
 
-fn assemble(tables: &[(&[u8], Vec<u8>)]) -> Option<Vec<u8>> {
+/// Une las tablas, ya ordenadas por nombre, en una fuente completa.
+pub fn assemble(tables: &[(&[u8], Vec<u8>)]) -> Option<Vec<u8>> {
     /// Valor que debe dar la suma de toda la fuente.
     const TOTAL: u32 = 0xB1B0_AFBA;
     let count = u16::try_from(tables.len()).ok()?;

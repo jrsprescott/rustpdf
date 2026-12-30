@@ -262,7 +262,8 @@ pub enum Cell {
     Separator,
     Colors,
     Widths,
-    Sizes,
+    /// Fuente, tamaño, negrita y cursiva de lo que se escribe.
+    Letter,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -301,8 +302,6 @@ pub const COLORS: [Rgb; 7] = [
 ];
 /// Grosores de trazo en puntos.
 pub const WIDTHS: [f32; 3] = [1.0, 2.0, 4.0];
-/// Tamaños de letra en puntos.
-pub const SIZES: [f32; 5] = [9.0, 11.0, 14.0, 18.0, 28.0];
 
 const WORD: Color = 0x2B_579A;
 const EXCEL: Color = 0x1E_7145;
@@ -407,7 +406,12 @@ static EDIT: [Cell; 19] = [
     tool(Tool::TextBox, "\u{E8D2}", "Agregar texto", "Escribir en la página"),
     glyph(Cmd::InsertImage, "\u{E8B9}", "Imagen", "Insertar una imagen"),
     tool(Tool::Link, "\u{E71B}", "Enlace", "Arrastra para crear un enlace; haz clic en uno para cambiarlo"),
-    tool(Tool::EditObject, "\u{E7C2}", "Mover objeto", "Mover, cambiar de tamaño o borrar (Supr)"),
+    tool(
+        Tool::EditObject,
+        "\u{E7C2}",
+        "Mover objeto",
+        "Mover, cambiar de tamaño o borrar (Supr). Doble clic para editar",
+    ),
     Cell::Separator,
     glyph(Cmd::SignDraw, "\u{EE56}", "Firma", "Dibujar la firma y colocarla en la página"),
     glyph(Cmd::Seal, "\u{E73A}", "Sello", "Poner un sello con fecha, número y responsable"),
@@ -420,7 +424,7 @@ static EDIT: [Cell; 19] = [
     Cell::Separator,
     Cell::Colors,
     Cell::Separator,
-    Cell::Sizes,
+    Cell::Letter,
 ];
 
 static PAGES: [Cell; 16] = [

@@ -17,6 +17,32 @@ pub struct Recent {
     pub page: usize,
 }
 
+/// Letra con la que se escribe sobre la página.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Letter {
+    pub font: String,
+    /// Tamaño en décimas de punto.
+    pub tenths: u32,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+impl Default for Letter {
+    fn default() -> Self {
+        Self { font: "Arial".to_owned(), tenths: 110, bold: false, italic: false }
+    }
+}
+
+impl Letter {
+    fn parse(text: &str) -> Option<Self> {
+        let parts: Vec<&str> = text.splitn(4, '|').collect();
+        let [tenths, bold, italic, font] = parts[..] else { return None };
+        let tenths = tenths.parse().ok().filter(|t| (10..=10_000).contains(t))?;
+        let is_name = !font.trim().is_empty() && font.len() < 64;
+        is_name.then(|| Self { font: font.to_owned(), tenths, bold: bold == "si", italic: italic == "si" })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     pub is_dark: bool,
@@ -28,6 +54,7 @@ pub struct Settings {
     pub ocr: Vec<String>,
     /// Último sello usado, para no volver a escribirlo.
     pub seal: Option<Draft>,
+    pub letter: Letter,
     /// Preguntar al abrir si hay una versión nueva.
     pub checks_updates: bool,
     /// Escala de las medidas, si ya se eligió.
@@ -49,6 +76,7 @@ impl Default for Settings {
             language: 0,
             ocr: default_ocr(),
             seal: None,
+            letter: Letter::default(),
             checks_updates: true,
             scale: None,
             questions: None,
@@ -119,6 +147,7 @@ impl Settings {
                         Some(Scale { ratio: crate::measure::parse(ratio)?, unit })
                     });
                 }
+                "letra" => s.letter = Letter::parse(value).unwrap_or_default(),
                 "sello_texto" => seal(&mut s).title = value.to_owned(),
                 "sello_oficina" => seal(&mut s).office = value.to_owned(),
                 "sello_responsable" => seal(&mut s).person = value.to_owned(),
@@ -142,6 +171,9 @@ impl Settings {
         out.push_str(&format!("idioma={language}\nocr={}\n", self.ocr.join("+")));
         let checks = if self.checks_updates { "si" } else { "no" };
         out.push_str(&format!("actualizaciones={checks}\nanunciada={}\nversion={}\n", self.announced, self.version));
+        let yes = |on| if on { "si" } else { "no" };
+        let Letter { font, tenths, bold, italic } = &self.letter;
+        out.push_str(&format!("letra={tenths}|{}|{}|{font}\n", yes(*bold), yes(*italic)));
         if let Some(scale) = self.scale {
             out.push_str(&format!("medida={}|{}\n", scale.ratio, UNITS[scale.unit.min(UNITS.len() - 1)].0));
         }
@@ -199,10 +231,11 @@ mod tests {
         s.remember(Path::new("C:\\año | 15.pdf"), 7);
         assert_eq!(s.recent.len(), MAX_RECENT);
         assert_eq!(s.last_page(Path::new("C:\\año | 15.pdf")), 7);
+        s.letter = Letter { font: "Segoe Print".into(), tenths: 145, bold: true, italic: false };
         s.questions = Some(vec!["¿Quién firma = y cuándo?".into(), "Resume".into()]);
         assert_eq!(Settings::parse(&s.format()), s);
         s.questions = Some(Vec::new());
         assert_eq!(Settings::parse(&s.format()), s);
-        assert_eq!(Settings::parse("basura\ntema\nocr=../x+--y"), Settings::default());
+        assert_eq!(Settings::parse("basura\ntema\nocr=../x+--y\nletra=0|si|no|\nletra=9"), Settings::default());
     }
 }
