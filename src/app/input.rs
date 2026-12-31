@@ -19,12 +19,16 @@ use crate::text::unrotate_point;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pointer {
+    /// Cambia un ancho.
+    Widen,
     Arrow,
     Hand,
     Text,
     Cross,
     Move,
-    Resize { rising: bool },
+    Resize {
+        rising: bool,
+    },
 }
 
 const LOCKED: &str = "Documento con firma digital: solo lectura. Puedes imprimirlo, convertirlo o añadir otra firma.";
@@ -33,6 +37,9 @@ fn is_down(key: u16) -> bool {
     // SAFETY: consulta sin punteros.
     unsafe { GetKeyState(key.into()) < 0 }
 }
+
+/// Puntos de un trazo cuya curva cambia al añadir otro.
+const RECENT: usize = 4;
 
 impl App {
     pub(super) fn can_run(&self, cmd: Cmd) -> bool {
@@ -234,7 +241,7 @@ impl App {
                 self.worker.ocr();
             }
             Cmd::Watermark => self.open_prompt(Prompt::Watermark, "Marca de agua", &crate::i18n::tr("BORRADOR")),
-            Cmd::NumberPages => self.worker.edit(Edit::NumberPages),
+            Cmd::NumberPages => self.open_form(FormKind::Numbers),
             Cmd::Flatten => {
                 let question = "Los comentarios y campos quedarán integrados en la página y ya no se podrán mover ni \
                                 rellenar.\n\n¿Continuar?";
@@ -447,6 +454,8 @@ impl App {
     fn escape(&mut self) -> Option<Action> {
         if matches!(self.drag, Drag::Pages { .. }) {
             self.drag = Drag::None;
+        } else if self.dropped.take().is_some() {
+            // Lo que se escribe sigue como estaba.
         } else if self.inline.is_some() {
             self.close_inline();
             self.focus_document();
@@ -456,7 +465,6 @@ impl App {
             self.set_auto_scroll(false);
         } else if self.toast.take().is_some() {
             self.place();
-        } else if self.dropped.take().is_some() {
         } else if self.picked.is_some() && self.again.is_some() {
             self.accept();
         } else if self.outline_drawn.take().is_some()
@@ -711,7 +719,7 @@ impl App {
             }
             Item::MoreTabs => {
                 let hot = self.hots.iter().find(|h| h.item == item)?;
-                return Some(Action::PickTab((hot.rect.left, hot.rect.bottom)));
+                return Some(Action::PickTab(zone(hot.rect)));
             }
             Item::Color(c) => {
                 self.dropped = None;
@@ -724,10 +732,14 @@ impl App {
             Item::Width(w) => self.set_look(Look::Width(w)),
             Item::Bold => self.set_look(Look::Bold),
             Item::Italic => self.set_look(Look::Italic),
+            Item::Underline => self.set_look(Look::Underline),
+            Item::Strike => self.set_look(Look::Strike),
             Item::Font | Item::Size => {
                 let hot = self.all_hots().into_iter().rev().find(|h| h.item == item && self.is_near(h.rect))?;
-                let at = (hot.rect.left, hot.rect.bottom);
-                return Some(if item == Item::Font { Action::PickFont(at) } else { Action::PickSize(at) });
+                let r = zone(hot.rect);
+                self.hover = None;
+                self.redraw();
+                return Some(if item == Item::Font { Action::PickFont(r) } else { Action::PickSize(r) });
             }
             Item::EditPicked => match (self.picked, self.picked_info().cloned()) {
                 (Some((page, ..)), Some(info)) => self.edit_element(page, info),
@@ -741,6 +753,10 @@ impl App {
             | Item::Ends(_)
             | Item::Unit(_)
             | Item::Ratio(_)
+            | Item::Flush(_)
+            | Item::Spacing(_)
+            | Item::List(_)
+            | Item::Case(_)
             | Item::MoreScales
             | Item::Accept
             | Item::CornerBack => return self.click_bar(item),
@@ -860,6 +876,10 @@ impl App {
             return None;
         }
         if self.is_on_bar(x, y) {
+            return None;
+        }
+        if self.inline_edge().is_some_and(|r| contains(&r, x, y)) {
+            self.drag = Drag::Edge;
             return None;
         }
         if self.inline.is_some() {
@@ -1199,7 +1219,18 @@ impl App {
                 if points.last() != Some(&p) {
                     points.push(p);
                 }
+                let recent = points.iter().rev().take(RECENT);
+                let zones: Vec<RECT> = recent
+                    .filter_map(|p| self.rect_on_screen(page, Rect { x0: p.0, y0: p.1, x1: p.0, y1: p.1 }))
+                    .collect();
+                let thick = (f64::from(self.width) * self.scale()) as i32;
                 self.drag = Drag::Stroke { page, points };
+                self.redraw_trace(&zones, thick);
+                return;
+            }
+            Drag::Edge => {
+                self.drag_edge(x);
+                self.drag = Drag::Edge;
             }
             Drag::Shape { page, from, .. } => {
                 self.drag = Drag::Shape { page, from, to: self.point_in(page, x, y) };
@@ -1236,12 +1267,40 @@ impl App {
                 if let Some(Modal::Signature { strokes, .. }) = &mut self.modal
                     && let Some(stroke) = strokes.last_mut()
                 {
-                    stroke.push(pad_point(pad, x, y));
+                    let p = pad_point(pad, x, y);
+                    if stroke.last() != Some(&p) {
+                        stroke.push(p);
+                    }
+                    let (w, h) = ((pad.right - pad.left) as f32, (pad.bottom - pad.top) as f32);
+                    let place = |p: &Point| rect(pad.left + (p.0 * w) as i32, pad.top + (p.1 * h) as i32, 0, 0);
+                    let zones: Vec<RECT> = stroke.iter().rev().take(RECENT).map(place).collect();
+                    self.redraw_trace(&zones, self.px(3));
                 }
                 self.drag = Drag::Signature;
+                return;
             }
         }
         self.redraw();
+    }
+
+    /// Se está dibujando a mano: cada punto cuenta.
+    pub fn is_tracing(&self) -> bool {
+        matches!(self.drag, Drag::Stroke { .. } | Drag::Signature)
+    }
+
+    /// Vuelve a dibujar lo último de un trazo.
+    fn redraw_trace(&self, zones: &[RECT], thick: i32) {
+        let all = zones.iter().copied().reduce(|a, b| RECT {
+            left: a.left.min(b.left),
+            top: a.top.min(b.top),
+            right: a.right.max(b.right),
+            bottom: a.bottom.max(b.bottom),
+        });
+        if let Some(r) = all {
+            // La curva puede salirse un poco del recuadro de sus puntos.
+            let room = thick + self.px(6) + (r.right - r.left).max(r.bottom - r.top) / 4;
+            self.redraw_zone(gfx::inset(r, -room));
+        }
     }
 
     pub fn mouse_up(&mut self) {
@@ -1257,7 +1316,8 @@ impl App {
                 }
             }
             Drag::Stroke { page, points } if points.len() > 1 => {
-                let edit = Edit::Ink { page, strokes: vec![points], drawn: Drawn { fill: None, ..self.drawn() } };
+                let strokes = vec![smooth(&points)];
+                let edit = Edit::Ink { page, strokes, drawn: Drawn { fill: None, ..self.drawn() } };
                 self.worker.edit(edit);
             }
             Drag::Shape { page, from, to } if (to.0 - from.0).abs().max((to.1 - from.1).abs()) > MIN_DRAG => {
@@ -1367,7 +1427,10 @@ impl App {
     fn measured(&self, page: usize, points: Vec<Point>, is_area: bool) -> crate::pdfium::Measured {
         let drawn = Drawn { fill: self.fill.filter(|_| is_area), ..self.drawn() };
         let (scale, label) = (self.scale_used(), String::new());
-        self.relabel(page, crate::pdfium::Measured { points, is_area, label, ends: self.ends, scale, drawn })
+        self.relabel(
+            page,
+            crate::pdfium::Measured { points, is_area, label, ends: self.ends, scale, drawn, size: self.label_size },
+        )
     }
 
     pub(super) fn scale_used(&self) -> Scale {
@@ -1462,6 +1525,9 @@ impl App {
         if self.modal.is_some() {
             let drawing = matches!(self.modal, Some(Modal::Signature { .. })) && contains(&self.pad(), x, y);
             return if drawing { Pointer::Cross } else { Pointer::Arrow };
+        }
+        if matches!(self.drag, Drag::Edge) || self.inline_edge().is_some_and(|r| contains(&r, x, y)) {
+            return Pointer::Widen;
         }
         let on_bar = self.scroll_bar().is_some_and(|(track, _)| contains(&track, x, y));
         if !contains(&self.area(), x, y) || on_bar {

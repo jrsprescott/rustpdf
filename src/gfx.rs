@@ -14,7 +14,7 @@ use windows_sys::Win32::Graphics::GdiPlus::{
     CombineModeReplace, DashCapRound, FillModeAlternate, FlushIntentionSync, GdipAddPathArcI, GdipAddPathEllipse,
     GdipClosePathFigure, GdipCreateFromHDC, GdipCreatePath, GdipCreatePen1, GdipCreateSolidFill, GdipDeleteBrush,
     GdipDeleteGraphics, GdipDeletePath, GdipDeletePen, GdipDrawLines, GdipDrawPath, GdipFillPath, GdipFlush,
-    GdipResetClip, GdipSetClipRectI, GdipSetPenLineCap197819, GdipSetPenLineJoin, GdipSetSmoothingMode, GdiplusStartup,
+    GdipSetClipRectI, GdipSetPenLineCap197819, GdipSetPenLineJoin, GdipSetSmoothingMode, GdiplusStartup,
     GdiplusStartupInput, GpGraphics, GpPath, GpPen, GpSolidFill, LineCapRound, LineJoinRound, PointF,
     SmoothingModeAntiAlias, UnitPixel,
 };
@@ -54,9 +54,32 @@ pub fn font(name: &str, height: i32, weight: i32) -> HFONT {
 }
 
 pub fn styled_font(name: &str, height: i32, weight: i32, italic: bool) -> HFONT {
+    ruled_font(name, height, weight, italic, (false, false))
+}
+
+/// Como [`styled_font`], con subrayado o tachado.
+pub fn ruled_font(name: &str, height: i32, weight: i32, italic: bool, (under, strike): (bool, bool)) -> HFONT {
+    let (under, strike) = (under.into(), strike.into());
     let (name, italic) = (wide(name), italic.into());
     // SAFETY: `name` termina en NUL y vive durante la llamada.
-    unsafe { CreateFontW(-height, 0, 0, 0, weight, italic, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY.into(), 0, name.as_ptr()) }
+    unsafe {
+        CreateFontW(
+            -height,
+            0,
+            0,
+            0,
+            weight,
+            italic,
+            under,
+            strike,
+            1,
+            0,
+            0,
+            CLEARTYPE_QUALITY.into(),
+            0,
+            name.as_ptr(),
+        )
+    }
 }
 
 /// Distancia de lo alto de una línea a la base de la letra, en píxeles.
@@ -148,12 +171,18 @@ pub struct Canvas {
     bitmap: HBITMAP,
     old: HGDIOBJ,
     g: *mut GpGraphics,
-    size: (i32, i32),
+    /// Lo que se dibuja y se muestra.
+    zone: RECT,
 }
 
 impl Canvas {
     /// `target` debe seguir abierto hasta soltar el lienzo.
     pub fn new(target: HDC, w: i32, h: i32) -> Self {
+        Self::within(target, (w, h), RECT { left: 0, top: 0, right: w, bottom: h })
+    }
+
+    /// Lienzo de ese tamaño en el que solo se dibuja, y solo se muestra, una zona.
+    pub fn within(target: HDC, (w, h): (i32, i32), zone: RECT) -> Self {
         // SAFETY: los objetos creados se liberan en `Drop`.
         unsafe {
             let dc = CreateCompatibleDC(target);
@@ -163,7 +192,9 @@ impl Canvas {
             let mut g = ptr::null_mut();
             GdipCreateFromHDC(dc, &mut g);
             GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
-            Self { target, dc, bitmap, old, g, size: (w, h) }
+            let c = Self { target, dc, bitmap, old, g, zone };
+            c.limit(zone);
+            c
         }
     }
 
@@ -339,19 +370,28 @@ impl Canvas {
 
     /// Limita el dibujo a una zona mientras se ejecuta `draw`.
     pub fn clipped(&self, r: RECT, draw: impl FnOnce()) {
-        // SAFETY: contexto y gráficos propios; el recorte se retira al terminar.
+        let z = self.zone;
+        let (left, top) = (r.left.max(z.left), r.top.max(z.top));
+        self.limit(RECT { left, top, right: r.right.min(z.right).max(left), bottom: r.bottom.min(z.bottom).max(top) });
+        draw();
+        self.limit(z);
+    }
+
+    fn limit(&self, r: RECT) {
+        // SAFETY: contexto y gráficos propios.
         unsafe {
+            SelectClipRgn(self.dc, ptr::null_mut());
             IntersectClipRect(self.dc, r.left, r.top, r.right, r.bottom);
             GdipSetClipRectI(self.g, r.left, r.top, r.right - r.left, r.bottom - r.top, CombineModeReplace);
-            draw();
-            SelectClipRgn(self.dc, ptr::null_mut());
-            GdipResetClip(self.g);
         }
     }
 
     pub fn present(&self) {
         // SAFETY: ambos contextos siguen abiertos.
-        unsafe { BitBlt(self.target, 0, 0, self.size.0, self.size.1, self.dc, 0, 0, SRCCOPY) };
+        let z = self.zone;
+        unsafe {
+            BitBlt(self.target, z.left, z.top, z.right - z.left, z.bottom - z.top, self.dc, z.left, z.top, SRCCOPY)
+        };
     }
 }
 

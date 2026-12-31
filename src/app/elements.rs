@@ -3,7 +3,8 @@
 use std::cell::Cell as Shared;
 
 use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, CreatePatternBrush, HDC, SetBkMode, SetTextColor, TRANSPARENT};
-use windows_sys::Win32::UI::Controls::{EM_GETLINECOUNT, EM_LINEINDEX};
+use windows_sys::Win32::UI::Controls::{EM_GETLINECOUNT, EM_GETSEL, EM_REPLACESEL, EM_SETSEL};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetWindowLongPtrW, SetWindowLongPtrW};
 
 use super::form::{Form, FormKind};
 use super::paint::rgb;
@@ -11,7 +12,8 @@ use super::*;
 use crate::cutout::{Backdrop, Ink, Picture, Recipe};
 use crate::gfx::{Align, Canvas, inset, plain_height, plain_width};
 use crate::i18n::tr;
-use crate::pdfium::{Dash, Drawn, Ends, IMAGE, Image, Measured, TextStyle, Typed};
+use crate::pdfium::{Dash, Drawn, Ends, Flush, IMAGE, Image, Measured, TextStyle, Typed};
+use crate::phrase::{self, Case, ListMark};
 use crate::theme::{Hue, colorref, mix};
 
 /// Alto de cada fila del panel.
@@ -65,6 +67,13 @@ pub enum Look {
     Fill(Option<Rgb>),
     Opacity(u8),
     Ends(Ends),
+    Underline,
+    Strike,
+    Flush(Flush),
+    Spacing(f32),
+    /// Viñetas o numeración.
+    List(ListMark),
+    Case(Case),
 }
 
 /// Tamaño de letra como se muestra: con un decimal si hace falta.
@@ -130,23 +139,6 @@ fn has_color(info: &AnnotInfo) -> bool {
         || matches!(info.kind, "Resaltado" | "Subrayado" | "Ondulado" | "Tachado" | "Nota")
 }
 
-/// Renglones tal como se ven en el campo, también los que se partieron por falta de sitio.
-fn written_lines(control: HWND) -> Vec<String> {
-    let units: Vec<u16> = get_text(control).encode_utf16().collect();
-    // SAFETY: control hijo vivo y mensajes sin punteros.
-    let start = |line: usize| unsafe { SendMessageW(control, EM_LINEINDEX, line, 0) };
-    // SAFETY: como arriba.
-    let count = unsafe { SendMessageW(control, EM_GETLINECOUNT, 0, 0) }.max(1) as usize;
-    let starts: Vec<usize> = (0..count).filter_map(|l| usize::try_from(start(l)).ok()).collect();
-    let end = |i: usize| starts.get(i + 1).copied().unwrap_or(units.len()).min(units.len());
-    let line = |i: usize| String::from_utf16_lossy(units.get(starts[i]..end(i)).unwrap_or_default());
-    let mut lines: Vec<String> = (0..starts.len()).map(|i| line(i).trim_end().to_owned()).collect();
-    while lines.last().is_some_and(String::is_empty) {
-        lines.pop();
-    }
-    lines
-}
-
 impl App {
     // ---- Aspecto del texto ----
 
@@ -164,7 +156,16 @@ impl App {
 
     /// Fuente y tamaño con que se escribe.
     pub fn letter(&self) -> (&str, f32) {
-        (&self.font, self.text_size)
+        (&self.font, self.size_shown())
+    }
+
+    pub(super) fn is_measure_picked(&self) -> bool {
+        self.inline.is_none() && self.picked_info().is_some_and(|i| i.measured.is_some())
+    }
+
+    /// Tamaño que se puede cambiar ahora: el del texto o el de la medida elegida.
+    pub(super) fn size_shown(&self) -> f32 {
+        if self.is_measure_picked() { self.label_size } else { self.text_size }
     }
 
     fn typed(&self, at: Point, lines: Vec<String>) -> Typed {
@@ -175,14 +176,14 @@ impl App {
             size: self.text_size,
             color: self.color,
         };
-        Typed { at, lines, style, font: self.font.clone() }
+        Typed { at, lines, style, font: self.font.clone(), flow: self.flow }
     }
 
     /// La cinta y la barra muestran la letra del texto elegido.
     fn adopt(&mut self, typed: &Typed) {
         self.font.clone_from(&typed.font);
         (self.bold, self.italic) = (typed.style.bold, typed.style.italic);
-        (self.text_size, self.color) = (typed.style.size, typed.style.color);
+        (self.text_size, self.color, self.flow) = (typed.style.size, typed.style.color, typed.flow);
     }
 
     /// Cambia el aspecto de lo que se está escribiendo, de lo elegido o, si no hay nada, de lo próximo que se inserte.
@@ -198,6 +199,7 @@ impl App {
                 }
                 self.font.clone_from(name);
             }
+            Look::Size(size) if self.is_measure_picked() => self.label_size = *size,
             Look::Size(size) => self.text_size = *size,
             Look::Bold => self.bold = !self.bold,
             Look::Italic => self.italic = !self.italic,
@@ -207,11 +209,36 @@ impl App {
             Look::Fill(fill) => self.fill = *fill,
             Look::Opacity(opacity) => self.opacity = *opacity,
             Look::Ends(ends) => self.ends = *ends,
+            Look::Underline => self.flow.underline = !self.flow.underline,
+            Look::Strike => self.flow.strike = !self.flow.strike,
+            Look::Flush(flush) => {
+                self.flow.flush = *flush;
+                if *flush != Flush::Left && self.flow.width.is_none() {
+                    self.tell(if self.inline.is_some() {
+                        "Arrastra el borde derecho del texto para darle otro ancho"
+                    } else {
+                        "Con doble clic en el texto se puede arrastrar su borde derecho para darle otro ancho"
+                    });
+                }
+            }
+            Look::Spacing(spacing) => self.flow.spacing = *spacing,
+            Look::List(marker) => {
+                if self.inline.is_some() {
+                    self.change_written(true, &|t| marker.apply(t));
+                    return;
+                }
+            }
+            Look::Case(case) => {
+                if self.inline.is_some() {
+                    self.change_written(false, &|t| case.apply(t));
+                    return;
+                }
+            }
         }
         let is_line = matches!(self.inline, Some(Inline { kind: InlineKind::Line(..), .. }));
         // La letra de una línea del documento no es la que se prefiere para escribir.
         let is_letter = matches!(look, Look::Font(_) | Look::Size(_) | Look::Bold | Look::Italic);
-        if !is_line && is_letter {
+        if !is_line && is_letter && !self.is_measure_picked() {
             let mut settings = self.settings.borrow_mut();
             settings.letter = crate::settings::Letter {
                 font: self.font.clone(),
@@ -231,14 +258,20 @@ impl App {
 
     fn restyle(&mut self, page: usize, annot: usize, info: &AnnotInfo, look: &Look) {
         if let Some(old) = &info.typed {
-            let new = self.typed(old.at, old.lines.clone());
+            let text = old.lines.join("\n");
+            let text = match look {
+                Look::List(marker) => marker.apply(&text),
+                Look::Case(case) => case.apply(&text),
+                _ => text,
+            };
+            let new = self.typed(old.at, text.split('\n').map(str::to_owned).collect());
             if new != **old {
                 self.replace_text(page, annot, new);
             }
             return;
         }
         if let Some(m) = info.measured.as_deref() {
-            self.replace_measure(Measured { drawn: self.drawn(), ends: self.ends, ..m.clone() });
+            self.replace_measure(Measured { drawn: self.drawn(), ends: self.ends, size: self.label_size, ..m.clone() });
             return;
         }
         if !is_drawn(info.kind) && !(has_color(info) && matches!(look, Look::Color(_))) {
@@ -248,6 +281,66 @@ impl App {
         let drawn = if is_drawn(info.kind) { self.drawn() } else { Drawn::plain(self.color, self.width) };
         self.worker.edit(Edit::Restyle { page, annot, drawn });
         self.select(page, Some(annot));
+    }
+
+    /// Cambia lo que hay escrito en el campo: lo seleccionado o, si no hay nada, todo. Una lista abarca líneas enteras.
+    fn change_written(&mut self, is_by_line: bool, change: &dyn Fn(&str) -> String) {
+        let input = self.controls.input;
+        let units: Vec<u16> = get_text(input).encode_utf16().collect();
+        let (mut a, mut b) = (0u32, 0u32);
+        // SAFETY: control hijo vivo; Windows escribe en los dos números, que viven durante la llamada.
+        unsafe { SendMessageW(input, EM_GETSEL, &raw mut a as usize, &raw mut b as isize) };
+        let (mut a, mut b) = ((a as usize).min(units.len()), (b as usize).min(units.len()));
+        if a == b && !is_by_line {
+            (a, b) = (0, units.len());
+        }
+        if is_by_line {
+            let is_end = |u: &u16| matches!(*u, 10 | 13);
+            a = units[..a].iter().rposition(is_end).map_or(0, |i| i + 1);
+            b = units[b..].iter().position(is_end).map_or(units.len(), |i| b + i);
+        }
+        let old = String::from_utf16_lossy(&units[a..b]).replace("\r\n", "\n");
+        let new = change(&old).replace('\n', "\r\n");
+        self.write_at(a, b, &new);
+        let end = a + new.encode_utf16().count();
+        // SAFETY: como arriba, sin punteros. Queda seleccionado lo mismo, o el cursor al final de la línea.
+        unsafe {
+            SendMessageW(input, EM_SETSEL, if is_by_line && !old.contains('\n') { end } else { a }, end as isize)
+        };
+        self.place_input();
+        self.focus(input);
+        self.redraw();
+    }
+
+    /// Sustituye una parte de lo escrito. Se deshace con Ctrl+Z.
+    fn write_at(&self, from: usize, to: usize, text: &str) {
+        let text = wide(text);
+        // SAFETY: control hijo vivo; el texto termina en NUL y Windows lo copia.
+        unsafe {
+            SendMessageW(self.controls.input, EM_SETSEL, from, to as isize);
+            SendMessageW(self.controls.input, EM_REPLACESEL, 1, text.as_ptr() as isize);
+        }
+    }
+
+    /// Intro dentro de una lista: la línea nueva lleva su viñeta o su número. `false` si no es una lista.
+    pub fn continue_list(&mut self) -> bool {
+        if self.modal.is_some()
+            || !matches!(self.inline, Some(Inline { kind: InlineKind::New { .. } | InlineKind::Again { .. }, .. }))
+        {
+            return false;
+        }
+        let units: Vec<u16> = get_text(self.controls.input).encode_utf16().collect();
+        let (mut a, mut b) = (0u32, 0u32);
+        // SAFETY: control hijo vivo; Windows escribe en los dos números, que viven durante la llamada.
+        unsafe { SendMessageW(self.controls.input, EM_GETSEL, &raw mut a as usize, &raw mut b as isize) };
+        let (a, b) = ((a as usize).min(units.len()), (b as usize).min(units.len()));
+        let start = units[..a].iter().rposition(|u| matches!(*u, 10 | 13)).map_or(0, |i| i + 1);
+        match phrase::next_line(&String::from_utf16_lossy(&units[start..a])) {
+            Some(phrase::Next::Begins(mark)) => self.write_at(a, b, &format!("\r\n{mark}")),
+            Some(phrase::Next::Ends) => self.write_at(start, b, ""),
+            None => return false,
+        }
+        true
     }
 
     fn replace_text(&mut self, page: usize, annot: usize, typed: Typed) {
@@ -282,7 +375,7 @@ impl App {
             (self.dash, self.opacity, self.fill) = (drawn.dash, drawn.opacity, drawn.fill);
         }
         if let Some(m) = info.as_ref().and_then(|i| i.measured.as_deref()) {
-            self.ends = m.ends;
+            (self.ends, self.label_size) = (m.ends, m.size);
         }
         self.dropped = self.dropped.filter(|_| self.picked.is_some());
         self.picked_data = info;
@@ -371,7 +464,8 @@ impl App {
     /// Fuente del campo, con el tamaño que tendrá la letra en la página.
     pub(super) fn inline_font(&self, size: f32) -> HFONT {
         let height = (f64::from(size) * self.scale()).round().clamp(4.0, 600.0) as i32;
-        gfx::styled_font(&self.font, height, if self.bold { 700 } else { 400 }, self.italic)
+        let rules = (self.flow.underline, self.flow.strike);
+        gfx::ruled_font(&self.font, height, if self.bold { 700 } else { 400 }, self.italic, rules)
     }
 
     fn renew_inline_font(&mut self) {
@@ -382,11 +476,59 @@ impl App {
             let old = std::mem::replace(&mut inline.font, font);
             set_font(self.controls.input, font);
             self.clear_margins();
+            self.align_input();
             // SAFETY: fuente propia que el control ya no usa.
             unsafe { DeleteObject(old) };
         }
         self.place_input();
         self.focus(self.controls.input);
+    }
+
+    /// Alinea lo que se escribe como quedará. El justificado solo se ve al terminar.
+    pub(super) fn align_input(&self) {
+        const ES_CENTER: isize = 1;
+        const ES_RIGHT: isize = 2;
+        if !self.is_shown {
+            return;
+        }
+        let flush = if self.inline.is_some() { self.flow.flush } else { Flush::Left };
+        let wanted = match flush {
+            Flush::Left | Flush::Justify => 0,
+            Flush::Center => ES_CENTER,
+            Flush::Right => ES_RIGHT,
+        };
+        let input = self.controls.input;
+        // SAFETY: control hijo vivo.
+        unsafe {
+            let style = GetWindowLongPtrW(input, GWL_STYLE);
+            let new = style & !(ES_CENTER | ES_RIGHT) | wanted;
+            if new != style {
+                SetWindowLongPtrW(input, GWL_STYLE, new);
+                InvalidateRect(input, ptr::null(), 1);
+            }
+        }
+    }
+
+    /// Borde derecho del texto que se escribe: se arrastra para darle otro ancho.
+    pub(super) fn inline_edge(&self) -> Option<RECT> {
+        let inline = self.inline.as_ref().filter(|i| !matches!(i.kind, InlineKind::Line(..)))?;
+        let r = self.inline_rect(inline).filter(|_| self.modal.is_none())?;
+        Some(RECT {
+            left: r.right,
+            top: r.top - self.px(4),
+            right: r.right + self.px(12),
+            bottom: r.bottom + self.px(4),
+        })
+    }
+
+    /// Lleva ese borde a una posición de la ventana.
+    pub(super) fn drag_edge(&mut self, x: i32) {
+        const LEAST: f64 = 24.0;
+        let Some(r) = self.inline.as_ref().and_then(|i| self.inline_rect(i)) else { return };
+        let width = f64::from(x - self.px(4) - r.left) / self.scale();
+        self.flow.width = Some(width.max(LEAST) as f32);
+        self.place_input();
+        self.redraw();
     }
 
     /// Recuadro del campo: crece con lo escrito hasta el borde de la página.
@@ -422,6 +564,12 @@ impl App {
         // El párrafo se reparte en el ancho que tiene en la página.
         let width =
             paragraph.map_or(width, |u| (to_rect(within(u.room, page, turns)).right - left + self.px(4)).min(limit));
+        let is_line = matches!(i.kind, InlineKind::Line(..));
+        let width = match self.flow.width.filter(|_| !is_line) {
+            // Un pelo más: Windows y el PDF no miden igual cada letra.
+            Some(w) => (f64::from(w) * self.scale()).ceil() as i32 + 2,
+            None => width,
+        };
         let tall = |l: &str| if l.is_empty() { line } else { plain_height(i.font, l, width).max(line) };
         let height: i32 = text.split('\n').map(tall).sum();
         let is_wrapped = widest > width;
@@ -480,9 +628,16 @@ impl App {
 
     /// Lleva al documento el texto escrito. Queda elegido, listo para moverlo.
     pub(super) fn commit_typed(&mut self) {
-        let lines = written_lines(self.controls.input);
         let Some(inline) = &self.inline else { return };
         let (page, at) = (inline.page, inline.at);
+        let text = get_text(self.controls.input).replace("\r\n", "\n");
+        let lines: Vec<String> = text.trim_end().split('\n').map(|l| l.trim_end().to_owned()).collect();
+        // SAFETY: control hijo vivo y mensaje sin punteros.
+        let rows = unsafe { SendMessageW(self.controls.input, EM_GETLINECOUNT, 0, 0) };
+        if self.flow.width.is_none() && rows as usize > text.split('\n').count() {
+            // No cabía y se partió: conserva el ancho con que se ve.
+            self.flow.width = self.inline_rect(inline).map(|r| (f64::from(r.right - r.left) / self.scale()) as f32);
+        }
         let typed = self.typed(at, lines);
         let is_empty = typed.lines.iter().all(|l| l.trim().is_empty());
         match &inline.kind {

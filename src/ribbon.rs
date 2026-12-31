@@ -527,7 +527,7 @@ static PAGES: [Cell; 17] = [
     Cell::Group("Todas las páginas"),
     glyph(Cmd::Band, "\u{E8A1}", "Encabezado", "Poner encabezado y pie en todas las páginas"),
     glyph(Cmd::Watermark, "\u{EB42}", "Marca de agua", "Añadir un texto a todas las páginas"),
-    glyph(Cmd::NumberPages, "\u{E8EC}", "Numerar", "Numerar todas las páginas"),
+    glyph(Cmd::NumberPages, "\u{E8EC}", "Numerar", "Numerar las páginas: tipo de número, forma y posición"),
     glyph(Cmd::Resize, "\u{E7A8}", "Ajustar", "Pasar a A4, recortar márgenes o varias por hoja"),
 ];
 
@@ -605,7 +605,7 @@ static DOSSIER: [Cell; 9] = [
     glyph(Cmd::Folio, "\u{E9D5}", "Foliar", "Poner folios con el formato de la entidad"),
     glyph(Cmd::CheckNumbers, "\u{E9D9}", "Revisar folios", "Buscar páginas faltantes, repetidas o fuera de su sitio"),
     Cell::Group("Índice"),
-    glyph(Cmd::AutoBookmarks, "\u{E8FD}", "Crear índice", "Crear los marcadores a partir de los títulos del documento"),
+    glyph(Cmd::AutoBookmarks, "\u{E8FD}", "Crear índice", "Crear una página de índice y los marcadores"),
     glyph(Cmd::AddBookmark, "\u{E8A4}", "Marcador", "Añadir un marcador a la página actual"),
     glyph(Cmd::RenameBookmark, "\u{E8AC}", "Renombrar marcador", "Cambiar el nombre del marcador elegido en el índice"),
     glyph(Cmd::RemoveBookmark, "\u{E74D}", "Quitar marcador", "Quitar el marcador elegido en el índice"),

@@ -6,8 +6,9 @@
 mod edit;
 
 pub use edit::{
-    Align, AnnotInfo, Band, Dash, Drawn, Edit, Ends, Family, Folio, IMAGE, Image, LineInfo, Markup, Measured, OcrWord,
-    Place, Rgb, Shape, Target, TextSpan, TextStyle, Typed, Written,
+    Align, AnnotInfo, Around, Band, Dash, Drawn, Edit, Ends, Family, Flow, Flush, Folio, IMAGE, Image, LineInfo,
+    MEASURE_SIZE, Markup, Measured, Numbers, Numerals, OcrWord, Place, Rgb, Shape, Target, TextSpan, TextStyle, Typed,
+    Written,
 };
 
 use std::cell::RefCell;

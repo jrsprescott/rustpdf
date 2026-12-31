@@ -311,10 +311,14 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let tools = Tools { dll: &dll, ocr: Path::new(""), cancel: &cancel, report: &|_, _, _| {} };
         let blank = || Edit::InsertBlank { at: 1 };
-        let good = check(&tools, data(&[blank(), blank(), Edit::NumberPages])).expect("revisa");
+        let good = check(&tools, data(&[blank(), blank(), Edit::NumberPages(crate::pdfium::Numbers::default())]))
+            .expect("revisa");
         assert_eq!(good.findings, []);
         let total = good.total;
-        let lost = check(&tools, data(&[blank(), blank(), Edit::NumberPages, Edit::DeletePages(vec![1])]));
+        let lost = check(
+            &tools,
+            data(&[blank(), blank(), Edit::NumberPages(crate::pdfium::Numbers::default()), Edit::DeletePages(vec![1])]),
+        );
         assert_eq!(lost.expect("revisa").findings, [Finding { page: 1, problem: Problem::Missing(2, 2) }]);
         let folio = Folio {
             prefix: String::new(),
@@ -323,6 +327,7 @@ mod tests {
             place: Place::TopRight,
             descending: true,
             in_words: false,
+            ..Default::default()
         };
         let moved = data(&[blank(), blank(), Edit::Folio(folio), Edit::MovePages { pages: vec![total - 1], to: 0 }]);
         let moved = check(&tools, moved).expect("revisa");

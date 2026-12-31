@@ -1,15 +1,11 @@
-//! Marcadores automáticos: reconoce los títulos de un documento por su letra y su numeración.
+//! Reconoce los títulos de un documento por su letra y su numeración.
 
 use std::collections::HashMap;
 
-use crate::batch::{Held, Tools, load};
-use crate::dossier::set_outline;
-use crate::objects;
-use crate::pdfium::{PdfError, TextSpan};
+use crate::batch::{Held, Tools};
+use crate::contents::Item;
+use crate::pdfium::{Document, TextSpan};
 use crate::text::words;
-
-/// Título encontrado: nivel, texto y página, como los espera [`set_outline`].
-type Heading = (usize, String, usize);
 
 #[derive(Debug, Clone, PartialEq)]
 struct Line {
@@ -22,29 +18,83 @@ struct Line {
     bottom: f32,
 }
 
-/// Pone un marcador en cada título. `levels` limita cuántos niveles se incluyen.
+/// Títulos del documento, salvo los de esas páginas.
 ///
 /// # Errors
 ///
-/// Si se cancela o no se reconoce ningún título.
-pub fn mark(tools: &Tools<'_>, data: Vec<u8>, levels: usize) -> Result<(Vec<u8>, String), String> {
-    let error = |e: PdfError| e.to_string();
-    let mut pdf = objects::load(&data)?;
-    let library = load(tools)?;
-    let mut doc = Held::new(|| library.open_bytes(data, None).map_err(error))?;
+/// Si se cancela o una página no se puede leer.
+pub fn find(tools: &Tools<'_>, doc: &mut Held<Document>, skipped: &[usize]) -> Result<Vec<Item>, String> {
+    let (all, total) = read(tools, doc, skipped)?;
+    Ok(headings(&all, total))
+}
+
+/// Rótulos de tablas y figuras, como «Tabla 1. Personal por sede».
+///
+/// # Errors
+///
+/// Si se cancela o una página no se puede leer.
+pub fn captions(tools: &Tools<'_>, doc: &mut Held<Document>, skipped: &[usize]) -> Result<Vec<Item>, String> {
+    let (all, _) = read(tools, doc, skipped)?;
+    Ok(all.into_iter().filter(|l| is_caption(&l.text)).map(|l| (0, l.text, l.page)).collect())
+}
+
+fn read(tools: &Tools<'_>, doc: &mut Held<Document>, skipped: &[usize]) -> Result<(Vec<Line>, usize), String> {
     let total = doc.with(|d| d.page_count());
     let mut all = Vec::new();
-    for page in 0..total {
+    for page in (0..total).filter(|p| !skipped.contains(p)) {
         tools.check()?;
         (tools.report)("Buscando los títulos", page, total);
-        all.extend(lines(page, doc.with(|d| d.spans(page)).map_err(error)?));
+        all.extend(lines(page, doc.with(|d| d.spans(page)).map_err(|e| e.to_string())?));
     }
-    let found: Vec<Heading> = headings(&all, total).into_iter().filter(|h| h.0 < levels).collect();
-    if found.is_empty() {
-        return Err("No se reconoció ningún título. Si es un escaneo, usa antes «Reconocer texto».".into());
+    Ok((all, total))
+}
+
+fn is_caption(text: &str) -> bool {
+    const KINDS: [&str; 24] = [
+        "tabla",
+        "cuadro",
+        "figura",
+        "grafico",
+        "grafica",
+        "ilustracion",
+        "imagen",
+        "mapa",
+        "foto",
+        "table",
+        "figure",
+        "chart",
+        "map",
+        "tabela",
+        "quadro",
+        "tableau",
+        "graphique",
+        "tabelle",
+        "abbildung",
+        "diagramm",
+        "tabella",
+        "immagine",
+        "mappa",
+        "anexo",
+    ];
+    const MAX_LETTERS: usize = 160;
+    let mut rest = text.split_whitespace();
+    let is_kind = rest.next().is_some_and(|w| words(w).first().is_some_and(|w| KINDS.contains(&w.as_str())));
+    let mut next = rest.next().unwrap_or_default();
+    if matches!(next.to_lowercase().as_str(), "n.°" | "n°" | "nº" | "n.º" | "n." | "no." | "nro.") {
+        next = rest.next().unwrap_or_default();
     }
-    set_outline(&mut pdf, &found)?;
-    Ok((objects::save(&mut pdf)?, format!("Marcadores creados: {}", found.len())))
+    let digits = next.trim_start_matches(|c: char| !c.is_ascii_digit() && !c.is_whitespace());
+    let is_numbered = digits.starts_with(|c: char| c.is_ascii_digit()) && next.len() - digits.len() <= 4;
+    // «Tabla 1 muestra…» es una frase; «Tabla 1. Muestra» y «Tabla 1 Muestra», un rótulo.
+    let is_closed = next.ends_with(['.', ':', '-', '–', ')']);
+    let title = rest.next().unwrap_or_default();
+    let is_title = is_closed || !title.starts_with(char::is_lowercase);
+    is_kind
+        && is_numbered
+        && is_title
+        && !title.is_empty()
+        && !text.contains("....")
+        && text.chars().count() <= MAX_LETTERS
 }
 
 /// Une los trozos que están a la misma altura.
@@ -115,7 +165,7 @@ fn number(text: &str) -> Number {
     }
 }
 
-fn headings(lines: &[Line], pages: usize) -> Vec<Heading> {
+fn headings(lines: &[Line], pages: usize) -> Vec<Item> {
     const MAX_LETTERS: usize = 140;
     const MAX_HEADINGS: usize = 3000;
     let letters = |t: &str| t.chars().filter(|c| c.is_alphabetic()).count();
@@ -195,7 +245,7 @@ fn headings(lines: &[Line], pages: usize) -> Vec<Heading> {
         };
         out.push((level, l.text, l.page));
     }
-    let least = out.iter().map(|h: &Heading| h.0).min().unwrap_or(0);
+    let least = out.iter().map(|h: &Item| h.0).min().unwrap_or(0);
     out.iter_mut().for_each(|h| h.0 -= least);
     out
 }
@@ -206,6 +256,7 @@ mod tests {
     use std::sync::atomic::AtomicBool;
 
     use super::*;
+    use crate::contents::{Contents, Source, create};
     use crate::pdfium::{Edit, Family, Library, Rgb, TEST_LOCK, TextStyle, test_dll};
 
     fn line(page: usize, text: &str, size: i32, is_bold: bool, at: f32) -> Line {
@@ -248,6 +299,23 @@ mod tests {
     }
 
     #[test]
+    fn tells_captions_from_sentences() {
+        for yes in ["Tabla 1. Personal", "TABLA N° 3 Camas por sede", "Figura 2.1: Mapa", "Gráfico 4 – Atenciones"]
+        {
+            assert!(is_caption(yes), "{yes}");
+        }
+        for no in [
+            "Tabla 1 muestra el personal",
+            "Tabla de precios",
+            "La tabla 1. Personal",
+            "Figura 1. Mapa ..... 4",
+            "Tabla 7",
+        ] {
+            assert!(!is_caption(no), "{no}");
+        }
+    }
+
+    #[test]
     fn writes_the_outline() {
         let _guard = TEST_LOCK.lock();
         let dll = test_dll();
@@ -270,7 +338,8 @@ mod tests {
         let data = doc.to_bytes().expect("guarda");
         let cancel = AtomicBool::new(false);
         let tools = Tools { dll: &dll, ocr: Path::new(""), cancel: &cancel, report: &|_, _, _| {} };
-        let (marked, _) = mark(&tools, data, 3).expect("marca");
+        let wanted = Contents { source: Source::Headings, levels: 3, sheet: None };
+        let (marked, _) = create(&tools, data, wanted).expect("marca");
         let outline = library.open_bytes(marked, None).expect("se abre").outline();
         for page in 0..2 {
             let title = format!("CAPÍTULO {} DE PRUEBA", page + 1);

@@ -1901,7 +1901,7 @@ mod tests {
         fs::copy(fixture("basico.pdf"), &path).expect("se copia");
         open(&mut w, path.clone(), None).expect("el PDF es válido");
         w.edit(Edit::InsertBlank { at: 0 });
-        w.edit(Edit::NumberPages);
+        w.edit(Edit::NumberPages(crate::pdfium::Numbers::default()));
         assert_eq!(changed(&w), Ok((None, Status { dirty: true, can_undo: true, can_redo: false })));
         changed(&w).expect("numera");
         w.change(Change::Undo);
@@ -2147,7 +2147,7 @@ mod tests {
         w.open(Source { path: path.clone(), password: None, orphan: None });
         assert!(wait(&w, |e| if let Event::Opened { locked, .. } = e { Some(locked) } else { None }));
         assert_eq!(wait(&w, |e| if let Event::Signatures(s, _) = e { Some(s.len()) } else { None }), 2);
-        w.edit(Edit::NumberPages);
+        w.edit(Edit::NumberPages(crate::pdfium::Numbers::default()));
         assert_eq!(changed(&w), Err(LOCKED.to_owned()));
         w.ocr();
         assert_eq!(finished(&w), Err(LOCKED.to_owned()));

@@ -66,9 +66,31 @@ impl App {
             Item::Color(c) => format!("Color {}", color_name(c).to_lowercase()),
             Item::Width(w) => format!("Grosor {w} puntos"),
             Item::Font => format!("Tipo de letra: {}", self.font),
-            Item::Size => format!("Letra de {} puntos", self.text_size),
+            Item::Size => format!("Letra de {} puntos", self.size_shown()),
             Item::Bold => "Negrita".into(),
             Item::Italic => "Cursiva".into(),
+            Item::Underline => "Subrayado".into(),
+            Item::Strike => "Tachado".into(),
+            Item::Flush(f) => match f {
+                Flush::Left => "Alinear a la izquierda",
+                Flush::Center => "Centrar",
+                Flush::Right => "Alinear a la derecha",
+                Flush::Justify => "Justificar",
+            }
+            .into(),
+            Item::Spacing(s) => format!("Interlineado {}", bar::spacing_text(s)),
+            Item::List(m) => match m {
+                ListMark::None => "Sin lista",
+                ListMark::Dot => "Viñetas de punto",
+                ListMark::Circle => "Viñetas de círculo",
+                ListMark::Square => "Viñetas de cuadrado",
+                ListMark::Dash => "Viñetas de guion",
+                ListMark::Number => "Lista con números",
+                ListMark::Letter => "Lista con letras",
+                ListMark::Roman => "Lista con números romanos",
+            }
+            .into(),
+            Item::Case(case) => Case::ALL.iter().find(|c| c.0 == case).map_or("", |c| c.1).into(),
             Item::Drop(d) => match d {
                 Drop::Color => "Color",
                 Drop::Line => "Tipo y grosor de línea",
@@ -76,6 +98,10 @@ impl App {
                 Drop::Opacity => "Opacidad",
                 Drop::Ends => "Remates",
                 Drop::Scale => "Escala y unidad",
+                Drop::Flush => "Alineación",
+                Drop::List => "Viñetas y numeración",
+                Drop::Spacing => "Interlineado",
+                Drop::Case => "Mayúsculas y minúsculas",
             }
             .into(),
             Item::Dash(d) => match d {
@@ -170,9 +196,13 @@ impl App {
             | Item::Ends(_)
             | Item::Unit(_)
             | Item::Ratio(_)
+            | Item::Flush(_)
+            | Item::Spacing(_)
             | Item::Drop(_) => Some(self.is_chosen(item)),
             Item::Bold => Some(self.bold),
             Item::Italic => Some(self.italic),
+            Item::Underline => Some(self.flow.underline),
+            Item::Strike => Some(self.flow.strike),
             Item::Element(i) => Some(self.is_element_picked(i)),
             Item::ModalKeep => Some(matches!(self.modal, Some(Modal::Signature { keep: true, .. }))),
             Item::Choice(row, option) => match &self.modal {
@@ -227,7 +257,7 @@ impl App {
                 Item::Tab(_) | Item::Side(_) | Item::Doc(_) => Role::Tab,
                 Item::Choice(row, _) if self.has_marks(row) => Role::CheckBox,
                 Item::Choice(..) | Item::Color(_) | Item::Width(_) => Role::RadioButton,
-                Item::Bold | Item::Italic => Role::CheckBox,
+                Item::Bold | Item::Italic | Item::Underline | Item::Strike => Role::CheckBox,
                 Item::ModalKeep => Role::CheckBox,
                 _ => Role::Button,
             };

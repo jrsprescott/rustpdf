@@ -5,7 +5,7 @@ use windows_sys::Win32::Graphics::Gdi::HDC;
 use super::form::Look;
 use super::input::SIGNATURE_INK;
 use super::*;
-use crate::gfx::{Align, Canvas, inset};
+use crate::gfx::{Align, Canvas, contains, inset};
 use crate::i18n::tr;
 use crate::pdfium::Markup;
 use crate::ribbon::Icon;
@@ -21,12 +21,13 @@ pub(super) fn rgb(c: Rgb) -> Color {
 }
 
 impl App {
-    pub fn paint(&self, target: HDC) {
+    /// Dibuja la ventana. Fuera de `zone` no cambia nada, y así cuesta mucho menos.
+    pub fn paint(&self, target: HDC, zone: RECT) {
         let (w, h) = self.client();
         if w <= 0 || h <= 0 {
             return;
         }
-        let c = Canvas::new(target, w, h);
+        let c = Canvas::within(target, (w, h), zone);
         let area = self.area();
         c.fill(rect(0, 0, w, h), if self.is_presenting() { 0 } else { self.theme.canvas });
         if self.is_ready() {
@@ -726,7 +727,14 @@ impl App {
         if let (Some(i), None) = (&self.inline, &self.modal) {
             // Recuadro del campo donde se escribe.
             if let Some(r) = self.inline_rect(i) {
-                c.ring(inset(r, -self.px(4)), self.px(3), LIGHT.accent, 1.5);
+                let r = inset(r, -self.px(4));
+                c.ring(r, self.px(3), LIGHT.accent, 1.5);
+                if self.inline_edge().is_some() {
+                    // Tirador para cambiar el ancho.
+                    let (w, h) = (self.px(8), self.px(18).min(r.bottom - r.top));
+                    let grip = rect(r.right - w / 2, (r.top + r.bottom - h) / 2, w, h);
+                    c.round(grip, w / 2, Some(PAPER), Some(LIGHT.accent));
+                }
             }
         }
     }
@@ -748,7 +756,7 @@ impl App {
             c.line(&points, color, width);
         };
         match &self.drag {
-            Drag::Stroke { page, points } => line(*page, points),
+            Drag::Stroke { page, points } => line(*page, &smooth(points)),
             Drag::Shape { page, from, to } => {
                 let all =
                     Rect { x0: from.0.min(to.0), y0: from.1.min(to.1), x1: from.0.max(to.0), y1: from.1.max(to.1) };
@@ -906,7 +914,18 @@ impl App {
         let t = &self.theme;
         let bottom = if self.toast.is_some() { self.toast_rect().top + self.px(4) } else { area.bottom };
         let width = (c.measure(self.fonts.text, text) + self.px(62)).min(area.right - area.left - self.px(20));
-        let r = rect((area.left + area.right - width) / 2, bottom - self.px(56), width, self.px(40));
+        let mut r = rect((area.left + area.right - width) / 2, bottom - self.px(56), width, self.px(40));
+        // Si taparía la barra, su desplegable o lo que se escribe, va arriba.
+        let bar = self.bar();
+        let taken = [
+            bar.as_ref().map(|b| b.frame),
+            bar.as_ref().and_then(|b| b.panel.as_ref().map(|p| p.0)),
+            self.inline.as_ref().and_then(|i| self.inline_rect(i)),
+        ];
+        let meets = |o: &RECT| r.left < o.right && o.left < r.right && r.top < o.bottom && o.top < r.bottom;
+        if taken.iter().flatten().any(meets) {
+            r = rect(r.left, area.top + self.px(16), width, self.px(40));
+        }
         let color = if *is_warning { t.warn } else { t.accent };
         c.shadow(r, self.px(12), self.px(12), 50);
         c.round(r, self.px(12), Some(t.popover), Some(mix(t.popover, color, 120)));
@@ -930,6 +949,10 @@ impl App {
         }
         // La ayuda sirve igual para quien usa el teclado.
         let target = self.hover.or(self.focused);
+        // Con su desplegable abierto, la ayuda lo taparía.
+        if self.dropped.is_some() && matches!(target, Some(Item::Drop(_))) {
+            return;
+        }
         let hot = self.all_hots().into_iter().rev().find(|x| target == Some(x.item));
         let Some(hot) = hot else { return };
         let hint = match hot.item {
@@ -939,6 +962,10 @@ impl App {
             | Item::Size
             | Item::Bold
             | Item::Italic
+            | Item::Underline
+            | Item::Strike
+            | Item::Flush(_)
+            | Item::List(_)
             | Item::EditPicked
             | Item::DeletePicked
             | Item::Drop(_)
@@ -956,7 +983,14 @@ impl App {
         let left =
             ((hot.rect.left + hot.rect.right - width) / 2).clamp(self.px(4), (w - width - self.px(4)).max(self.px(4)));
         let below = hot.rect.bottom + self.px(6);
-        let top = if below + height > h { hot.rect.top - height - self.px(6) } else { below };
+        // La de un botón de la barra va por encima de ella: debajo taparía la otra fila o lo elegido.
+        let bar = self.bar().map(|b| b.frame).filter(|f| contains(f, hot.rect.left, hot.rect.top));
+        let top = match bar {
+            Some(f) if f.top - height - self.px(6) >= self.area().top => f.top - height - self.px(6),
+            Some(f) => f.bottom + self.px(6),
+            None if below + height > h => hot.rect.top - height - self.px(6),
+            None => below,
+        };
         let r = rect(left, top, width, height);
         c.round(r, self.px(8), Some(t.text), None);
         c.text(self.fonts.small, &hint, r, t.surface, Align::Center);

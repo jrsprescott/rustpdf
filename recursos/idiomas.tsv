@@ -678,7 +678,6 @@ Mover objeto	Move Object	Mover objeto	Déplacer objet	Verschieben	Sposta oggetto
 Firma	Signature	Assinatura	Signature	Signatur	Firma
 Añadir un texto a todas las páginas	Add text to all pages	Adicionar um texto a todas as páginas	Ajouter un texte sur toutes les pages	Text auf allen Seiten einfügen	Aggiungi un testo a tutte le pagine
 Numerar	Number	Numerar	Numéroter	Nummern	Numera
-Numerar todas las páginas	Number all pages	Numerar todas as páginas	Numéroter toutes les pages	Alle Seiten nummerieren	Numera tutte le pagine
 Poner folios con el formato de la entidad	Add folios in your organization's format	Numerar as folhas no formato da entidade	Apposer des folios au format de l’organisme	Blätter im Format der Behörde nummerieren	Numera i fogli nel formato dell'ente
 Fijar cambios	Flatten	Fixar alterações	Aplatir	Fixieren	Appiattisci
 Integrar comentarios y formularios en la página	Merge comments and forms into the page	Integrar comentários e formulários à página	Intégrer les commentaires et formulaires à la page	Kommentare und Formulare in die Seite integrieren	Integra commenti e moduli nella pagina
@@ -1014,9 +1013,6 @@ No se reconoció ningún título. Si es un escaneo, usa antes «Reconocer texto�
 Marcadores creados: {}	Bookmarks created: {}	Marcadores criados: {}	Signets créés : {}	Erstellte Lesezeichen: {}	Segnalibri creati: {}
 Crear el índice	Create the outline	Criar o índice	Créer le sommaire	Gliederung erstellen	Crea l’indice
 Crear índice	Create outline	Criar índice	Créer sommaire	Gliederung	Crea indice
-Crear los marcadores a partir de los títulos del documento	Create bookmarks from the document’s headings	Criar os marcadores a partir dos títulos do documento	Créer les signets à partir des titres du document	Lesezeichen aus den Überschriften des Dokuments erstellen	Crea i segnalibri dai titoli del documento
-Reconoce los títulos por su letra y su numeración. Puedes deshacerlo con Ctrl+Z.	Recognizes headings by their font and numbering. You can undo it with Ctrl+Z.	Reconhece os títulos pela letra e pela numeração. Pode desfazer com Ctrl+Z.	Reconnaît les titres à leur police et à leur numérotation. Annulable avec Ctrl+Z.	Erkennt Überschriften an Schrift und Nummerierung. Mit Strg+Z rückgängig zu machen.	Riconosce i titoli dal carattere e dalla numerazione. Puoi annullare con Ctrl+Z.
-Reconoce los títulos por su letra y su numeración. Sustituye los marcadores actuales; se deshace con Ctrl+Z.	Recognizes headings by their font and numbering. Replaces the current bookmarks; undo with Ctrl+Z.	Reconhece os títulos pela letra e pela numeração. Substitui os marcadores atuais; desfaz-se com Ctrl+Z.	Reconnaît les titres à leur police et à leur numérotation. Remplace les signets actuels ; annulable avec Ctrl+Z.	Erkennt Überschriften an Schrift und Nummerierung. Ersetzt die aktuellen Lesezeichen; mit Strg+Z rückgängig zu machen.	Riconosce i titoli dal carattere e dalla numerazione. Sostituisce i segnalibri attuali; si annulla con Ctrl+Z.
 Incluir	Include	Incluir	Inclure	Umfang	Includi
 Solo títulos	Headings only	Só títulos	Titres seuls	Nur Titel	Solo titoli
 Títulos y subtítulos	Headings and subheadings	Títulos e subtítulos	Titres et sous-titres	Titel und Untertitel	Titoli e sottotitoli
@@ -1383,3 +1379,63 @@ Fila	Row	Linha	Ligne	Zeile	Riga
 El nombre es lo que se pide, como «DNI». Las opciones son solo para una lista: sepáralas con punto y coma.	The name is what is asked for, such as “ID number”. The options are only for a list: separate them with semicolons.	O nome é o que se pede, como “CPF”. As opções são só para uma lista: separe-as com ponto e vírgula.	Le nom est ce qui est demandé, comme « N° d'identité ». Les options ne servent qu'à une liste : séparez-les par des points-virgules.	Der Name ist das, was gefragt wird, etwa „Ausweisnummer“. Optionen gelten nur für eine Liste: mit Semikolon trennen.	Il nome è ciò che si chiede, come «Codice fiscale». Le opzioni servono solo per un elenco: separale con punto e virgola.
 Opciones	Options	Opções	Options	Optionen	Opzioni
 Nombre del PDF	PDF name	Nome do PDF	Nom du PDF	Name der PDF	Nome del PDF
+Alinear a la izquierda	Align left	Alinhar à esquerda	Aligner à gauche	Linksbündig	Allinea a sinistra
+Centrar	Center	Centralizar	Centrer	Zentrieren	Centra
+Alinear a la derecha	Align right	Alinhar à direita	Aligner à droite	Rechtsbündig	Allinea a destra
+Justificar	Justify	Justificar	Justifier	Blocksatz	Giustifica
+Interlineado	Line spacing	Espaçamento entre linhas	Interligne	Zeilenabstand	Interlinea
+Interlineado {}	Line spacing {}	Espaçamento {}	Interligne {}	Zeilenabstand {}	Interlinea {}
+Sin lista	No list	Sem lista	Sans liste	Keine Liste	Nessun elenco
+Viñetas de punto	Round bullets	Marcadores redondos	Puces rondes	Runde Aufzählungszeichen	Punti elenco tondi
+Viñetas de círculo	Hollow bullets	Marcadores de círculo	Puces cercles	Kreis-Aufzählungszeichen	Punti elenco a cerchio
+Viñetas de cuadrado	Square bullets	Marcadores quadrados	Puces carrées	Quadratische Aufzählungszeichen	Punti elenco quadrati
+Viñetas de guion	Dash bullets	Marcadores de traço	Puces tirets	Strich-Aufzählungszeichen	Punti elenco a trattino
+Lista con números	Numbered list	Lista numerada	Liste numérotée	Nummerierte Liste	Elenco numerato
+Lista con letras	Lettered list	Lista com letras	Liste avec lettres	Liste mit Buchstaben	Elenco con lettere
+Lista con números romanos	Roman numeral list	Lista com números romanos	Liste en chiffres romains	Liste mit römischen Zahlen	Elenco con numeri romani
+Viñetas y numeración	Bullets and numbering	Marcadores e numeração	Puces et numérotation	Aufzählung und Nummerierung	Elenchi puntati e numerati
+Mayúsculas y minúsculas	Change case	Maiúsculas e minúsculas	Majuscules et minuscules	Groß-/Kleinschreibung	Maiuscole e minuscole
+MAYÚSCULAS	UPPERCASE	MAIÚSCULAS	MAJUSCULES	GROSSBUCHSTABEN	MAIUSCOLE
+minúsculas	lowercase	minúsculas	minuscules	kleinbuchstaben	minuscole
+Tipo oración	Sentence case	Primeira letra da frase	Majuscule en début de phrase	Satzanfang groß	Maiuscola a inizio frase
+Poner En Mayúscula	Capitalize Each Word	Cada Palavra Em Maiúscula	Majuscule À Chaque Mot	Jedes Wort Groß	Iniziali Maiuscole
+Con doble clic en el texto se puede arrastrar su borde derecho para darle otro ancho	Double-click the text and drag its right edge to change its width	Com duplo clique no texto pode arrastar a borda direita para mudar a largura	Double-cliquez sur le texte puis faites glisser son bord droit pour changer sa largeur	Doppelklicken Sie auf den Text und ziehen Sie den rechten Rand, um die Breite zu ändern	Con un doppio clic sul testo puoi trascinare il bordo destro per cambiarne la larghezza
+{} de {}	{} of {}	{} de {}	{} sur {}	{} von {}	{} di {}
+1 de 9	1 of 9	1 de 9	1 sur 9	1 von 9	1 di 9
+Página 1	Page 1	Página 1	Page 1	Seite 1	Pagina 1
+Página 1 de 9	Page 1 of 9	Página 1 de 9	Page 1 sur 9	Seite 1 von 9	Pagina 1 di 9
+Arriba centro	Top center	Superior central	En haut au centre	Oben Mitte	In alto al centro
+Tipo de número	Number type	Tipo de número	Type de numéro	Zahlenformat	Tipo di numero
+Tamaño de la letra	Font size	Tamanho da letra	Taille de police	Schriftgröße	Dimensione del carattere
+Numerar las páginas	Number the pages	Numerar as páginas	Numéroter les pages	Seiten nummerieren	Numera le pagine
+Elige cómo se escribe el número y en qué lugar de la hoja va. Se deshace con Ctrl+Z.	Choose how the number is written and where it goes on the sheet. Undo with Ctrl+Z.	Escolha como o número é escrito e onde fica na folha. Desfaz-se com Ctrl+Z.	Choisissez la forme du numéro et sa place sur la page. Annulable avec Ctrl+Z.	Wählen Sie, wie die Zahl aussieht und wo sie auf dem Blatt steht. Mit Strg+Z rückgängig zu machen.	Scegli come si scrive il numero e dove va sul foglio. Si annulla con Ctrl+Z.
+Empezar en	Start at	Começar em	Commencer à	Beginnen bei	Inizia da
+Escribe un número entero, por ejemplo 1.	Enter a whole number, for example 1.	Escreva um número inteiro, por exemplo 1.	Saisissez un nombre entier, par exemple 1.	Geben Sie eine ganze Zahl ein, zum Beispiel 1.	Scrivi un numero intero, per esempio 1.
+Los títulos se reconocen por su letra y su numeración, y pasan a ser los marcadores. Se deshace con Ctrl+Z.	Headings are recognized by their font and numbering, and become the bookmarks. Undo with Ctrl+Z.	Os títulos são reconhecidos pela letra e pela numeração e passam a ser os marcadores. Desfaz-se com Ctrl+Z.	Les titres sont reconnus à leur police et à leur numérotation et deviennent les signets. Annulable avec Ctrl+Z.	Überschriften werden an Schrift und Nummerierung erkannt und werden zu Lesezeichen. Mit Strg+Z rückgängig zu machen.	I titoli si riconoscono dal carattere e dalla numerazione e diventano i segnalibri. Si annulla con Ctrl+Z.
+Con	From	Com	À partir de	Aus	Da
+Los títulos	The headings	Os títulos	Les titres	Den Überschriften	I titoli
+Los marcadores actuales	The current bookmarks	Os marcadores atuais	Les signets actuels	Den aktuellen Lesezeichen	I segnalibri attuali
+Tablas y figuras	Tables and figures	Tabelas e figuras	Tableaux et figures	Tabellen und Abbildungen	Tabelle e figure
+Añadir una página con el índice	Add a page with the table of contents	Adicionar uma página com o índice	Ajouter une page avec la table des matières	Seite mit Inhaltsverzeichnis hinzufügen	Aggiungi una pagina con l’indice
+Clásico	Classic	Clássico	Classique	Klassisch	Classico
+Moderno	Modern	Moderno	Moderne	Modern	Moderno
+Puntos ........	Dots ........	Pontos ........	Points ........	Punkte ........	Punti ........
+Guiones - - - -	Dashes - - - -	Traços - - - -	Tirets - - - -	Striche - - - -	Trattini - - - -
+Línea ______	Line ______	Linha ______	Ligne ______	Linie ______	Linea ______
+Al principio	At the beginning	No início	Au début	Am Anfang	All’inizio
+Detrás de la carátula	After the cover	Depois da capa	Après la couverture	Nach dem Deckblatt	Dopo la copertina
+Sin la página del índice solo se pueden crear los marcadores a partir de los títulos.	Without the contents page, only bookmarks from the headings can be created.	Sem a página do índice só é possível criar os marcadores a partir dos títulos.	Sans la page de table des matières, seuls les signets issus des titres peuvent être créés.	Ohne Verzeichnisseite lassen sich nur Lesezeichen aus den Überschriften erstellen.	Senza la pagina dell’indice si possono creare solo i segnalibri dai titoli.
+El documento no tiene marcadores. Elige «Los títulos» para crearlos.	The document has no bookmarks. Choose “The headings” to create them.	O documento não tem marcadores. Escolha «Os títulos» para criá-los.	Le document n’a pas de signets. Choisissez « Les titres » pour les créer.	Das Dokument hat keine Lesezeichen. Wählen Sie „Den Überschriften“, um sie zu erstellen.	Il documento non ha segnalibri. Scegli «I titoli» per crearli.
+No se encontró ningún rótulo como «Tabla 1.» o «Figura 2.».	No caption such as “Table 1.” or “Figure 2.” was found.	Não foi encontrada nenhuma legenda como «Tabela 1.» ou «Figura 2.».	Aucune légende du type « Tableau 1. » ou « Figure 2. » n’a été trouvée.	Es wurde keine Beschriftung wie „Tabelle 1.“ oder „Abbildung 2.“ gefunden.	Non è stata trovata alcuna didascalia come «Tabella 1.» o «Figura 2.».
+Índice de tablas y figuras	List of tables and figures	Índice de tabelas e figuras	Liste des tableaux et figures	Tabellen- und Abbildungsverzeichnis	Indice delle tabelle e delle figure
+Índice creado con {} entradas	Table of contents created with {} entries	Índice criado com {} entradas	Table des matières créée avec {} entrées	Inhaltsverzeichnis mit {} Einträgen erstellt	Indice creato con {} voci
+Numerar las páginas: tipo de número, forma y posición	Number the pages: number type, style and position	Numerar as páginas: tipo de número, forma e posição	Numéroter les pages : type, forme et position	Seiten nummerieren: Zahlenart, Form und Position	Numera le pagine: tipo di numero, forma e posizione
+Crear una página de índice y los marcadores	Create a contents page and the bookmarks	Criar uma página de índice e os marcadores	Créer une page de table des matières et les signets	Inhaltsverzeichnis und Lesezeichen erstellen	Crea una pagina di indice e i segnalibri
+Diseño	Design	Design	Style	Design	Stile
+Formal	Formal	Formal	Officiel	Formell	Formale
+Sencillo	Simple	Simples	Simple	Einfach	Semplice
+Formato	Format	Formato	Format	Format	Formato
+Ninguno	None	Nenhum	Aucun	Keine	Nessuno
+Tabla de contenido	Table of contents	Sumário	Table des matières	Inhaltsverzeichnis	Sommario
+Línea de relleno	Leader	Preenchimento	Points de suite	Füllzeichen	Riempimento
+Arrastra el borde derecho del texto para darle otro ancho	Drag the right edge of the text to change its width	Arraste a borda direita do texto para mudar a largura	Faites glisser le bord droit du texte pour changer sa largeur	Ziehen Sie den rechten Textrand, um die Breite zu ändern	Trascina il bordo destro del testo per cambiarne la larghezza

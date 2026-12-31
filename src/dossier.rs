@@ -5,11 +5,13 @@ use std::path::{Path, PathBuf};
 use lopdf::{Dictionary, Document as Pdf, Object, ObjectId, dictionary, text_string};
 
 use crate::batch::{Held, Tools, load};
+use crate::contents::{self, Jump, Leader};
 use crate::convert::{Finished, IMAGE_EXTENSIONS, Temporary, extension, load_image, write_file};
 use crate::i18n::tr;
 use crate::objects::{self, entry};
 use crate::office::{self, OFFICE_EXTENSIONS};
 use crate::pdfium::{Document, Edit, Family, Folio, Library, PdfError, Place, Rgb, TextStyle};
+use crate::relayout::Widths;
 
 /// Cambio en los marcadores. Los números siguen el orden en que se ven en el panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,6 +179,8 @@ pub struct Dossier {
     pub number: String,
     pub office: String,
     pub has_index: bool,
+    /// Lo que une cada documento con sus folios en el índice.
+    pub leader: Leader,
     /// Primer folio, si se folia.
     pub first_folio: Option<String>,
     /// El primer folio va en la última página.
@@ -266,8 +270,13 @@ fn fit(text: &str, width: f32) -> String {
     cut(text, if count < text.chars().count() { count.saturating_sub(1) } else { count })
 }
 
-/// Carátula e índice en un documento aparte.
-fn front(library: &Library, dossier: &Dossier, parts: &[Part], total: usize) -> Result<Document, PdfError> {
+/// Carátula e índice en un documento aparte, con los enlaces a la primera página de cada archivo.
+fn front(
+    library: &Library,
+    dossier: &Dossier,
+    parts: &[Part],
+    total: usize,
+) -> Result<(Document, Vec<Jump>), PdfError> {
     let doc = library.create()?;
     let write = |page: usize, x: f32, y: f32, lines: Vec<String>, style: TextStyle| {
         doc.apply(&Edit::Text { page, at: (x / PAPER.0, y / PAPER.1), lines, style, frame: None })
@@ -288,9 +297,12 @@ fn front(library: &Library, dossier: &Dossier, parts: &[Part], total: usize) -> 
     let summary = [format!("Documentos: {}", parts.len()), format!("Páginas: {total}")];
     let summary = summary.iter().map(|s| tr(s).into_owned()).collect();
     write(0, 70.0, 700.0, summary, style(12.0, false))?;
+    /// Borde derecho del índice.
+    const RIGHT: f32 = PAPER.0 - 60.0;
+    let (mut jumps, mut widths) = (Vec::new(), Widths::default());
     if !dossier.has_index {
         doc.apply(&Edit::Flatten)?;
-        return Ok(doc);
+        return Ok((doc, jumps));
     }
     let numbers = dossier.first_folio.as_deref().and_then(Folio::parse);
     // Folio de una página del expediente; sin foliar, su número de orden.
@@ -308,20 +320,33 @@ fn front(library: &Library, dossier: &Dossier, parts: &[Part], total: usize) -> 
         let label = if numbers.is_some() { "Folios" } else { "Páginas" };
         write(page, 60.0, 100.0, vec!["N.º".into()], style(10.0, true))?;
         write(page, 95.0, 100.0, vec![tr("Documento").into_owned()], style(10.0, true))?;
-        write(page, 420.0, 100.0, vec![tr(label).into_owned()], style(10.0, true))?;
+        let label = tr(label).into_owned();
+        let start = RIGHT - widths.measure(&style(10.0, true), &label) as f32;
+        write(page, start, 100.0, vec![label], style(10.0, true))?;
         for (i, part) in rows.iter().enumerate() {
             let y = 122.0 + i as f32 * 22.0;
             let last = part.start + part.count.saturating_sub(1);
             let (a, b) = (folio(part.start), folio(last));
             let range = if part.count < 2 { a } else { format!("{a} – {b}") };
             write(page, 60.0, y, vec![(n * ROWS + i + 1).to_string()], style(10.0, false))?;
-            write(page, 95.0, y, vec![fit(&part.name, 315.0)], style(10.0, false))?;
-            write(page, 420.0, y, vec![fit(&range, 160.0)], style(10.0, false))?;
+            let (name, range) = (fit(&part.name, 315.0), fit(&range, 120.0));
+            let letter = style(10.0, false);
+            let end = 95.0 + widths.measure(&letter, &name);
+            let start = f64::from(RIGHT) - widths.measure(&letter, &range);
+            let (fill, width) = dossier.leader.fill(start - end - 8.0, &letter, &mut widths);
+            write(page, 95.0, y, vec![name], letter.clone())?;
+            if !fill.is_empty() {
+                write(page, (start - 4.0 - width) as f32, y, vec![fill], letter.clone())?;
+            }
+            write(page, start as f32, y, vec![range], letter)?;
+            let zone = [60.0, y, RIGHT, y + 14.0].map(f64::from);
+            let size = (f64::from(PAPER.0), f64::from(PAPER.1));
+            jumps.push((page, [zone[0] / size.0, zone[1] / size.1, zone[2] / size.0, zone[3] / size.1], part.start));
         }
     }
     // Pasa a ser contenido fijo: como anotación se podría mover o quitar sin querer.
     doc.apply(&Edit::Flatten)?;
-    Ok(doc)
+    Ok((doc, jumps))
 }
 
 /// Une los archivos en un expediente.
@@ -366,18 +391,20 @@ pub fn build(tools: &Tools<'_>, inputs: &[PathBuf], dossier: &Dossier, output: &
         return Err("Los archivos no tienen páginas.".into());
     }
     tools.check()?;
-    let data = doc.with(|d| {
+    let (data, mut jumps) = doc.with(|d| {
         if let Some((prefix, first, digits)) = dossier.first_folio.as_deref().and_then(Folio::parse) {
             let descending = dossier.descending;
-            let folio = Folio { prefix, first, digits, place: Place::TopRight, descending, in_words: false };
+            let folio = Folio { prefix, first, digits, place: Place::TopRight, descending, ..Folio::default() };
             d.apply(&Edit::Folio(folio)).map_err(error)?;
         }
-        let front = front(&library, dossier, &parts, total).map_err(error)?;
+        let (front, jumps) = front(&library, dossier, &parts, total).map_err(error)?;
         d.import(&front, None, 0).map_err(error)?;
-        d.to_bytes_unlocked().map_err(error)
+        Ok::<_, String>((d.to_bytes_unlocked().map_err(error)?, jumps))
     })?;
     let mut pdf = objects::load(&data)?;
     let ahead = objects::pages(&pdf).len() - total;
+    jumps.iter_mut().for_each(|j| j.2 += ahead);
+    contents::link(&mut pdf, &jumps)?;
     let mut marks = vec![(0, tr("Carátula").into_owned(), 0)];
     if dossier.has_index {
         marks.push((0, tr("Índice de documentos").into_owned(), 1));
@@ -426,6 +453,7 @@ mod tests {
                 number: "Expediente 0123-2026".into(),
                 office: "Oficina de Logística".into(),
                 has_index: true,
+                leader: Leader::Dots,
                 first_folio: Some("000101".into()),
                 descending,
             };

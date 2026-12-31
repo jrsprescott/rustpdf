@@ -38,7 +38,10 @@ use crate::gfx::{self, rect, text_width};
 use crate::layout::{Anchor, Fit, Layout, PxRect};
 use crate::lots::Marker;
 use crate::orders::{self, Ask, Make, Order, TranslatedAs};
-use crate::pdfium::{AnnotInfo, Dash, Edit, Ends, LineInfo, Link, PdfError, RawSignature, Region, Rgb, Target, Typed};
+use crate::pdfium::{
+    AnnotInfo, Dash, Edit, Ends, Flow, Flush, LineInfo, Link, PdfError, RawSignature, Region, Rgb, Target, Typed,
+};
+use crate::phrase::{Case, ListMark};
 use crate::recovery::Orphan;
 use crate::relayout::Unit;
 use crate::ribbon::{self, Button, COLORS, Cell, Cmd, Kind, Tab, Tint, Tool, WIDTHS};
@@ -84,6 +87,13 @@ pub const TIMER_NOTICE: usize = 2;
 pub const TIMER_POINTER: usize = 4;
 
 /// Acción que abre ventanas de Windows y por eso se ejecuta fuera del préstamo del estado.
+/// Botón que abre una lista: izquierda, arriba, derecha y abajo.
+pub type Zone = [i32; 4];
+
+fn zone(r: RECT) -> Zone {
+    [r.left, r.top, r.right, r.bottom]
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     OpenDialog,
@@ -113,10 +123,10 @@ pub enum Action {
         is_signature: bool,
     },
     /// Menú con las fuentes instaladas, o con los tamaños, en un punto de la ventana.
-    PickFont((i32, i32)),
-    PickSize((i32, i32)),
+    PickFont(Zone),
+    PickSize(Zone),
     /// Menú con las pestañas que no caben.
-    PickTab((i32, i32)),
+    PickTab(Zone),
     ChooseBatch,
     Scan {
         with_text: bool,
@@ -210,6 +220,13 @@ enum Item {
     Size,
     Bold,
     Italic,
+    Underline,
+    Strike,
+    Flush(Flush),
+    /// Interlineado, en centésimas.
+    Spacing(u16),
+    List(ListMark),
+    Case(Case),
     /// Barra de lo elegido: desplegables y lo que ofrecen.
     Drop(bar::Drop),
     Dash(Dash),
@@ -375,6 +392,8 @@ enum Drag {
         offset: f64,
     },
     Signature,
+    /// Borde derecho del texto que se escribe.
+    Edge,
     /// Páginas que se llevan a otro sitio en el panel, y ante cuál quedarían.
     Pages {
         pages: Vec<usize>,
@@ -481,6 +500,7 @@ struct Pen {
     italic: bool,
     size: f32,
     color: Rgb,
+    flow: Flow,
 }
 
 struct Toast {
@@ -597,6 +617,12 @@ pub struct App {
     opacity: u8,
     fill: Option<Rgb>,
     ends: Ends,
+    /// Formato de los párrafos que se escriben.
+    flow: Flow,
+    /// Partes de la barra que el campo de escritura deja a la vista.
+    uncovered: std::cell::Cell<[Zone; 3]>,
+    /// Letra de las medidas, en puntos.
+    label_size: f32,
     /// Desplegable abierto en la barra de lo elegido.
     dropped: Option<bar::Drop>,
     /// Herramienta con la que se dibujó lo elegido: vuelve al aceptarlo.
@@ -722,6 +748,9 @@ impl App {
             opacity: 100,
             fill: None,
             ends: Ends::Arrows,
+            flow: Flow::default(),
+            uncovered: Default::default(),
+            label_size: crate::pdfium::MEASURE_SIZE,
             dropped: None,
             again: None,
             font: letter.font,
@@ -882,9 +911,18 @@ impl App {
     }
 
     pub fn redraw(&self) {
+        self.uncover_bar();
         if self.is_shown {
             // SAFETY: ventana propia.
             unsafe { InvalidateRect(self.hwnd, ptr::null(), 0) };
+        }
+    }
+
+    /// Vuelve a dibujar solo una zona: un trazo debe seguir al ratón sin retraso.
+    fn redraw_zone(&self, r: RECT) {
+        if self.is_shown {
+            // SAFETY: ventana propia y recuadro local.
+            unsafe { InvalidateRect(self.hwnd, &r, 0) };
         }
     }
 
@@ -1828,7 +1866,11 @@ impl App {
     fn start_inline(&mut self, page: usize, at: Point, size: f32, kind: InlineKind, text: &str) {
         self.close_inline();
         let font = self.inline_font(size);
+        if matches!(kind, InlineKind::New { .. }) {
+            self.flow.width = None;
+        }
         self.inline = Some(Inline { page, at, size, kind, font });
+        self.align_input();
         set_font(self.controls.input, font);
         self.put(self.controls.input, text);
         let end = text.encode_utf16().count() + text.matches('\n').count();
@@ -1857,6 +1899,7 @@ impl App {
                 // La letra del documento no debe quedar elegida para lo próximo que se escriba.
                 self.set_pen(edit.before);
             }
+            self.align_input();
             self.show(self.controls.input, None);
             self.set_backdrop(None);
             self.redraw();
@@ -1872,6 +1915,7 @@ impl App {
             italic: line.style.italic,
             size,
             color: line.style.color,
+            flow: Flow::default(),
         };
         (self.picked, self.drag) = (None, Drag::None);
         // Si había otro texto abierto, primero repone su letra.
@@ -1884,12 +1928,12 @@ impl App {
 
     fn pen(&self) -> Pen {
         let (bold, italic, size, color) = (self.bold, self.italic, self.text_size, self.color);
-        Pen { font: self.font.clone(), bold, italic, size, color }
+        Pen { font: self.font.clone(), bold, italic, size, color, flow: self.flow }
     }
 
     fn set_pen(&mut self, pen: Pen) {
         (self.font, self.bold, self.italic) = (pen.font, pen.bold, pen.italic);
-        (self.text_size, self.color) = (pen.size, pen.color);
+        (self.text_size, self.color, self.flow) = (pen.size, pen.color, pen.flow);
     }
 
     /// Lleva al documento la línea cambiada. Si su fuente no trae todas las letras y no está instalada, hay que
@@ -2164,6 +2208,7 @@ impl App {
             }
             Modal::Signature { strokes, keep, .. } if accept => {
                 let aspect = (pad.right - pad.left) as f32 / (pad.bottom - pad.top) as f32;
+                let strokes: Vec<_> = strokes.iter().map(|s| smooth(s)).collect();
                 match normalize(&strokes, aspect) {
                     Some((strokes, aspect)) => {
                         let stamp = Stamp::Ink(strokes, aspect);
@@ -2597,6 +2642,46 @@ fn arrow(from: Point, to: Point, aspect: f32) -> Vec<Vec<Point>> {
         (to.0 + x * head / aspect, to.1 + y * head)
     };
     vec![vec![from, to], vec![wing(1.0), to, wing(-1.0)]]
+}
+
+/// Curva que pasa por todos los puntos de un trazo: une lo que el ratón da a saltos.
+fn smooth(points: &[Point]) -> Vec<Point> {
+    const STEPS: usize = 4;
+    if points.len() < 3 {
+        return points.to_vec();
+    }
+    let far = |a: Point, b: Point| (b.0 - a.0).hypot(b.1 - a.1).max(1e-6);
+    // Dirección en cada punto, según lo lejos que estén sus vecinos: así un salto largo no se pasa de la curva.
+    let slope = |i: usize| -> Point {
+        let (p, q) = (points[i], points[(i + 1).min(points.len() - 1)]);
+        let o = points[i.saturating_sub(1)];
+        if i == 0 {
+            return ((q.0 - p.0) / far(p, q), (q.1 - p.1) / far(p, q));
+        }
+        if i + 1 == points.len() {
+            return ((p.0 - o.0) / far(o, p), (p.1 - o.1) / far(o, p));
+        }
+        let (a, b) = (far(o, p), far(p, q));
+        let mix = |o: f32, p: f32, q: f32| ((p - o) / a * b + (q - p) / b * a) / (a + b);
+        (mix(o.0, p.0, q.0), mix(o.1, p.1, q.1))
+    };
+    let mut out = vec![points[0]];
+    for i in 0..points.len() - 1 {
+        let (p, q, size) = (points[i], points[i + 1], far(points[i], points[i + 1]));
+        let (m, n) = (slope(i), slope(i + 1));
+        out.extend((1..=STEPS).map(|s| {
+            let t = s as f32 / STEPS as f32;
+            let (t2, t3) = (t * t, t * t * t);
+            let one = |p: f32, m: f32, q: f32, n: f32| {
+                (2.0 * t3 - 3.0 * t2 + 1.0) * p
+                    + (t3 - 2.0 * t2 + t) * m * size
+                    + (3.0 * t2 - 2.0 * t3) * q
+                    + (t3 - t2) * n * size
+            };
+            (one(p.0, m.0, q.0, n.0), one(p.1, m.1, q.1, n.1))
+        }));
+    }
+    out
 }
 
 /// Recorta los trazos a su contorno y los lleva a 0..1. Devuelve también su proporción.

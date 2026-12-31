@@ -275,6 +275,7 @@ mod tests {
             place: crate::pdfium::Place::TopRight,
             descending: false,
             in_words: false,
+            ..Default::default()
         };
         let vacant = || Image::Pixels { data: [250, 250, 250, 255].repeat((w * h) as usize), width: w, height: h };
         let numbered = library.images_to_pdf([vacant(), vacant()]).expect("se crea");

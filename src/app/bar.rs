@@ -3,10 +3,15 @@
 use super::elements::{Look, is_drawn, points};
 use super::form::FormKind;
 use super::paint::rgb;
+use std::ptr;
+
+use windows_sys::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_DIFF, SetWindowRgn};
+
 use super::*;
 use crate::gfx::{Align, Canvas, contains, inset, plain_width, text_width};
 use crate::measure::{Scale, UNITS};
 use crate::pdfium::{Dash, Drawn, Ends, IMAGE, Measured};
+use crate::phrase::{Case, ListMark};
 use crate::theme::{Color, LIGHT, mix};
 
 /// Alto de la barra y de sus botones.
@@ -70,18 +75,30 @@ pub(super) enum Drop {
     Opacity,
     Ends,
     Scale,
+    Flush,
+    List,
+    Spacing,
+    Case,
+}
+
+/// Interlineados que se ofrecen, en centésimas.
+const SPACINGS: [u16; 6] = [100, 115, 150, 200, 250, 300];
+
+pub(super) fn spacing_text(hundredths: u16) -> String {
+    format!("{}", f32::from(hundredths) / 100.0).replace('.', ",")
 }
 
 /// Recuadro de la barra, lo que responde al ratón y lo que solo se dibuja.
 pub(super) struct Bar {
     pub frame: RECT,
     pub hots: Vec<Hot>,
-    seams: Vec<i32>,
+    /// Separadores: dónde están y dónde empieza su fila.
+    seams: Vec<(i32, i32)>,
     /// Ficha con el tipo de lo elegido.
     sign: RECT,
     label: Option<(RECT, String)>,
     /// Desplegable abierto: su recuadro y sus rótulos.
-    panel: Option<(RECT, Vec<(RECT, &'static str)>)>,
+    pub(super) panel: Option<(RECT, Vec<(RECT, &'static str)>)>,
 }
 
 fn is_marked(kind: &str) -> bool {
@@ -165,6 +182,10 @@ impl App {
             Item::Fill(f) => self.set_look(Look::Fill(f)),
             Item::Opacity(o) => self.set_look(Look::Opacity(o)),
             Item::Ends(e) => self.set_look(Look::Ends(e)),
+            Item::Flush(f) => self.set_look(Look::Flush(f)),
+            Item::Spacing(s) => self.set_look(Look::Spacing(f32::from(s) / 100.0)),
+            Item::List(m) => self.set_look(Look::List(m)),
+            Item::Case(c) => self.set_look(Look::Case(c)),
             Item::Unit(unit) => self.use_scale(Scale { unit, ..self.scale_shown() }),
             Item::Ratio(r) => self.use_scale(Scale { ratio: r.into(), ..self.scale_shown() }),
             Item::MoreScales => self.open_form(FormKind::Scale),
@@ -206,12 +227,16 @@ impl App {
         let letter = [
             (Some(Item::Font), self.px(156)),
             (Some(Item::Size), self.px(56)),
+            color,
             space,
             (Some(Item::Bold), tall),
             (Some(Item::Italic), tall),
-            color,
-            space,
         ];
+        // Lo que se puede hacer con un texto propio va en dos filas, como en los programas de oficina.
+        let ruled = [(Some(Item::Underline), tall), (Some(Item::Strike), tall)];
+        let paragraph =
+            [Drop::Flush, Drop::List, Drop::Spacing, Drop::Case].map(|d| (Some(Item::Drop(d)), self.px(54)));
+        let mut second_row = None;
         let mut label = None;
         let anchor = if let Some((_, corners, _)) = &self.outline_drawn {
             let text = match corners.len() {
@@ -225,6 +250,14 @@ impl App {
             None
         } else if let Some(inline) = &self.inline {
             cells.extend(letter);
+            if matches!(inline.kind, InlineKind::Line(..)) {
+                cells.extend([space, paragraph[3]]);
+            } else {
+                cells.extend(ruled);
+                second_row = Some(cells.len());
+                cells.extend(paragraph);
+            }
+            cells.push(space);
             Some(self.inline_rect(inline)?)
         } else {
             let (page, _, rect) = self.picked?;
@@ -233,6 +266,10 @@ impl App {
             let measured = info.and_then(|i| i.measured.as_deref());
             if info.is_some_and(|i| i.typed.is_some()) {
                 cells.extend(letter);
+                cells.extend(ruled);
+                second_row = Some(cells.len());
+                cells.extend(paragraph);
+                cells.push(space);
             } else if is_drawn(kind) || measured.is_some() {
                 cells.extend([color, (Some(Item::Drop(Drop::Line)), self.px(70))]);
                 if matches!(kind, "Rectángulo" | "Elipse") || measured.is_some_and(|m| m.is_area) {
@@ -243,8 +280,9 @@ impl App {
                 }
                 cells.push((Some(Item::Drop(Drop::Opacity)), self.px(70)));
                 if measured.is_some() {
+                    cells.extend([space, (Some(Item::Size), self.px(56))]);
                     let width = plain_width(self.fonts.note, &self.scale_text()) + self.px(36);
-                    cells.extend([space, (Some(Item::Drop(Drop::Scale)), width)]);
+                    cells.push((Some(Item::Drop(Drop::Scale)), width));
                 }
                 cells.push(space);
             } else if is_marked(kind) || kind == "Nota" {
@@ -266,8 +304,18 @@ impl App {
         }
         let pad = self.px(7);
         let sign_w = self.px(34) + gap;
-        let width = cells.iter().map(|c| c.1).sum::<i32>() + pad * 2 + sign_w;
-        let (height, away) = (self.px(BAR_H), self.px(14));
+        let wide = |cells: &[(Option<Item>, i32)]| cells.iter().map(|c| c.1).sum::<i32>();
+        let room = area.right - area.left - self.px(20) - pad * 2 - sign_w;
+        if second_row.is_none() && wide(&cells) > room {
+            // No cabe: se parte por el separador más cercano a la mitad.
+            let half = wide(&cells) / 2;
+            let seams = (1..cells.len()).filter(|&i| cells[i].0.is_none());
+            second_row = seams.min_by_key(|&i| (wide(&cells[..i]) - half).abs()).map(|i| i + 1);
+        }
+        let split = second_row.unwrap_or(cells.len());
+        let width = wide(&cells[..split]).max(wide(&cells[split..])) + pad * 2 + sign_w;
+        let row = self.px(BAR_H - 6);
+        let (height, away) = (self.px(BAR_H) + if split < cells.len() { row } else { 0 }, self.px(14));
         let (left, top) = match anchor {
             // Mientras se marcan esquinas no debe estorbar: arriba, al centro.
             None => ((area.left + area.right - width) / 2, area.top + self.px(14)),
@@ -285,15 +333,27 @@ impl App {
         };
         let frame = rect(left, top, width, height);
         let side = self.px(32);
-        let sign = rect(left + pad, top + (height - side) / 2, side, side);
-        let mut x = left + pad + sign_w;
-        let mut bar = Bar { frame, hots: Vec::new(), seams: vec![x - gap / 2], sign, label: None, panel: None };
-        for (item, width) in cells {
+        let first = left + pad + sign_w;
+        let (mut x, mut y, line) = (first, top, self.px(BAR_H));
+        let sign = rect(left + pad, top + (line - side) / 2, side, side);
+        let mut bar = Bar { frame, hots: Vec::new(), seams: vec![(x - gap / 2, y)], sign, label: None, panel: None };
+        let count = cells.len();
+        for (i, (item, mut width)) in cells.into_iter().enumerate() {
+            if i == split {
+                (x, y) = (first, top + row);
+            }
+            if item == Some(Item::Accept) && split != 0 && y > top {
+                // El botón que termina queda a la derecha, bajo la última opción.
+                x = x.max(frame.right - pad - width);
+                width = frame.right - pad - x;
+            }
             match item {
-                Some(item) => bar.hots.push(Hot { rect: rect(x, top + (height - tall) / 2, width, tall), item }),
+                Some(item) => bar.hots.push(Hot { rect: rect(x, y + (line - tall) / 2, width, tall), item }),
                 None => match label.take() {
-                    Some(text) => bar.label = Some((rect(x, top, width, height), text)),
-                    None => bar.seams.push(x + width / 2),
+                    Some(text) => bar.label = Some((rect(x, y, width, line), text)),
+                    // Al final de una fila no separa nada.
+                    None if i + 1 == split || (y > top && i + 2 == count) => {}
+                    None => bar.seams.push((x + width / 2, y)),
                 },
             }
             x += width;
@@ -319,6 +379,10 @@ impl App {
                 block("Grosor", 4, (60, 44), LINES.map(Item::Width)),
             ],
             Drop::Opacity => vec![block("Opacidad", 3, (64, 34), OPACITIES.map(Item::Opacity))],
+            Drop::Flush => vec![block("Alineación", 4, (44, 38), Flush::ALL.map(Item::Flush))],
+            Drop::List => vec![block("Viñetas y numeración", 4, (70, 58), ListMark::ALL.map(Item::List))],
+            Drop::Spacing => vec![block("Interlineado", 3, (60, 34), SPACINGS.map(Item::Spacing))],
+            Drop::Case => vec![block("", 1, (190, 34), Case::ALL.map(|c| Item::Case(c.0)))],
             Drop::Ends => vec![block("Remates", 2, (90, 38), ENDS.map(Item::Ends))],
             Drop::Scale => vec![
                 block("Unidad", 4, (60, 34), (0..UNITS.len()).map(Item::Unit)),
@@ -358,6 +422,49 @@ impl App {
         all
     }
 
+    /// El campo donde se escribe es una ventana y taparía la barra y su desplegable, también para el ratón: se le
+    /// quita la parte que coincide. También la de los avisos.
+    pub(super) fn uncover_bar(&self) {
+        if !self.is_shown {
+            return;
+        }
+        let input = self.controls.input;
+        let field = self.inline.as_ref().filter(|_| self.modal.is_none()).and_then(|i| self.inline_rect(i));
+        let bar = field.and_then(|_| self.bar());
+        let over = |r: Option<RECT>| {
+            let (Some(r), Some(f)) = (r, field) else { return Zone::default() };
+            let (left, top) = (r.left.max(f.left), r.top.max(f.top));
+            let (right, bottom) = (r.right.min(f.right), r.bottom.min(f.bottom));
+            let is_over = left < right && top < bottom;
+            if is_over { [left - f.left, top - f.top, right - f.left, bottom - f.top] } else { Zone::default() }
+        };
+        let toast = self.toast.as_ref().map(|_| self.toast_rect());
+        let holes = [
+            over(toast),
+            over(bar.as_ref().map(|b| b.frame)),
+            over(bar.as_ref().and_then(|b| b.panel.as_ref().map(|p| p.0))),
+        ];
+        if self.uncovered.replace(holes) == holes {
+            return;
+        }
+        // SAFETY: control hijo vivo; la región pasa a ser de la ventana y las demás se borran aquí.
+        unsafe {
+            if holes == <[Zone; 3]>::default() {
+                SetWindowRgn(input, ptr::null_mut(), 1);
+                return;
+            }
+            /// Más de lo que mide cualquier campo: al crecer con lo escrito no hay que rehacerla.
+            const WIDE: i32 = 30_000;
+            let all = CreateRectRgn(0, 0, WIDE, WIDE);
+            for [left, top, right, bottom] in holes {
+                let hole = CreateRectRgn(left, top, right, bottom);
+                CombineRgn(all, all, hole, RGN_DIFF);
+                DeleteObject(hole);
+            }
+            SetWindowRgn(input, all, 1);
+        }
+    }
+
     pub(super) fn is_on_bar(&self, x: i32, y: i32) -> bool {
         self.bar().is_some_and(|b| {
             contains(&b.frame, x, y) || b.panel.as_ref().is_some_and(|(frame, _)| contains(frame, x, y))
@@ -382,6 +489,10 @@ impl App {
             Item::Fill(f) => self.fill == f,
             Item::Opacity(o) => self.opacity == o,
             Item::Ends(e) => self.ends == e,
+            Item::Underline => self.flow.underline,
+            Item::Strike => self.flow.strike,
+            Item::Flush(f) => self.flow.flush == f,
+            Item::Spacing(s) => (self.flow.spacing * 100.0).round() as u16 == s,
             Item::Unit(u) => self.scale_shown().unit == u,
             Item::Ratio(r) => self.scale_shown().ratio == f64::from(r),
             _ => false,
@@ -401,8 +512,8 @@ impl App {
             _ => IMAGE,
         };
         self.paint_kind(c, kind, sign, None);
-        for x in seams {
-            let (top, bottom) = ((frame.top + self.px(13)) as f32, (frame.bottom - self.px(13)) as f32);
+        for (x, y) in seams {
+            let (top, bottom) = ((y + self.px(13)) as f32, (y + self.px(BAR_H - 13)) as f32);
             c.line(&[(x as f32 + 0.5, top), (x as f32 + 0.5, bottom)], t.border, 1.0);
         }
         if let Some((r, text)) = label {
@@ -478,7 +589,7 @@ impl App {
             Item::Font | Item::Size => {
                 back();
                 paint_arrow();
-                let text = if hot.item == Item::Font { self.font.clone() } else { points(self.text_size) };
+                let text = if hot.item == Item::Font { self.font.clone() } else { points(self.size_shown()) };
                 c.plain(self.fonts.note, &text, inner, t.text, Align::Left);
             }
             Item::Drop(d) => {
@@ -509,6 +620,13 @@ impl App {
                         let line = RECT { left: inner.left + self.px(2), right: inner.right - self.px(2), ..inner };
                         self.paint_ends(c, line, self.ends, t.text);
                     }
+                    Drop::Flush => self.paint_flush(c, r.left + self.px(8), middle, self.flow.flush, t.text),
+                    Drop::List => {
+                        let icon = RECT { left: r.left + self.px(4), right: r.left + self.px(30), ..r };
+                        c.text(self.fonts.icons, "\u{E8FD}", icon, t.text, Align::Center);
+                    }
+                    Drop::Spacing => self.paint_spacing(c, r.left + self.px(7), middle, t.text),
+                    Drop::Case => c.plain(self.fonts.bold, "Aa", inner, t.text, Align::Left),
                     Drop::Scale => c.plain(self.fonts.note, &self.scale_text(), inner, t.text, Align::Left),
                 }
             }
@@ -546,6 +664,40 @@ impl App {
                 back();
                 self.paint_ends(c, RECT { left: r.left + self.px(18), right: r.right - self.px(18), ..r }, e, ink);
             }
+            Item::Underline | Item::Strike => {
+                back();
+                let glyph = if hot.item == Item::Underline { "\u{E8DC}" } else { "\u{EDE0}" };
+                c.text(self.fonts.icons, glyph, r, ink, Align::Center);
+            }
+            Item::Flush(f) => {
+                back();
+                self.paint_flush(c, (r.left + r.right) / 2 - self.px(8), middle, f, ink);
+            }
+            Item::Spacing(s) => {
+                back();
+                c.plain(self.fonts.note, &spacing_text(s), r, ink, Align::Center);
+            }
+            Item::Case(case) => {
+                back();
+                let name = Case::ALL.iter().find(|c| c.0 == case).map_or("", |c| c.1);
+                c.text(self.fonts.note, name, RECT { left: r.left + self.px(10), ..r }, ink, Align::Left);
+            }
+            Item::List(marker) => {
+                c.round(r, self.px(8), hovered.then_some(t.hover), Some(t.border));
+                if marker == ListMark::None {
+                    c.text(self.fonts.small, "Ninguna", r, t.text, Align::Center);
+                } else {
+                    // Una muestra de tres líneas.
+                    for n in 0..3 {
+                        let top = r.top + self.px(4) + n * self.px(15);
+                        let line = rect(r.left + self.px(8), top, self.px(26), self.px(15));
+                        c.plain(self.fonts.small, marker.before(n as u32 + 1).trim(), line, t.text, Align::Left);
+                        let y = (line.top + line.bottom) as f32 / 2.0;
+                        let (a, b) = ((line.right - self.px(2)) as f32, (r.right - self.px(8)) as f32);
+                        c.line(&[(a, y), (b, y)], t.border, 2.0 * unit);
+                    }
+                }
+            }
             Item::Opacity(o) => {
                 back();
                 c.plain(self.fonts.note, &format!("{o} %"), r, ink, Align::Center);
@@ -581,6 +733,34 @@ impl App {
             }
             _ => self.paint_hot(c, hot),
         }
+    }
+
+    /// Renglones alineados a un lado.
+    fn paint_flush(&self, c: &Canvas, x: i32, middle: i32, flush: Flush, ink: Color) {
+        let unit = self.dpi as f32 / 96.0;
+        for (i, long) in [16.0, 10.0, 16.0, 10.0].into_iter().enumerate() {
+            let long = if flush == Flush::Justify { 16.0 } else { long };
+            let skip = match flush {
+                Flush::Left | Flush::Justify => 0.0,
+                Flush::Center => (16.0 - long) / 2.0,
+                Flush::Right => 16.0 - long,
+            };
+            let y = middle as f32 + (i as f32 * 4.0 - 6.0) * unit;
+            let from = x as f32 + skip * unit;
+            c.line(&[(from, y), (from + long * unit, y)], ink, 1.4 * unit);
+        }
+    }
+
+    /// Renglones con una flecha doble al lado.
+    fn paint_spacing(&self, c: &Canvas, x: i32, middle: i32, ink: Color) {
+        let unit = self.dpi as f32 / 96.0;
+        let at = |dx: f32, dy: f32| (x as f32 + dx * unit, middle as f32 + dy * unit);
+        for dy in [-6.0, 0.0, 6.0] {
+            c.line(&[at(9.0, dy), at(18.0, dy)], ink, 1.4 * unit);
+        }
+        c.line(&[at(3.0, -7.0), at(3.0, 7.0)], ink, 1.4 * unit);
+        c.line(&[at(0.0, -4.0), at(3.0, -7.0), at(6.0, -4.0)], ink, 1.4 * unit);
+        c.line(&[at(0.0, 4.0), at(3.0, 7.0), at(6.0, 4.0)], ink, 1.4 * unit);
     }
 
     /// Cuadro sin color: blanco y con una raya roja.

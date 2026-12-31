@@ -344,7 +344,7 @@ impl App {
                 let (pw, ph) = ((pad.right - pad.left) as f32, (pad.bottom - pad.top) as f32);
                 for s in strokes {
                     let points: Vec<_> =
-                        s.iter().map(|p| (pad.left as f32 + p.0 * pw, pad.top as f32 + p.1 * ph)).collect();
+                        smooth(s).iter().map(|p| (pad.left as f32 + p.0 * pw, pad.top as f32 + p.1 * ph)).collect();
                     c.line(&points, rgb(SIGNATURE_INK), 2.4 * self.dpi as f32 / 96.0);
                 }
                 self.paint_saved(c, saved, *keep);

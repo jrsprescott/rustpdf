@@ -11,12 +11,12 @@ use crate::batch::{Tools, load};
 use crate::cleanup::{self, Clean};
 use crate::comments::{self, Comment};
 use crate::compress::{self, LEVELS, Level};
+use crate::contents::{self, Contents};
 use crate::convert::{Finished, megabytes, write_file};
 use crate::crypt::{self, Lock};
 use crate::details::{self, Details, Hidden, Properties};
 use crate::dossier::{self, Bookmark};
 use crate::fields;
-use crate::headings;
 use crate::i18n::tr;
 use crate::links;
 use crate::lots::{self, Marker};
@@ -86,8 +86,8 @@ pub enum Order {
         path: PathBuf,
     },
     Bookmark(Bookmark),
-    /// Crear los marcadores a partir de los títulos, con ese número de niveles.
-    Headings(usize),
+    /// Crear un índice o los marcadores.
+    Contents(Contents),
     /// Revisar la numeración de las páginas.
     Numbering,
     Link(links::Change),
@@ -171,8 +171,8 @@ pub fn run(tools: &Tools<'_>, copy: Copy, order: Order) -> Result<Outcome, Strin
         Order::Bookmark(change) => {
             dossier::change(&copy.data, &change).map(|(data, message)| Outcome::Replace(data, message))
         }
-        Order::Headings(levels) => {
-            headings::mark(tools, copy.data, levels).map(|(data, message)| Outcome::Replace(data, message))
+        Order::Contents(wanted) => {
+            contents::create(tools, copy.data, wanted).map(|(data, message)| Outcome::Replace(data, message))
         }
         Order::Numbering => numbering::check(tools, copy.data).map(Outcome::Numbering),
         Order::Link(change) => {

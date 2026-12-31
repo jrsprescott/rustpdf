@@ -43,6 +43,8 @@ const NOTE_SIZE: f64 = 22.0;
 /// Dónde se anota con qué se escribió un texto o qué es un sello, para poder volver a editarlo.
 const MARKER: &CStr = c"RustPDF";
 const MEASURE: &str = "medida";
+/// Letra de una medida si no se elige otra, en puntos.
+pub const MEASURE_SIZE: f32 = 10.0;
 /// Tipo de una anotación que es solo una imagen.
 pub const IMAGE: &str = "Imagen";
 /// Interlineado respecto al tamaño de letra.
@@ -81,15 +83,69 @@ pub struct TextStyle {
     pub color: Rgb,
 }
 
+/// Alineación de un texto dentro de su cuadro.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Flush {
+    #[default]
+    Left,
+    Center,
+    Right,
+    Justify,
+}
+
+impl Flush {
+    pub const ALL: [Self; 4] = [Self::Left, Self::Center, Self::Right, Self::Justify];
+}
+
+/// Formato de los párrafos de un texto.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Flow {
+    pub underline: bool,
+    pub strike: bool,
+    pub flush: Flush,
+    /// Interlineado: 1 es el sencillo.
+    pub spacing: f32,
+    /// Ancho del cuadro, en puntos. Sin él, cada línea ocupa lo que mide.
+    pub width: Option<f32>,
+}
+
+impl Default for Flow {
+    fn default() -> Self {
+        Self { underline: false, strike: false, flush: Flush::Left, spacing: 1.0, width: None }
+    }
+}
+
+impl Flow {
+    fn marker(&self) -> String {
+        let (underline, strike) = (u8::from(self.underline), u8::from(self.strike));
+        let width = self.width.unwrap_or(0.0);
+        format!("{underline},{strike},{},{},{width:.2}", self.flush as u8, self.spacing)
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        let parts: Vec<&str> = text.split(',').collect();
+        let [underline, strike, flush, spacing, width] = parts[..] else { return None };
+        Some(Self {
+            underline: underline == "1",
+            strike: strike == "1",
+            flush: Flush::ALL.into_iter().find(|f| (*f as u8).to_string() == flush)?,
+            spacing: spacing.parse().ok().filter(|s| (0.5..=5.0).contains(s))?,
+            width: width.parse().ok().filter(|w| (1.0..=20_000.0).contains(w)),
+        })
+    }
+}
+
 /// Texto escrito por la persona, con la fuente que eligió.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Typed {
     /// Esquina superior izquierda, de 0 a 1.
     pub at: (f32, f32),
+    /// Párrafos: cada uno se reparte en los renglones que hagan falta.
     pub lines: Vec<String>,
     pub style: TextStyle,
     /// Familia instalada en Windows.
     pub font: String,
+    pub flow: Flow,
 }
 
 impl Typed {
@@ -98,13 +154,24 @@ impl Typed {
         let TextStyle { bold, italic, size, color: Rgb(r, g, b), .. } = self.style;
         let (bold, italic) = (u8::from(bold), u8::from(italic));
         let (x, y) = origin;
-        format!("texto;{bold};{italic};{size};{r:02x}{g:02x}{b:02x};{x:.2};{y:.2};{height:.2};{}", self.font)
+        let (name, flow) = match self.flow {
+            // Así lo leen también las versiones que no conocen este formato.
+            flow if flow == Flow::default() => ("texto", String::new()),
+            flow => ("párrafo", flow.marker() + ";"),
+        };
+        format!("{name};{bold};{italic};{size};{r:02x}{g:02x}{b:02x};{x:.2};{y:.2};{height:.2};{flow}{}", self.font)
     }
 
     /// Interpreta lo guardado para un recuadro y una página de ese tamaño. `None` si no es un texto o está dañado.
     fn parse(marker: &str, contents: &str, rect: Rect, (w, h): (f64, f64)) -> Option<Self> {
         let parts: Vec<&str> = marker.splitn(9, ';').collect();
-        let ["texto", bold, italic, size, color, x, y, height, font] = parts[..] else { return None };
+        let [name @ ("texto" | "párrafo"), bold, italic, size, color, x, y, height, font] = parts[..] else {
+            return None;
+        };
+        let (flow, font) = match font.split_once(';').filter(|_| name == "párrafo") {
+            Some((flow, font)) => (Flow::parse(flow)?, font),
+            None => (Flow::default(), font),
+        };
         let number = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite());
         let [size, x, y, height] = [number(size)?, number(x)?, number(y)?, number(height)?];
         let color = u32::from_str_radix(color, 16).ok()?;
@@ -126,6 +193,7 @@ impl Typed {
                 color: Rgb(r, g, b),
             },
             font: font.to_owned(),
+            flow: Flow { width: flow.width.map(|w| (w * scale as f32 * 100.0).round() / 100.0), ..flow },
         })
     }
 }
@@ -162,12 +230,31 @@ pub enum Target {
 }
 
 /// Esquina o borde donde va el folio.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Place {
+    #[default]
     TopRight,
+    TopCenter,
+    BottomLeft,
     TopLeft,
     BottomRight,
     BottomCenter,
+}
+
+impl Place {
+    fn is_top(self) -> bool {
+        matches!(self, Self::TopLeft | Self::TopCenter | Self::TopRight)
+    }
+
+    /// Dónde empieza un texto de ese ancho en una página de `paper` puntos de ancho.
+    fn left(self, paper: f64, width: f64) -> f64 {
+        const MARGIN: f64 = 24.0;
+        match self {
+            Self::TopLeft | Self::BottomLeft => MARGIN,
+            Self::TopRight | Self::BottomRight => paper - MARGIN - width,
+            Self::TopCenter | Self::BottomCenter => (paper - width) / 2.0,
+        }
+    }
 }
 
 /// Encabezado y pie de todas las páginas. Admite `{pagina}`, `{paginas}` y `{fecha}`.
@@ -187,6 +274,99 @@ pub enum Align {
     Right,
 }
 
+/// Con qué se escriben los números.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Numerals {
+    #[default]
+    Digits,
+    Letters,
+    Capitals,
+    SmallRoman,
+    Roman,
+}
+
+impl Numerals {
+    pub const ALL: [(Self, &'static str); 5] = [
+        (Self::Digits, "1, 2, 3…"),
+        (Self::Letters, "a, b, c…"),
+        (Self::Capitals, "A, B, C…"),
+        (Self::SmallRoman, "i, ii, iii…"),
+        (Self::Roman, "I, II, III…"),
+    ];
+
+    /// Las cifras se completan con ceros hasta `digits`.
+    pub fn write(self, n: u32, digits: usize) -> String {
+        match self {
+            Self::Digits => format!("{n:0digits$}"),
+            Self::Letters => crate::phrase::letters(n),
+            Self::Capitals => crate::phrase::letters(n).to_uppercase(),
+            Self::SmallRoman => crate::phrase::roman(n).to_lowercase(),
+            Self::Roman => crate::phrase::roman(n),
+        }
+    }
+}
+
+/// Lo que acompaña al número.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Around {
+    #[default]
+    Nothing,
+    Dashes,
+    /// `3 / 10`
+    Slash,
+    /// `3 de 10`
+    Total,
+    /// `Página 3`
+    Page,
+    /// `Página 3 de 10`
+    PageTotal,
+}
+
+impl Around {
+    pub const ALL: [(Self, &'static str); 6] = [
+        (Self::Nothing, "1"),
+        (Self::Dashes, "- 1 -"),
+        (Self::Slash, "1 / 9"),
+        (Self::Total, "1 de 9"),
+        (Self::Page, "Página 1"),
+        (Self::PageTotal, "Página 1 de 9"),
+    ];
+
+    fn write(self, number: &str, total: &str) -> String {
+        let text = match self {
+            Self::Nothing => return number.to_owned(),
+            Self::Dashes => return format!("- {number} -"),
+            Self::Slash => return format!("{number} / {total}"),
+            Self::Total => format!("{number} de {total}"),
+            Self::Page => format!("Página {number}"),
+            Self::PageTotal => {
+                crate::i18n::tr("Página {pagina} de {paginas}").replace("{pagina}", number).replace("{paginas}", total)
+            }
+        };
+        crate::i18n::tr(&text).into_owned()
+    }
+}
+
+/// Números de página.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Numbers {
+    pub numerals: Numerals,
+    pub around: Around,
+    pub place: Place,
+    pub first: u32,
+    /// Letra, en puntos.
+    pub size: u8,
+    /// La carátula cuenta, pero queda sin número.
+    pub skips_first: bool,
+}
+
+impl Default for Numbers {
+    fn default() -> Self {
+        let (numerals, around, place) = (Numerals::Digits, Around::Slash, Place::BottomCenter);
+        Self { numerals, around, place, first: 1, size: 9, skips_first: false }
+    }
+}
+
 /// Numeración de expedientes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Folio {
@@ -200,6 +380,26 @@ pub struct Folio {
     pub descending: bool,
     /// Añade debajo el número en letras.
     pub in_words: bool,
+    pub numerals: Numerals,
+    pub around: Around,
+    /// Letra, en puntos.
+    pub size: u8,
+}
+
+impl Default for Folio {
+    fn default() -> Self {
+        Self {
+            prefix: String::new(),
+            first: 1,
+            digits: 6,
+            place: Place::TopRight,
+            descending: false,
+            in_words: false,
+            numerals: Numerals::Digits,
+            around: Around::Nothing,
+            size: 12,
+        }
+    }
 }
 
 impl Folio {
@@ -215,7 +415,9 @@ impl Folio {
     fn lines(&self, page: usize, total: usize) -> Vec<String> {
         let offset = if self.descending { total - 1 - page } else { page };
         let n = self.first.saturating_add(u32::try_from(offset).unwrap_or(u32::MAX));
-        let mut lines = vec![format!("{}{n:0width$}", self.prefix, width = self.digits)];
+        let last = self.first.saturating_add(u32::try_from(total - 1).unwrap_or(u32::MAX));
+        let [number, last] = [n, last].map(|n| self.numerals.write(n, self.digits));
+        let mut lines = vec![self.around.write(&format!("{}{number}", self.prefix), &last)];
         if self.in_words {
             lines.push(crate::text::in_words(n));
         }
@@ -334,7 +536,7 @@ pub enum Edit {
         /// La que sustituye, si se está cambiando una.
         replaces: Option<usize>,
     },
-    NumberPages,
+    NumberPages(Numbers),
     Band(Band),
     Folio(Folio),
     Flatten,
@@ -436,18 +638,22 @@ pub struct Measured {
     pub ends: Ends,
     pub scale: Scale,
     pub drawn: Drawn,
+    /// Letra del valor, en puntos.
+    pub size: f32,
 }
 
 impl Measured {
     fn marker(&self) -> String {
         let kind = if self.is_area { "area" } else { "distancia" };
         let Scale { ratio, unit } = self.scale;
-        format!("{}|{kind}|{}|{ratio}|{unit}", self.drawn.marker(), self.ends as u8)
+        // El tamaño va antes: las versiones que no lo conocen leen los últimos datos.
+        format!("{}|{}|{kind}|{}|{ratio}|{unit}", self.drawn.marker(), self.size, self.ends as u8)
     }
 
     fn parse(marker: &str, label: &str, points: Vec<(f32, f32)>) -> Option<Self> {
         let parts: Vec<&str> = marker.split('|').collect();
-        let [.., kind @ ("area" | "distancia"), ends, ratio, unit] = parts[..] else { return None };
+        let [.., size, kind @ ("area" | "distancia"), ends, ratio, unit] = parts[..] else { return None };
+        let size = size.parse().ok().filter(|_| parts.len() > 10);
         let all = [Ends::Arrows, Ends::Ticks, Ends::Dots, Ends::Plain];
         Some(Self {
             is_area: kind == "area",
@@ -458,6 +664,7 @@ impl Measured {
                 unit: unit.parse().ok().filter(|u| *u < UNITS.len())?,
             },
             drawn: Drawn::parse(marker)?,
+            size: size.filter(|s| (1.0..=500.0).contains(s)).unwrap_or(MEASURE_SIZE),
             points: (points.len() >= 2).then_some(points)?,
         })
     }
@@ -479,6 +686,65 @@ pub struct AnnotInfo {
     /// Aspecto del trazo, si se dibujó con este programa.
     pub drawn: Option<Drawn>,
     pub measured: Option<Box<Measured>>,
+}
+
+/// Renglón de un texto, con lo que mide en puntos.
+struct Row {
+    text: String,
+    indent: f64,
+    width: f64,
+    /// Acaba un párrafo.
+    is_last: bool,
+}
+
+/// Reparte los párrafos en renglones de ese ancho. En una lista, los renglones que siguen se alinean con el texto.
+fn rows(
+    lines: &[String],
+    limit: Option<f64>,
+    measure: &dyn Fn(&str) -> Result<f64, PdfError>,
+) -> Result<Vec<Row>, PdfError> {
+    let mut out = Vec::new();
+    for line in lines {
+        let Some(limit) = limit else {
+            out.push(Row { text: line.clone(), indent: 0.0, width: measure(line)?, is_last: true });
+            continue;
+        };
+        let hang = match crate::phrase::ListMark::read(line) {
+            Some((_, _, used)) => measure(&format!("{}n", &line[..used]))? - measure("n")?,
+            None => 0.0,
+        };
+        let (mut row, mut indent) = (String::new(), 0.0);
+        let mut end = |row: &mut String, indent: &mut f64, is_last| -> Result<(), PdfError> {
+            let text = std::mem::take(row).trim_end().to_owned();
+            out.push(Row { width: measure(&text)?, text, indent: *indent, is_last });
+            *indent = hang;
+            Ok(())
+        };
+        for (n, word) in line.split(' ').enumerate() {
+            let longer = if n == 0 || row.is_empty() { word.to_owned() } else { format!("{row} {word}") };
+            if row.trim().is_empty() || indent + measure(&longer)? <= limit {
+                row = longer;
+            } else {
+                end(&mut row, &mut indent, false)?;
+                word.clone_into(&mut row);
+            }
+            // Una palabra más ancha que el cuadro se corta donde haga falta.
+            while row.chars().count() > 1 && indent + measure(&row)? > limit {
+                let mut cut = row.len();
+                while let Some((at, _)) = row[..cut].char_indices().next_back().filter(|(at, _)| *at > 0) {
+                    cut = at;
+                    if indent + measure(&row[..cut])? <= limit {
+                        break;
+                    }
+                }
+                let rest = row.split_off(cut);
+                end(&mut row, &mut indent, false)?;
+                row = rest;
+            }
+        }
+        end(&mut row, &mut indent, true)?;
+    }
+    Ok(out)
 }
 
 /// Letras que las fuentes estándar de PDF saben escribir.
@@ -823,7 +1089,13 @@ impl Document {
                     Family::Serif => "Times New Roman",
                     Family::Mono => "Courier New",
                 };
-                let typed = Typed { at: *at, lines: lines.clone(), style: style.clone(), font: font.to_owned() };
+                let typed = Typed {
+                    at: *at,
+                    lines: lines.clone(),
+                    style: style.clone(),
+                    font: font.to_owned(),
+                    flow: Flow::default(),
+                };
                 self.add_text(*page, &typed, *frame)
             }
             Edit::Typed { page, typed, frame } => self.add_text(*page, typed, *frame),
@@ -909,7 +1181,7 @@ impl Document {
                 }
                 self.add_measure(*page, measured)
             }
-            Edit::NumberPages => self.number_pages(),
+            Edit::NumberPages(numbers) => self.number_pages(numbers),
             Edit::Band(band) => self.add_band(band),
             Edit::Folio(folio) => self.add_folios(folio),
             Edit::Flatten => {
@@ -994,7 +1266,7 @@ impl Document {
         /// Inclinación con que se imita la cursiva.
         const SLANT: f64 = 0.21;
         const FILL_AND_STROKE: c_int = 2;
-        let Typed { at, lines, style, font } = typed;
+        let Typed { at, lines, style, font, flow } = typed;
         let api = &self.0.api;
         let page = self.edit_page(page)?;
         let f = page.frame()?;
@@ -1017,12 +1289,60 @@ impl Document {
         let size = f64::from(style.size);
         let (x, top) = (f64::from(at.0) * f.size.0, f64::from(at.1) * f.size.1);
         let mut y = top + size * 0.95;
+        let mut last = y;
         let mut objects = Vec::new();
+        let mut rules = Vec::new();
+        let measure = |text: &str| -> Result<f64, PdfError> {
+            if text.trim().is_empty() {
+                return Ok(0.0);
+            }
+            let object = self.text_object(font.handle, style.size, text)?;
+            let width = f64::from(page.bounds(object).right);
+            // SAFETY: objeto propio que nunca se añadió a la página.
+            unsafe { (api.object_destroy)(object) };
+            Ok(width)
+        };
+        let rows = rows(lines, flow.width.map(f64::from), &measure)?;
+        let mut box_width = flow.width.map_or(0.0, f64::from);
+        for row in &rows {
+            box_width = box_width.max(row.indent + row.width);
+        }
         // Recuadro que ocupa: izquierda, arriba, derecha y abajo, en puntos.
         let mut used = [x, top, x, top];
-        for line in lines {
-            if !line.trim().is_empty() {
-                let object = self.text_object(font.handle, style.size, line)?;
+        for row in &rows {
+            let free = box_width - row.indent - row.width;
+            let x = x
+                + row.indent
+                + match flow.flush {
+                    Flush::Left | Flush::Justify => 0.0,
+                    Flush::Center => free / 2.0,
+                    Flush::Right => free,
+                };
+            // Un renglón justificado se escribe palabra a palabra, con el hueco repartido. El último queda como está.
+            let words: Vec<&str> = row.text.split_whitespace().collect();
+            let is_spread = flow.flush == Flush::Justify && !row.is_last && words.len() > 1;
+            let mut pieces = Vec::new();
+            if is_spread {
+                let widths = words.iter().map(|w| measure(w)).collect::<Result<Vec<_>, _>>()?;
+                let gap = (box_width - row.indent - widths.iter().sum::<f64>()) / (words.len() - 1) as f64;
+                let mut at = x;
+                for (word, width) in words.iter().zip(widths) {
+                    pieces.push((at, *word));
+                    at += width + gap;
+                }
+            } else if !words.is_empty() {
+                pieces.push((x, row.text.as_str()));
+            }
+            if !words.is_empty() {
+                let end = if is_spread { x - row.indent + box_width } else { x + row.width };
+                for (is_on, lift) in [(flow.underline, 0.13), (flow.strike, -0.27)] {
+                    if is_on {
+                        rules.push((x, end, y + size * lift));
+                    }
+                }
+            }
+            for (x, text) in pieces {
+                let object = self.text_object(font.handle, style.size, text)?;
                 page.fill(object, style.color, 255);
                 if fakes_bold {
                     let Rgb(r, g, b) = style.color;
@@ -1043,13 +1363,17 @@ impl Document {
                 let m = [m[0], m[1], m[2] + slant * m[0], m[3] + slant * m[1], m[4], m[5]];
                 objects.push((object, m));
             }
-            y += size * LINE_SPACING;
+            last = y;
+            y += size * LINE_SPACING * f64::from(flow.spacing);
         }
         if objects.is_empty() {
             return Err(failed("El texto está vacío."));
         }
+        if flow.width.is_some() {
+            used[2] = used[2].max(x + box_width);
+        }
         used[2] += 2.0;
-        used[3] = used[3].max(y - size * 0.9);
+        used[3] = used[3].max(last + size * (LINE_SPACING - 0.9));
         let [x0, y0, x1, y1] = used;
         let area = Rect {
             x0: (x0 / f.size.0) as f32,
@@ -1065,6 +1389,11 @@ impl Document {
         let annot = page.create(ANNOT_STAMP, &f.rect(area))?;
         for (object, matrix) in objects {
             annot.append(object, matrix)?;
+        }
+        let rule = Drawn::plain(style.color, style.size / if style.bold { 11.0 } else { 16.0 });
+        for (from, to, y) in rules {
+            let at = |x: f64| f.point(((x / f.size.0) as f32, (y / f.size.1) as f32));
+            annot.append(page.path(&[at(from), at(to)], false, &rule)?, SAME)?;
         }
         annot.set_string(c"Contents", &lines.join("\n"))?;
         annot.set_string(MARKER, &typed.marker((x - x0, top - y0), y1 - y0))
@@ -1202,17 +1531,22 @@ impl Document {
         Ok(())
     }
 
-    fn number_pages(&self) -> Result<(), PdfError> {
-        let style = TextStyle { family: Family::Sans, bold: false, italic: false, size: 9.0, color: Rgb(90, 90, 90) };
+    fn number_pages(&self, numbers: &Numbers) -> Result<(), PdfError> {
+        let size = f32::from(numbers.size);
+        let style = TextStyle { family: Family::Sans, bold: false, italic: false, size, color: Rgb(90, 90, 90) };
         let font = self.load_font(&style, "0", None)?;
         let total = self.page_count();
-        for i in 0..total {
+        let number =
+            |i: usize| numbers.numerals.write(numbers.first.saturating_add(u32::try_from(i).unwrap_or(u32::MAX)), 0);
+        for i in usize::from(numbers.skips_first && total > 1)..total {
             let page = self.edit_page(i)?;
             let f = page.frame()?;
-            let object = self.text_object(font.handle, style.size, &format!("{} / {total}", i + 1))?;
+            let text = numbers.around.write(&number(i), &number(total - 1));
+            let object = self.text_object(font.handle, size, &text)?;
             page.fill(object, style.color, 255);
             let width = f64::from(page.bounds(object).right);
-            page.place(object, f.upright((f.size.0 - width) / 2.0, f.size.1 - 20.0, 1.0, 1.0))?;
+            let y = if numbers.place.is_top() { 20.0 + f64::from(size) * 0.7 } else { f.size.1 - 20.0 };
+            page.place(object, f.upright(numbers.place.left(f.size.0, width), y, 1.0, 1.0))?;
             page.generate()?;
         }
         Ok(())
@@ -1258,9 +1592,9 @@ impl Document {
 
     fn add_folios(&self, folio: &Folio) -> Result<(), PdfError> {
         const MARGIN: f64 = 24.0;
-        const SIZE: f32 = 12.0;
         const WORDS_SIZE: f32 = 8.0;
-        let mut style = TextStyle { family: Family::Sans, bold: true, italic: false, size: SIZE, color: Rgb(0, 0, 0) };
+        let main = f32::from(folio.size);
+        let mut style = TextStyle { family: Family::Sans, bold: true, italic: false, size: main, color: Rgb(0, 0, 0) };
         let bold = self.load_font(&style, &folio.prefix, None)?;
         style.bold = false;
         let plain = self.load_font(&style, "", None)?;
@@ -1269,22 +1603,17 @@ impl Document {
             let page = self.edit_page(i)?;
             let f = page.frame()?;
             let lines = folio.lines(i, total);
-            let is_top = matches!(folio.place, Place::TopRight | Place::TopLeft);
-            let mut y = if is_top {
-                MARGIN + f64::from(SIZE) * 0.7
+            let mut y = if folio.place.is_top() {
+                MARGIN + f64::from(main) * 0.7
             } else {
                 f.size.1 - MARGIN - (lines.len() - 1) as f64 * f64::from(WORDS_SIZE) * LINE_SPACING
             };
             for (n, line) in lines.iter().enumerate() {
-                let (font, size) = if n == 0 { (&bold, SIZE) } else { (&plain, WORDS_SIZE) };
+                let (font, size) = if n == 0 { (&bold, main) } else { (&plain, WORDS_SIZE) };
                 let object = self.text_object(font.handle, size, line)?;
                 page.fill(object, style.color, 255);
                 let width = f64::from(page.bounds(object).right);
-                let x = match folio.place {
-                    Place::TopLeft => MARGIN,
-                    Place::TopRight | Place::BottomRight => f.size.0 - MARGIN - width,
-                    Place::BottomCenter => (f.size.0 - width) / 2.0,
-                };
+                let x = folio.place.left(f.size.0, width);
                 page.place(object, f.upright(x, y, 1.0, 1.0))?;
                 y += f64::from(WORDS_SIZE) * LINE_SPACING;
             }
@@ -2134,7 +2463,8 @@ impl OpenPage<'_> {
             Family::Serif => "Times New Roman",
             Family::Mono => "Courier New",
         };
-        ("Texto", Some(Typed { at: (rect.x0, rect.y0), lines, style, font: font.to_owned() }))
+        let flow = Flow::default();
+        ("Texto", Some(Typed { at: (rect.x0, rect.y0), lines, style, font: font.to_owned(), flow }))
     }
 
     fn object_count(&self) -> usize {
@@ -2456,17 +2786,16 @@ impl Annot<'_> {
 
     /// Dibuja una medida: su línea o contorno, los extremos y el valor.
     fn draw_measure(&self, m: &Measured) -> Result<(), PdfError> {
-        const SIZE: f32 = 10.0;
         const PAD: f64 = 3.0;
         let (page, doc, w) = (self.page, self.page.doc, m.drawn.width);
         let f = page.frame()?;
         let points: Vec<[f32; 2]> = m.points.iter().map(|&p| f.point(p)).collect();
         let (first, last) = (points[0], points[points.len() - 1]);
-        let style = TextStyle { family: Family::Sans, bold: true, italic: false, size: SIZE, color: m.drawn.color };
+        let style = TextStyle { family: Family::Sans, bold: true, italic: false, size: m.size, color: m.drawn.color };
         let font = doc.load_font(&style, &m.label, None)?;
-        let label = doc.text_object(font.handle, SIZE, &m.label)?;
+        let label = doc.text_object(font.handle, m.size, &m.label)?;
         page.fill(label, m.drawn.color, 255);
-        let (tw, th) = (f64::from(page.bounds(label).right) + PAD * 2.0, f64::from(SIZE) + PAD * 2.0);
+        let (tw, th) = (f64::from(page.bounds(label).right) + PAD * 2.0, f64::from(m.size) + PAD * 2.0);
         let length = (last[0] - first[0]).hypot(last[1] - first[1]);
         let head = (6.0 + w * 2.5).min(length / 2.5);
         let middle = if m.is_area {
@@ -2527,7 +2856,7 @@ impl Annot<'_> {
         // SAFETY: objeto propio, todavía suelto. El modo 1 rellena, y no se traza el contorno.
         unsafe { (doc.0.api.path_mode)(back, 1, 0) };
         self.append(back, f.upright(x, y + th, 1.0, 1.0))?;
-        self.append(label, f.upright(x + PAD, y + PAD + f64::from(SIZE) * 0.8, 1.0, 1.0))
+        self.append(label, f.upright(x + PAD, y + PAD + f64::from(m.size) * 0.8, 1.0, 1.0))
     }
 
     /// Color, relleno y opacidad, para los visores que hacen su propio dibujo.
@@ -2888,6 +3217,7 @@ mod tests {
                 lines: vec!["Áñ gj;".into(), String::new(), "fin".into()],
                 style: TextStyle { bold, italic, ..style(16.0) },
                 font: font.into(),
+                flow: Flow::default(),
             };
             doc.apply(&Edit::Typed { page, typed: typed.clone(), frame: None }).expect("se escribe");
             let doc = reopen(&library, &doc);
@@ -2916,6 +3246,55 @@ mod tests {
         }
     }
 
+    /// El formato de párrafo se ve, no se sale de su cuadro y se vuelve a leer igual.
+    #[test]
+    fn paragraphs_keep_their_format() {
+        let _guard = TEST_LOCK.lock();
+        let library = library();
+        let text = "• Se comunica que la oficina atenderá solo por la mañana hasta nuevo aviso y sin excepción alguna.";
+        let ends = |flow: Flow, page: usize| {
+            let doc = fixture(&library);
+            let blank = doc.page_count();
+            doc.apply(&Edit::InsertBlank { at: blank }).expect("se añade");
+            let page = if page == 0 { blank } else { page };
+            let before = draw(&doc, page);
+            let typed = Typed {
+                at: (0.2, 0.3),
+                lines: vec![text.into(), "fin".into()],
+                style: style(12.0),
+                font: "Arial".into(),
+                flow,
+            };
+            doc.apply(&Edit::Typed { page, typed: typed.clone(), frame: None }).expect("se escribe");
+            let doc = reopen(&library, &doc);
+            let info = doc.annotations(page).expect("se leen").pop().expect("está");
+            let read = *info.typed.expect("se puede editar");
+            assert_eq!((&read.lines, read.flow), (&typed.lines, flow));
+            let after = draw(&doc, page);
+            let width = doc.page_size(page).expect("existe").0.round() as usize;
+            let seen = difference(&before, &after, width).expect("se ve");
+            assert!(inside(seen, info.rect), "{flow:?}: {seen:?} en {:?}", info.rect);
+            (seen, after, info.rect, width)
+        };
+        let plain = Flow { width: Some(200.0), ..Flow::default() };
+        for page in [0, 1] {
+            let (left, bare, area, width) = ends(plain, page);
+            assert!((left.x0 - area.x0).abs() < 0.01 && area.y1 - area.y0 > 0.05, "se reparte en renglones: {area:?}");
+            let (right, ..) = ends(Flow { flush: Flush::Right, ..plain }, page);
+            assert!(right.x1 > left.x1, "llega al borde: {right:?} y {left:?}");
+            let (both, ..) = ends(Flow { flush: Flush::Justify, ..plain }, page);
+            assert!((both.x1 - right.x1).abs() < 0.006 && (both.x0 - left.x0).abs() < 0.006, "{both:?}");
+            let (tall, ..) = ends(Flow { spacing: 2.0, ..plain }, page);
+            assert!(tall.y1 - tall.y0 > (left.y1 - left.y0) * 1.6, "{tall:?}");
+            for flow in [Flow { underline: true, ..plain }, Flow { strike: true, ..plain }] {
+                // Se compara con lo mismo sin raya: el tachado cruza las letras y apenas pinta donde no había nada.
+                let line = difference(&bare, &ends(flow, page).1, width).expect("la raya se ve");
+                assert!(line.x0 - left.x0 < 0.02 && left.x1 - line.x1 < 0.02, "a todo lo largo: {line:?} y {left:?}");
+            }
+            ends(Flow { flush: Flush::Center, underline: true, strike: true, spacing: 1.5, width: None }, page);
+        }
+    }
+
     #[test]
     fn inserted_elements_know_what_they_are() {
         let _guard = TEST_LOCK.lock();
@@ -2936,6 +3315,7 @@ mod tests {
                     ends: Ends::Arrows,
                     scale: Scale::default(),
                     drawn: Drawn::plain(Rgb(0, 0, 0), 1.0),
+                    size: MEASURE_SIZE,
                 },
                 replaces: None,
             },
@@ -3024,7 +3404,8 @@ mod tests {
                 let doc = fixture(&library);
                 let count = doc.annotations(page).expect("se leen").len();
                 let scale = Scale { ratio: 2.5, unit: 2 };
-                let measured = Measured { points, is_area, label: "2,98 cm".into(), ends: Ends::Ticks, scale, drawn };
+                let measured =
+                    Measured { points, is_area, label: "2,98 cm".into(), ends: Ends::Ticks, scale, drawn, size: 24.0 };
                 let add = |replaces| Edit::Measure { page, measured: measured.clone(), replaces };
                 doc.apply(&add(None)).expect("se añade");
                 let doc = reopen(&library, &doc);
@@ -3128,7 +3509,7 @@ mod tests {
         let (w, h) = doc.page_size(0).expect("existe");
         doc.apply(&Edit::RotatePages(vec![0])).expect("gira");
         doc.apply(&Edit::Watermark { text: "BORRADOR".into(), color: Rgb(200, 0, 0), opacity: 60 }).expect("marca");
-        doc.apply(&Edit::NumberPages).expect("numera");
+        doc.apply(&Edit::NumberPages(Numbers::default())).expect("numera");
         let doc = reopen(&library, &doc);
         assert_eq!(doc.page_size(0), Some((h, w)));
         assert!(doc.text(0).expect("texto").slice(0, 999).contains("Tercera"));
@@ -3145,7 +3526,7 @@ mod tests {
         let library = library();
         let doc = fixture(&library);
         doc.apply(&Edit::InsertPdf { at: 3, data: doc.to_bytes().expect("se guarda") }).expect("duplica");
-        doc.apply(&Edit::NumberPages).expect("numera");
+        doc.apply(&Edit::NumberPages(Numbers::default())).expect("numera");
         let order = |doc: &Document| -> Vec<usize> {
             let was = |i| (1..=6).find(|n| !doc.text(i).expect("texto").find(&format!("{n} / 6")).is_empty());
             (0..6).map(|i| was(i).expect("está numerada")).collect()
@@ -3255,7 +3636,15 @@ mod tests {
             (Place::BottomCenter, false, ["000125", "000126", "000127"]),
         ] {
             let doc = library.open(&path, None).expect("el PDF es válido");
-            let folio = Folio { prefix: String::new(), first: 125, digits: 6, place, descending, in_words: true };
+            let folio = Folio {
+                prefix: String::new(),
+                first: 125,
+                digits: 6,
+                place,
+                descending,
+                in_words: true,
+                ..Folio::default()
+            };
             doc.apply(&Edit::Folio(folio)).expect("folia");
             // La página 2 está girada: el folio debe quedar igual de derecho y en el mismo sitio.
             for (page, number) in wanted.iter().enumerate() {
@@ -3271,6 +3660,48 @@ mod tests {
             }
             assert!(!doc.text(0).expect("texto").find("ciento veinti").is_empty(), "falta el número en letras");
         }
+    }
+
+    #[test]
+    fn numbers_come_in_many_styles() {
+        let _guard = TEST_LOCK.lock();
+        let library = library();
+        let base = Numbers { first: 4, ..Numbers::default() };
+        for (numbers, wanted) in [
+            (base, "4 / 6"),
+            (Numbers { around: Around::PageTotal, ..base }, "Página 4 de 6"),
+            (Numbers { around: Around::Dashes, numerals: Numerals::Roman, ..base }, "- IV -"),
+            (Numbers { around: Around::Total, numerals: Numerals::Letters, ..base }, "d de f"),
+            (Numbers { around: Around::Page, numerals: Numerals::SmallRoman, ..base }, "Página iv"),
+        ] {
+            for (place, x, y) in
+                [(Place::TopCenter, 0.5, 0.0), (Place::BottomLeft, 0.0, 1.0), (Place::TopRight, 1.0, 0.0)]
+            {
+                let doc = fixture(&library);
+                doc.apply(&Edit::NumberPages(Numbers { place, ..numbers })).expect("numera");
+                let text = doc.text(0).expect("texto");
+                let found = text.find(wanted);
+                assert_eq!(found.len(), 1, "{wanted}");
+                let r = text.rects(found[0].0, found[0].1)[0];
+                assert!(((r.x0 + r.x1) / 2.0 - x).abs() < 0.15 && (r.y0 - y).abs() < 0.08, "{place:?} {r:?}");
+            }
+        }
+        let doc = fixture(&library);
+        doc.apply(&Edit::NumberPages(Numbers { skips_first: true, ..base })).expect("numera");
+        assert!(doc.text(0).expect("texto").find("4 / 6").is_empty());
+        assert_eq!(doc.text(1).expect("texto").find("5 / 6").len(), 1, "la carátula cuenta");
+        let doc = fixture(&library);
+        let folio = Folio {
+            first: 7,
+            numerals: Numerals::Roman,
+            around: Around::Total,
+            prefix: "Folio ".into(),
+            size: 16,
+            place: Place::BottomLeft,
+            ..Folio::default()
+        };
+        doc.apply(&Edit::Folio(folio)).expect("folia");
+        assert_eq!(doc.text(2).expect("texto").find("Folio IX de IX").len(), 1);
     }
 
     #[test]
@@ -3332,7 +3763,7 @@ mod tests {
         let count = doc.page_count();
         let data = std::fs::read(&path).expect("se lee");
         doc.apply(&Edit::InsertPdf { at: 0, data }).expect("inserta");
-        doc.apply(&Edit::NumberPages).expect("numera");
+        doc.apply(&Edit::NumberPages(Numbers::default())).expect("numera");
         for page in 0..count * 2 {
             assert!(!doc.text(page).expect("texto").chars.is_empty());
             let region = doc.region_at(page, 40.0).expect("hay página");

@@ -21,13 +21,14 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EN_CHANGE, ES_AUTOHSCROLL,
-    GetClientRect, GetMessageW, GetWindowTextW, IDC_ARROW, IsWindow, LB_ADDSTRING, LB_ERR, LB_GETCURSEL,
-    LB_GETITEMRECT, LB_GETTOPINDEX, LB_ITEMFROMPOINT, LB_RESETCONTENT, LB_SETCURSEL, LB_SETITEMHEIGHT, LB_SETTOPINDEX,
-    LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT, LBS_OWNERDRAWFIXED, LoadCursorW, MSG, PostMessageW, PostQuitMessage,
-    RegisterClassExW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SendMessageW, ShowWindow, TranslateMessage, WM_ACTIVATE,
-    WM_APP, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_DRAWITEM, WM_ERASEBKGND, WM_KEYDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETFONT, WM_SETREDRAW, WNDCLASSEXW, WS_CHILD,
-    WS_CLIPCHILDREN, WS_POPUP, WS_VISIBLE, WS_VSCROLL,
+    GW_OWNER, GetClientRect, GetMessageW, GetWindow, GetWindowTextW, IDC_ARROW, IsWindow, LB_ADDSTRING, LB_ERR,
+    LB_GETCURSEL, LB_GETITEMRECT, LB_GETTOPINDEX, LB_ITEMFROMPOINT, LB_RESETCONTENT, LB_SETCURSEL, LB_SETITEMHEIGHT,
+    LB_SETTOPINDEX, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT, LBS_OWNERDRAWFIXED, LoadCursorW, MSG, PostMessageW,
+    PostQuitMessage, RegisterClassExW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SendMessageW, ShowWindow, TranslateMessage,
+    WM_ACTIVATE, WM_APP, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_DRAWITEM, WM_ERASEBKGND,
+    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN,
+    WM_PAINT, WM_RBUTTONDOWN, WM_SETFONT, WM_SETREDRAW, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_POPUP, WS_VISIBLE,
+    WS_VSCROLL,
 };
 
 use crate::gfx::{self, Align, Canvas, inset, rect};
@@ -36,14 +37,16 @@ use crate::theme::{Theme, colorref, mix};
 use crate::wide;
 
 /// Fuentes que se ven a la vez.
-const ROWS: i32 = 20;
+const ROWS: i32 = 8;
 const ROW_H: i32 = 30;
-const WIDTH: i32 = 380;
+const WIDTH: i32 = 330;
 /// Alto del buscador y del pie.
 const HEAD_H: i32 = 54;
 const FOOT_H: i32 = 30;
 /// Hay una muestra lista: lleva su fuente.
 const WM_SAMPLE: u32 = WM_APP + 1;
+/// Hay que volver a dar el teclado al buscador.
+const WM_REFOCUS: u32 = WM_APP + 2;
 const SAMPLE: &str = "AaBbÑñ 123";
 
 struct State {
@@ -62,6 +65,8 @@ struct State {
     search: HWND,
     list: HWND,
     chosen: Option<usize>,
+    /// El botón del ratón se pulsó dentro de la lista: soltarlo elige.
+    is_pressed: bool,
     is_done: bool,
 }
 
@@ -187,12 +192,12 @@ fn matching(names: &[String], query: &str) -> Vec<usize> {
     out.into_iter().map(|f| f.1).collect()
 }
 
-/// Deja elegir una fuente junto a un punto de `owner`. `None` si se cierra sin elegir.
+/// Deja elegir una fuente junto a un botón de `owner`, sin taparlo. `None` si se cierra sin elegir.
 ///
 /// `steals_focus` pasa el teclado al buscador; las pruebas en pantalla lo evitan.
 pub fn choose(
     owner: HWND,
-    at: (i32, i32),
+    [x, y, _, foot]: [i32; 4],
     names: &[String],
     current: &str,
     theme: Theme,
@@ -206,16 +211,20 @@ pub fn choose(
     unsafe {
         let dpi = GetDpiForWindow(owner) as i32;
         let px = |v: i32| v * dpi / 96;
-        let mut corner = POINT { x: at.0, y: at.1 };
+        let mut corner = POINT { x, y };
         ClientToScreen(owner, &mut corner);
         let mut monitor = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         GetMonitorInfoW(MonitorFromPoint(corner, MONITOR_DEFAULTTONEAREST), &mut monitor);
         let work = monitor.rcWork;
-        let room = work.bottom - work.top - px(HEAD_H + FOOT_H + 16);
-        let rows = ROWS.min(room / px(ROW_H)).max(3);
+        // Debajo del botón o encima, pero nunca sobre él: el clic que la abre se soltaría dentro y elegiría una.
+        let bottom = corner.y + foot - y;
+        let (below, above) = (work.bottom - bottom, corner.y - work.top);
+        let fixed = px(HEAD_H + FOOT_H + 12);
+        let is_below = below >= fixed + ROWS * px(ROW_H) || below >= above;
+        let rows = ROWS.min((if is_below { below } else { above } - fixed) / px(ROW_H)).max(3);
         let (w, h) = (px(WIDTH), px(HEAD_H + FOOT_H) + rows * px(ROW_H));
         let left = corner.x.min(work.right - w - px(8)).max(work.left);
-        let top = (corner.y + px(4)).min(work.bottom - h - px(8)).max(work.top);
+        let top = if is_below { bottom + px(4) } else { (corner.y - h - px(4)).max(work.top) };
 
         let instance = GetModuleHandleW(ptr::null());
         let class = wide("RustPDFFuentes");
@@ -284,6 +293,7 @@ pub fn choose(
             search,
             list,
             chosen: None,
+            is_pressed: false,
             is_done: false,
         };
         STATE.set(Some(state));
@@ -312,6 +322,15 @@ pub fn choose(
                 break;
             }
             let is_ours = msg.hwnd == search || msg.hwnd == list || msg.hwnd == window;
+            // Un clic en cualquier otro sitio la cierra, como a un menú, y no hace nada más.
+            if !is_ours && matches!(msg.message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_NCLBUTTONDOWN)
+            {
+                break;
+            }
+            // La ventana del documento mostraría la ayuda de sus botones por detrás.
+            if !is_ours && msg.message == WM_MOUSEMOVE {
+                continue;
+            }
             if is_ours && msg.message == WM_KEYDOWN && on_key(msg.wParam as u16) {
                 continue;
             }
@@ -439,10 +458,13 @@ unsafe extern "system" fn list_proc(list: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 return 0;
             }
             // El control capturaría el ratón y pasaría el teclado a la lista.
-            windows_sys::Win32::UI::WindowsAndMessaging::WM_LBUTTONDOWN
-            | windows_sys::Win32::UI::WindowsAndMessaging::WM_LBUTTONDBLCLK => return 0,
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                with(|s| s.is_pressed = true);
+                return 0;
+            }
             WM_LBUTTONUP => {
-                if let Some(row) = row_at(list, lp) {
+                let was_pressed = with(|s| std::mem::take(&mut s.is_pressed)).unwrap_or(false);
+                if let Some(row) = row_at(list, lp).filter(|_| was_pressed) {
                     choose_at(row as isize);
                 }
                 return 0;
@@ -574,9 +596,20 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wp: WPARAM, lp: LP
                 return 0;
             }
             WM_COMMAND if (wp >> 16) as u32 == EN_CHANGE => fill(window),
-            // Un clic en cualquier otro sitio la cierra, como a un menú.
+            // Al pasar a otro programa se cierra. Si solo es la ventana del documento la que reclama el teclado, se
+            // recupera: cerrarla entonces la haría desaparecer nada más abrirse.
             WM_ACTIVATE if wp & 0xFFFF == 0 => {
-                with(|s| s.is_done = true);
+                if lp != 0 && lp as HWND == GetWindow(window, GW_OWNER) {
+                    PostMessageW(window, WM_REFOCUS, 0, 0);
+                } else {
+                    with(|s| s.is_done = true);
+                }
+            }
+            WM_REFOCUS => {
+                if let Some(search) = with(|s| s.search) {
+                    SetFocus(search);
+                }
+                return 0;
             }
             WM_CLOSE => {
                 with(|s| s.is_done = true);

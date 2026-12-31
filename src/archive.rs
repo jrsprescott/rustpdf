@@ -488,6 +488,7 @@ mod tests {
             place: Place::TopRight,
             descending: false,
             in_words: true,
+            ..Default::default()
         };
         doc.apply(&Edit::Folio(folio)).expect("folia");
         let source = details::set_properties(

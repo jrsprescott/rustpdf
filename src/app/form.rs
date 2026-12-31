@@ -7,6 +7,7 @@ use crate::batch::{TASKS, Task};
 use crate::cleanup::{Backs, Clean};
 use crate::comments::Comment;
 use crate::compress::LEVELS;
+use crate::contents::{self, Leader};
 use crate::convert::megabytes;
 use crate::details::{Details, HIDDEN, Hidden, Properties};
 use crate::dossier::{Bookmark, Dossier, display_name};
@@ -21,7 +22,7 @@ use crate::measure::{self, Scale, UNITS};
 use crate::merge::{Book, Merge};
 use crate::numbering::Report;
 use crate::orders::{TranslatedAs, saved};
-use crate::pdfium::{Align as BandAlign, Band, Folio, LinkTarget, Place};
+use crate::pdfium::{Align as BandAlign, Around, Band, Folio, LinkTarget, Numbers, Numerals, Place};
 use crate::resize::Resize;
 use crate::seals::{self, Draft};
 use crate::settings::MAX_QUESTIONS;
@@ -32,6 +33,8 @@ use crate::translate;
 
 pub(super) enum FormKind {
     Folio,
+    /// Números de página.
+    Numbers,
     /// Quitar el fondo de una imagen y retocarla antes de colocarla.
     Image(Box<ImageTask>),
     Protect,
@@ -277,6 +280,7 @@ impl Form {
     pub fn icon(&self) -> &'static str {
         match self.kind {
             FormKind::Folio => "\u{E9D5}",
+            FormKind::Numbers => "\u{E8EC}",
             FormKind::Image(_) => "\u{E8B9}",
             FormKind::Protect | FormKind::Permissions => "\u{E72E}",
             FormKind::Batch(_) => "\u{E8B7}",
@@ -378,12 +382,24 @@ fn switch(label: &'static str, is_on: bool) -> Row {
     Row { look: Look::Switch, chosen: usize::from(!is_on), ..row(label, &["Sí"]) }
 }
 
-const PLACES: [(Place, &str); 4] = [
+const PLACES: [(Place, &str); 6] = [
     (Place::TopRight, "Arriba derecha"),
+    (Place::TopCenter, "Arriba centro"),
     (Place::TopLeft, "Arriba izquierda"),
     (Place::BottomRight, "Abajo derecha"),
     (Place::BottomCenter, "Abajo centro"),
+    (Place::BottomLeft, "Abajo izquierda"),
 ];
+
+/// Letra de los folios y los números de página, en puntos.
+const NUMBER_SIZES: [(u8, &str); 4] = [(9, "9"), (12, "12"), (16, "16"), (20, "20")];
+
+/// Lo que puede acompañar a un folio, dentro de [`Around::ALL`].
+const FOLIO_AROUND: [Around; 3] = [Around::Nothing, Around::Dashes, Around::Total];
+
+fn around_name(around: Around) -> &'static str {
+    Around::ALL.iter().find(|a| a.0 == around).map_or("", |a| a.1)
+}
 
 const CORNERS: [(Option<Corner>, &str); 5] = [
     (Some(Corner::BottomRight), "Abajo derecha"),
@@ -417,9 +433,24 @@ impl App {
                 "Escribe el primer folio tal como debe verse: con ceros o con una palabra delante, por ejemplo «Folio 12».",
                 vec![Field::new("Primer folio", "000001")],
                 vec![
+                    row("Tipo de número", &Numerals::ALL.map(|n| n.1)),
+                    row("Formato", &FOLIO_AROUND.map(around_name)),
                     row("Posición", &PLACES.map(|p| p.1)),
+                    Row { chosen: 1, ..row("Tamaño de la letra", &NUMBER_SIZES.map(|s| s.1)) },
                     row("Orden", &["De la primera a la última", "De la última a la primera"]),
                     switch("Añadir debajo el número en letras", false),
+                ],
+            ),
+            FormKind::Numbers => (
+                "Numerar las páginas",
+                "Elige cómo se escribe el número y en qué lugar de la hoja va. Se deshace con Ctrl+Z.",
+                vec![Field::new("Empezar en", "1")],
+                vec![
+                    row("Tipo de número", &Numerals::ALL.map(|n| n.1)),
+                    Row { chosen: 5, ..row("Formato", &Around::ALL.map(|a| a.1)) },
+                    Row { chosen: 4, ..row("Posición", &PLACES.map(|p| p.1)) },
+                    row("Tamaño de la letra", &NUMBER_SIZES.map(|s| s.1)),
+                    switch("Omitir la primera página", false),
                 ],
             ),
             FormKind::Image(task) => {
@@ -498,6 +529,7 @@ impl App {
                 ],
                 vec![
                     switch("Crear un índice de los archivos", true),
+                    row("Línea de relleno", &Leader::ALL.map(|l| l.1)),
                     row("Foliar", &["De la primera a la última", "De la última a la primera", "No"]),
                 ],
             ),
@@ -823,16 +855,21 @@ impl App {
             }
             FormKind::AutoBookmarks => (
                 "Crear el índice",
-                if self.outline.is_empty() {
-                    "Reconoce los títulos por su letra y su numeración. Puedes deshacerlo con Ctrl+Z."
-                } else {
-                    "Reconoce los títulos por su letra y su numeración. Sustituye los marcadores actuales; se deshace con Ctrl+Z."
-                },
+                "Los títulos se reconocen por su letra y su numeración, y pasan a ser los marcadores. Se deshace con Ctrl+Z.",
                 Vec::new(),
-                vec![Row {
-                    chosen: 1,
-                    ..row("Incluir", &["Solo títulos", "Títulos y subtítulos", "Todos los niveles"])
-                }],
+                vec![
+                    Row {
+                        chosen: usize::from(!self.outline.is_empty()),
+                        ..row("Con", &["Los títulos", "Los marcadores actuales", "Tablas y figuras"])
+                    },
+                    Row {
+                        chosen: 1, ..row("Incluir", &["Solo títulos", "Títulos y subtítulos", "Todos los niveles"])
+                    },
+                    switch("Añadir una página con el índice", true),
+                    row("Diseño", &contents::Design::ALL.map(|d| d.1)),
+                    row("Línea de relleno", &Leader::ALL.map(|l| l.1)),
+                    row("Lugar", &["Al principio", "Detrás de la carátula"]),
+                ],
             ),
             FormKind::Numbering(report) => {
                 let options = report.findings.iter().take(MAX_COMMENTS).map(|f| Choice {
@@ -940,13 +977,30 @@ impl App {
                         prefix,
                         first,
                         digits,
-                        place: PLACES[chosen(0).min(PLACES.len() - 1)].0,
-                        descending: chosen(1) == 1,
-                        in_words: chosen(2) == 0,
+                        numerals: Numerals::ALL[chosen(0).min(Numerals::ALL.len() - 1)].0,
+                        around: FOLIO_AROUND[chosen(1).min(FOLIO_AROUND.len() - 1)],
+                        place: PLACES[chosen(2).min(PLACES.len() - 1)].0,
+                        size: NUMBER_SIZES[chosen(3).min(NUMBER_SIZES.len() - 1)].0,
+                        descending: chosen(4) == 1,
+                        in_words: chosen(5) == 0,
                     }));
                     return None;
                 }
                 None => "El primer folio debe terminar en un número, por ejemplo 000125.",
+            },
+            FormKind::Numbers => match value(0).parse() {
+                Ok(first) => {
+                    self.worker.edit(Edit::NumberPages(Numbers {
+                        numerals: Numerals::ALL[chosen(0).min(Numerals::ALL.len() - 1)].0,
+                        around: Around::ALL[chosen(1).min(Around::ALL.len() - 1)].0,
+                        place: PLACES[chosen(2).min(PLACES.len() - 1)].0,
+                        size: NUMBER_SIZES[chosen(3).min(NUMBER_SIZES.len() - 1)].0,
+                        first,
+                        skips_first: chosen(4) == 0,
+                    }));
+                    return None;
+                }
+                Err(_) => "Escribe un número entero, por ejemplo 1.",
             },
             FormKind::Permissions if text.is_empty() => "Escribe una contraseña.",
             FormKind::Permissions => {
@@ -980,7 +1034,7 @@ impl App {
                 return Some(Action::Make(Make::Compressed(LEVELS[chosen(0).min(LEVELS.len() - 1)].0)));
             }
             FormKind::Dossier(files) => {
-                let first_folio = (chosen(1) < 2).then(|| value(3));
+                let first_folio = (chosen(2) < 2).then(|| value(3));
                 if first_folio.as_deref().is_some_and(|f| Folio::parse(f).is_none()) {
                     "El primer folio debe terminar en un número, por ejemplo 000001."
                 } else {
@@ -989,8 +1043,9 @@ impl App {
                         number: value(1),
                         office: value(2),
                         has_index: chosen(0) == 0,
+                        leader: Leader::ALL[chosen(1).min(Leader::ALL.len() - 1)].0,
                         first_folio,
-                        descending: chosen(1) == 1,
+                        descending: chosen(2) == 1,
                     };
                     return Some(Action::Dossier(files.clone(), dossier));
                 }
@@ -1264,9 +1319,23 @@ impl App {
                 }
             }
             FormKind::AutoBookmarks => {
-                self.side = Side::Outline;
-                self.worker.order(Order::Headings([1, 2, usize::MAX][chosen(0).min(2)]));
-                return None;
+                use contents::{Contents, Design, Sheet, Source};
+                let source = [Source::Headings, Source::Bookmarks, Source::Captions][chosen(0).min(2)];
+                let sheet = (chosen(2) == 0).then(|| Sheet {
+                    design: Design::ALL[chosen(3).min(Design::ALL.len() - 1)].0,
+                    leader: Leader::ALL[chosen(4).min(Leader::ALL.len() - 1)].0,
+                    after_cover: chosen(5) == 1,
+                });
+                if source != Source::Headings && sheet.is_none() {
+                    "Sin la página del índice solo se pueden crear los marcadores a partir de los títulos."
+                } else {
+                    if source == Source::Headings {
+                        self.side = Side::Outline;
+                    }
+                    let levels = [1, 2, usize::MAX][chosen(1).min(2)];
+                    self.worker.order(Order::Contents(Contents { source, levels, sheet }));
+                    return None;
+                }
             }
             FormKind::Numbering(report) => {
                 let page = report.findings.get(chosen(0))?.page;

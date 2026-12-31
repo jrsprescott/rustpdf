@@ -12,6 +12,7 @@ mod comments;
 mod compare;
 mod compress;
 mod console;
+mod contents;
 mod convert;
 mod crypt;
 mod cutout;
@@ -39,6 +40,7 @@ mod ocr;
 mod office;
 mod orders;
 mod pdfium;
+mod phrase;
 mod picker;
 mod print;
 mod raster;
@@ -103,8 +105,9 @@ use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, IsWindowEnabled, ReleaseCapture, SetCapture, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F3, VK_F5,
-    VK_F6, VK_F11, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    GMMP_USE_DISPLAY_POINTS, GetKeyState, GetMouseMovePointsEx, IsWindowEnabled, MOUSEMOVEPOINT, ReleaseCapture,
+    SetCapture, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F3, VK_F5, VK_F6, VK_F11, VK_LEFT, VK_NEXT, VK_PRIOR,
+    VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::Shell::{
     BIF_NEWDIALOGSTYLE, BIF_NONEWFOLDERBUTTON, BIF_RETURNONLYFSDIRS, BROWSEINFOW, DefSubclassProc, DragAcceptFiles,
@@ -114,19 +117,20 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, AppendMenuW, CS_DBLCLKS, CW_USEDEFAULT, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
     DestroyMenu, DestroyWindow, DispatchMessageW, EN_CHANGE, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_CENTER, ES_MULTILINE,
-    ES_NUMBER, ES_PASSWORD, ES_WANTRETURN, FindWindowW, GWL_STYLE, GetClientRect, GetCursorPos, GetMessageW,
-    GetWindowLongPtrW, GetWindowPlacement, GetWindowTextLengthW, GetWindowThreadProcessId, HTCLIENT, HWND_TOP,
-    IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENWSE, IDNO, IDYES, IsIconic,
-    KillTimer, LoadCursorW, LoadIconW, MB_ICONERROR, MB_ICONQUESTION, MB_YESNO, MB_YESNOCANCEL, MF_CHECKED, MF_STRING,
-    MINMAXINFO, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SMTO_ABORTIFHUNG, SW_RESTORE,
-    SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
-    SWP_NOZORDER, SendMessageTimeoutW, SendMessageW, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
-    SetWindowPlacement, SetWindowPos, SetWindowTextW, ShowWindow, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu,
-    TranslateMessage, WINDOWPLACEMENT, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLEAR, WM_CLOSE, WM_COMMAND, WM_COPYDATA,
-    WM_CTLCOLOREDIT, WM_CUT, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ENDSESSION, WM_ERASEBKGND, WM_GETFONT,
-    WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_PASTE, WM_QUERYENDSESSION, WM_SETCURSOR, WM_SETTEXT, WM_SIZE, WM_TIMER,
-    WM_UNDO, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+    ES_NUMBER, ES_PASSWORD, ES_WANTRETURN, FindWindowW, GWL_STYLE, GetClientRect, GetCursorPos, GetMessageTime,
+    GetMessageW, GetWindowLongPtrW, GetWindowPlacement, GetWindowTextLengthW, GetWindowThreadProcessId, HTCLIENT,
+    HWND_TOP, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENWSE, IDC_SIZEWE, IDNO,
+    IDYES, IsIconic, KillTimer, LoadCursorW, LoadIconW, MB_ICONERROR, MB_ICONQUESTION, MB_YESNO, MB_YESNOCANCEL,
+    MF_CHECKED, MF_STRING, MINMAXINFO, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW,
+    SMTO_ABORTIFHUNG, SW_RESTORE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SendMessageTimeoutW, SendMessageW, SetCursor, SetForegroundWindow,
+    SetTimer, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, SetWindowTextW, ShowWindow, TPM_NONOTIFY,
+    TPM_RETURNCMD, TPM_VERTICAL, TPMPARAMS, TrackPopupMenuEx, TranslateMessage, WINDOWPLACEMENT, WM_ACTIVATE, WM_APP,
+    WM_CHAR, WM_CLEAR, WM_CLOSE, WM_COMMAND, WM_COPYDATA, WM_CTLCOLOREDIT, WM_CUT, WM_DESTROY, WM_DPICHANGED,
+    WM_DROPFILES, WM_ENDSESSION, WM_ERASEBKGND, WM_GETFONT, WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_PASTE,
+    WM_QUERYENDSESSION, WM_SETCURSOR, WM_SETTEXT, WM_SIZE, WM_TIMER, WM_UNDO, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN,
+    WS_OVERLAPPEDWINDOW,
 };
 
 use windows_sys::Win32::System::Power::{
@@ -156,8 +160,12 @@ const MK_CONTROL: usize = 0x8;
 const WHEEL_DELTA: f64 = 120.0;
 /// Posición «x,y» para depurar sin robar el foco ni invadir otro monitor.
 const DEBUG_POSITION: &str = "RUSTPDF_POS";
+/// Con la posición anterior, usa el teclado como en el uso real.
+const DEBUG_FOCUS: &str = "RUSTPDF_FOCO";
 
 thread_local! {
+    /// Último punto y momento atendidos de un trazo a mano.
+    static TRACED: Cell<(i32, i32, u32)> = const { Cell::new((0, 0, 0)) };
     /// Color de la sugerencia del buscador.
     static HINT: Cell<u32> = const { Cell::new(0) };
     static DESK: RefCell<Desk> = const { RefCell::new(Desk { tabs: Vec::new(), at: 0, next: 0 }) };
@@ -620,7 +628,19 @@ fn on_key(hwnd: HWND, focus: HWND, key: u16) -> bool {
     }
     if field == Some(Field::Input) || modal {
         let accepts = key == VK_RETURN && (ctrl || !with(|a| a.input_is_multiline()).unwrap_or(true));
-        if key == VK_ESCAPE {
+        // El texto propio del documento no se puede subrayar así.
+        let is_paragraph = with(|a| a.input_is_multiline()).unwrap_or(false);
+        let look = match u8::try_from(key) {
+            Ok(b'B') => Some(Look::Bold),
+            Ok(b'I') => Some(Look::Italic),
+            Ok(b'U') => Some(Look::Underline),
+            _ => None,
+        };
+        if let Some(look) = look.filter(|_| ctrl && !shift && !modal && (key != u16::from(b'U') || is_paragraph)) {
+            with(|a| a.set_look(look));
+        } else if key == VK_RETURN && !ctrl && !modal && with(App::continue_list).unwrap_or(false) {
+            // La lista sigue en la línea nueva.
+        } else if key == VK_ESCAPE {
             command(hwnd, Cmd::Escape);
         } else if accepts && modal {
             let action = with(|a| a.close_modal(true)).flatten();
@@ -684,8 +704,9 @@ fn on_key(hwnd: HWND, focus: HWND, key: u16) -> bool {
 }
 
 /// Menú de Windows en un punto de la ventana. Devuelve cuál se eligió.
-fn pick(hwnd: HWND, at: (i32, i32), names: &[String], current: Option<usize>) -> Option<usize> {
-    let mut point = POINT { x: at.0, y: at.1 };
+fn pick(hwnd: HWND, button: app::Zone, names: &[String], current: Option<usize>) -> Option<usize> {
+    let [left, top, _, bottom] = button;
+    let mut point = POINT { x: left, y: bottom };
     // SAFETY: menú propio, que se destruye aquí; cada texto vive durante la llamada que lo copia.
     let chosen = unsafe {
         ClientToScreen(hwnd, &mut point);
@@ -696,7 +717,12 @@ fn pick(hwnd: HWND, at: (i32, i32), names: &[String], current: Option<usize>) ->
             let state = if current == Some(i) { MF_CHECKED } else { 0 };
             AppendMenuW(menu, MF_STRING | state, i + 1, text.as_ptr());
         }
-        let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, 0, hwnd, ptr::null());
+        // Si no cabe debajo va encima, sin tapar el botón: el clic que lo abre se soltaría sobre una opción.
+        let tall = bottom - top;
+        let area = RECT { left: point.x, top: point.y - tall, right: point.x + 1, bottom: point.y };
+        let limits = TPMPARAMS { cbSize: size_of::<TPMPARAMS>() as u32, rcExclude: area };
+        let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_VERTICAL;
+        let chosen = TrackPopupMenuEx(menu, flags, point.x, point.y, hwnd, &limits);
         DestroyMenu(menu);
         chosen
     };
@@ -846,7 +872,7 @@ fn run(hwnd: HWND, action: Action) {
         }
         Action::PickFont(at) => {
             let Some((current, theme)) = with(|a| (a.letter().0.to_owned(), a.theme)) else { return };
-            let is_debug = env::var_os(DEBUG_POSITION).is_some();
+            let is_debug = env::var_os(DEBUG_POSITION).is_some() && env::var_os(DEBUG_FOCUS).is_none();
             if let Some(name) = picker::choose(hwnd, at, fonts::families(), &current, theme, !is_debug) {
                 with(|a| a.set_look(Look::Font(name)));
             }
@@ -1615,6 +1641,39 @@ fn receive(hwnd: HWND) {
     }
 }
 
+/// Puntos por los que pasó el ratón desde el último aviso. Windows los junta en uno cuando va deprisa, y sin ellos un
+/// trazo a mano sale recto a tramos.
+fn passed(hwnd: HWND, lp: LPARAM) -> Vec<(i32, i32)> {
+    const MOST: usize = 64;
+    let now = (low(lp), high(lp));
+    // SAFETY: estructuras locales con su tamaño real y ventana propia.
+    unsafe {
+        let time = GetMessageTime() as u32;
+        let (x, y, before) = TRACED.replace((now.0, now.1, time));
+        let mut at = POINT { x: now.0, y: now.1 };
+        ClientToScreen(hwnd, &mut at);
+        // Windows guarda las coordenadas en 16 bits: a la izquierda del monitor principal son negativas.
+        let seen = MOUSEMOVEPOINT { x: at.x & 0xFFFF, y: at.y & 0xFFFF, time, dwExtraInfo: 0 };
+        let mut all = [MOUSEMOVEPOINT::default(); MOST];
+        let size = size_of::<MOUSEMOVEPOINT>() as u32;
+        let count = GetMouseMovePointsEx(size, &seen, all.as_mut_ptr(), MOST as i32, GMMP_USE_DISPLAY_POINTS);
+        let mut out = Vec::new();
+        // Van del más reciente al más antiguo, y el primero es el del propio aviso.
+        for p in all.iter().take(usize::try_from(count).unwrap_or(0)).skip(1) {
+            let mut at = POINT { x: i32::from(p.x as i16), y: i32::from(p.y as i16) };
+            ScreenToClient(hwnd, &mut at);
+            // El reloj da la vuelta cada 49 días.
+            let is_old = (p.time.wrapping_sub(before) as i32) < 0;
+            if is_old || (p.time == before && (at.x, at.y) == (x, y)) {
+                break;
+            }
+            out.push((at.x, at.y));
+        }
+        out.reverse();
+        out
+    }
+}
+
 fn low(v: isize) -> i32 {
     i32::from(v as i16)
 }
@@ -1682,7 +1741,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             WM_PAINT => {
                 let mut ps = PAINTSTRUCT::default();
                 let dc = BeginPaint(hwnd, &mut ps);
-                with(|a| a.paint(dc));
+                with(|a| a.paint(dc, ps.rcPaint));
                 EndPaint(hwnd, &ps);
                 access::update(|| with(|a| a.tree()));
             }
@@ -1791,6 +1850,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 with(|a| a.wheel(notches, (p.x, p.y), wp & MK_CONTROL != 0 && !tilt, tilt || wp & MK_SHIFT != 0));
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                TRACED.set((low(lp), high(lp), GetMessageTime() as u32));
                 let action = with(|a| {
                     if msg == WM_LBUTTONDOWN {
                         a.mouse_down(low(lp), high(lp))
@@ -1807,7 +1867,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
             }
             WM_MOUSEMOVE => {
-                with(|a| a.mouse_move(low(lp), high(lp)));
+                let missed = if with(|a| a.is_tracing()).unwrap_or(false) { passed(hwnd, lp) } else { Vec::new() };
+                with(|a| {
+                    missed.into_iter().for_each(|(x, y)| a.mouse_move(x, y));
+                    a.mouse_move(low(lp), high(lp));
+                });
             }
             WM_LBUTTONUP => {
                 ReleaseCapture();
@@ -1822,6 +1886,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     Some(Pointer::Text) => IDC_IBEAM,
                     Some(Pointer::Cross) => IDC_CROSS,
                     Some(Pointer::Move) => IDC_SIZEALL,
+                    Some(Pointer::Widen) => IDC_SIZEWE,
                     Some(Pointer::Resize { rising: true }) => IDC_SIZENESW,
                     Some(Pointer::Resize { rising: false }) => IDC_SIZENWSE,
                     _ => IDC_ARROW,

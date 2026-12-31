@@ -38,7 +38,8 @@ Una prueba impide que una función aparezca en dos pestañas o con dos nombres.
 
 ## Ideas pendientes
 
-La versión 1.10.0 incorporó el resto de la lista anterior. Queda:
+La versión 1.10.0 incorporó el resto de la lista anterior, y la 1.11.0 las opciones más usadas de Office para texto,
+numeración e índices. Queda:
 
 1. **Firmar el código del instalador**, para que Windows no muestre «Editor desconocido». Hace falta un certificado de firma
    de código: comprado, o el gratuito que SignPath Foundation da a proyectos libres si acepta la solicitud, que debe
