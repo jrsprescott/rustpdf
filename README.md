@@ -5,18 +5,19 @@
 Lector y editor de PDF ligero para Windows 10 y 11 (64 bits), escrito en Rust. Trabaja en el propio equipo: no pide
 cuenta ni envía documentos. Solo se conecta para descargar lo que se le pida (una fuente de Google Fonts, un idioma del
 reconocimiento de texto o de la traducción, o los modelos del asistente y de la letra manuscrita) y para consultar a la entidad emisora si anuló el certificado de un
-documento firmado (envía solo el número del certificado).
+documento firmado (envía solo el número del certificado). Si se activa la hora certificada, envía al servicio elegido
+una huella de la firma, nunca el documento.
 
 ## Instalación
 
 | Caso | Cómo |
 |---|---|
-| Una PC | Descargar `RustPDF-1.9.0-x64.msi` de [Releases](https://github.com/jrsprescott/rustpdf/releases) y abrirlo (pide administrador e instala para todos los usuarios) |
-| Muchas PC, sin ventanas | `msiexec /i RustPDF-1.9.0-x64.msi /qn` |
+| Una PC | Descargar `RustPDF-1.10.0-x64.msi` de [Releases](https://github.com/jrsprescott/rustpdf/releases) y abrirlo (pide administrador e instala para todos los usuarios) |
+| Muchas PC, sin ventanas | `msiexec /i RustPDF-1.10.0-x64.msi /qn` |
 | Actualizar | Pulsar «Actualizar» en el aviso, o instalar el MSI nuevo encima; reemplaza la versión anterior |
-| Sin avisos de versiones nuevas | `msiexec /i RustPDF-1.9.0-x64.msi /qn ACTUALIZAR=0` (se recuerda en las siguientes; `ACTUALIZAR=1` los devuelve) |
-| Sin icono en el escritorio | `msiexec /i RustPDF-1.9.0-x64.msi /qn ESCRITORIO=0` (se recuerda en las siguientes; `ESCRITORIO=1` lo devuelve) |
-| Desinstalar | *Configuración → Aplicaciones*, o `msiexec /x RustPDF-1.9.0-x64.msi /qn` |
+| Sin avisos de versiones nuevas | `msiexec /i RustPDF-1.10.0-x64.msi /qn ACTUALIZAR=0` (se recuerda en las siguientes; `ACTUALIZAR=1` los devuelve) |
+| Sin icono en el escritorio | `msiexec /i RustPDF-1.10.0-x64.msi /qn ESCRITORIO=0` (se recuerda en las siguientes; `ESCRITORIO=1` lo devuelve) |
+| Desinstalar | *Configuración → Aplicaciones*, o `msiexec /x RustPDF-1.10.0-x64.msi /qn` |
 | Sin instalar | Copiar `rustpdf.exe`, `pdfium.dll` y las carpetas `ocr` e `ia` juntos (sin vista previa en el Explorador) |
 
 Al abrirse, y como mucho una vez al día, RustPDF pregunta a GitHub si hay una versión nueva y lo muestra en una franja
@@ -42,26 +43,29 @@ Cada función está en una sola pestaña, según lo que se quiere hacer. «Inici
 | Pestaña | Funciones |
 |---|---|
 | Inicio | Mano, seleccionar, abrir, guardar, imprimir y lo más usado de las demás pestañas |
-| Editar | Cambiar una línea de texto, buscar y reemplazar; agregar texto con la fuente, el tamaño y el color que elijas, imágenes sin fondo y enlaces; mover, editar con doble clic y borrar lo insertado; fijar cambios |
+| Editar | Cambiar una línea o un párrafo de texto, buscar y reemplazar; crear campos rellenables o detectarlos en un formulario impreso; agregar texto con la fuente, el tamaño y el color que elijas, imágenes sin fondo y enlaces; mover, editar con doble clic y borrar lo insertado; fijar cambios |
 | Comentar | Resaltar, subrayar, tachar, nota, llamada, lista de comentarios, lápiz, formas, borrador, medir distancias y áreas |
-| Páginas | Insertar, eliminar, extraer, girar, mover, fusionar, dividir; encabezado y pie, marca de agua, numerar, ajustar a A4, recortar márgenes, 2 o 4 por hoja |
-| Convertir | PDF a Word, Excel, PowerPoint, JPG, texto y PDF/A; Office e imágenes a PDF |
-| Firmar | Firma dibujada o con imagen y sello; firmar uno o varios documentos con certificado o DNI electrónico |
-| Proteger | Poner y quitar contraseña; censurar zonas, búsquedas o datos personales; quitar datos ocultos; revisar si trae contenido peligroso |
+| Páginas | Insertar, eliminar, extraer, girar, mover (también arrastrando las miniaturas), fusionar, dividir; encabezado y pie, marca de agua, numerar, ajustar a A4, recortar márgenes, 2 o 4 por hoja |
+| Convertir | PDF a Word, Excel, PowerPoint, JPG, texto y PDF/A; Office e imágenes a PDF; copiar una zona como imagen |
+| Firmar | Firma dibujada o con imagen y sello; firmar uno o varios documentos con certificado o DNI electrónico; hora certificada; validar firmas |
+| Proteger | Poner y quitar contraseña, impedir imprimir o copiar; censurar zonas, búsquedas o datos personales; quitar datos ocultos; revisar si trae contenido peligroso |
 | Escaneos | Escanear, limpiar (hojas en blanco, torcidas o giradas, intercalar reversos), reconocer texto (OCR), leer letra manuscrita, elegir los idiomas, separar lotes con hojas QR, vigilar una carpeta |
 | Expediente | Armar expediente con carátula, índice y folios; foliar, revisar la numeración; marcadores a mano o automáticos |
-| Herramientas | Comprimir, comparar versiones, traducir, asistente; propiedades, adjuntos, informe de accesibilidad; buscar en una carpeta, trabajo por lotes, reunir formularios en Excel, reparar; idioma, actualizaciones y registro de errores |
-| Vista | Zoom, una o dos páginas, sepia, nocturno, leer en voz alta, desplazamiento automático, presentación a pantalla completa, modo lectura |
+| Herramientas | Comprimir, comparar versiones lado a lado, traducir, asistente; propiedades, adjuntos, informe de accesibilidad; buscar en una carpeta, trabajo por lotes, reunir formularios en Excel, rellenar un documento con cada fila de un Excel, reparar; idioma, actualizaciones y registro de errores |
+| Vista | Zoom, una o dos páginas, dos ventanas, reabrir lo último, sepia, nocturno, leer en voz alta, desplazamiento automático, presentación a pantalla completa, modo lectura |
 
 - **Elementos insertados:** el panel «Elementos» reúne los textos, imágenes, firmas, sellos, dibujos y notas del
   documento. Desde él, o con doble clic en la página, se vuelven a editar, también después de guardar.
 - **Documentos con firma digital:** se comprueba la firma y se abren en solo lectura. Se pueden imprimir, convertir y
-  copiar sin alterarlos. Se avisa si se añadió contenido después de firmar y si el certificado fue revocado. La fecha
-  que se muestra es la que declara el firmante, no la de un sello de tiempo.
+  copiar sin alterarlos. Se avisa si se añadió contenido después de firmar y si el certificado fue revocado. Si la firma
+  no lleva sello de tiempo, la fecha es la que declara el firmante.
+- **Validar firmas:** crea un informe de cada firma. Es una ayuda: no es un validador oficial ni sustituye al que pida la
+  entidad.
 - **Firma digital:** usa los certificados instalados en Windows, también el del DNI electrónico si su lector y su programa
   están instalados. Windows pide el PIN; RustPDF nunca ve la clave. Crea una copia firmada (PAdES básico, SHA-256) y la
   comprueba antes de guardarla. La firma visible puede llevar un logo propio: un PNG o JPG de 64 píxeles por lado como
-  mínimo, que se ajusta a su recuadro. **No añade sello de tiempo ni datos de validación a largo plazo**: confirma
+  mínimo, que se ajusta a su recuadro. «Hora certificada» añade el sello de
+  tiempo del servicio que se elija; por defecto está apagada. **No añade datos de validación a largo plazo**: confirma
   si la entidad o el trámite exigen algo más.
 - **Varias firmas:** un documento ya firmado admite otra firma y las anteriores siguen siendo válidas; lo demás sigue en
   solo lectura. No se firma si una firma anterior no es válida o si quien lo certificó lo prohíbe. «Firmar varios» firma
@@ -81,6 +85,14 @@ Cada función está en una sola pestaña, según lo que se quiere hacer. «Inici
   en pocas letras con escritura actual y clara, y en casi una de cada tres con documentos antiguos: compárala siempre con el original.
 - **Formularios a Excel:** reúne lo escrito en muchos formularios PDF en una hoja, con una fila por archivo y una columna por
   campo. Solo lee campos rellenables; los archivos con problemas quedan anotados.
+- **Crear formularios:** con «Campo» se arrastra donde irá un texto, una casilla o una lista. «Detectar campos» los crea a
+  partir de las líneas y casillas de un formulario impreso: revísalos, porque puede equivocarse. No lee escaneos.
+- **Rellenar desde Excel:** crea un PDF por cada fila. La primera fila lleva los títulos: cada columna rellena el campo que
+  se llama igual o la marca `{Columna}` escrita en el documento. Un número pierde los ceros de la izquierda si en Excel
+  no está guardado como texto, como pasa con algunos DNI.
+- **Editar párrafo:** el texto se reparte de nuevo por los renglones. El párrafo queda con un solo tipo de letra.
+- **Comparar:** crea un PDF con la versión anterior y la nueva lado a lado, o con las marcas sobre la nueva. Compara el texto,
+  no las imágenes.
 - **Buscar y reemplazar:** cambia el texto dentro de cada línea. No cambia lo que está partido entre dos líneas ni lo que es
   imagen, y avisa de cuántos casos quedaron sin cambiar.
 - **Medir:** elige primero la escala del plano en «Comentar → Escala». El resultado depende de que el PDF conserve su tamaño real.
@@ -111,7 +123,8 @@ Cada función está en una sola pestaña, según lo que se quiere hacer. «Inici
 - **Datos ocultos:** quita autor, historial, comentarios, adjuntos y programas. No sustituye a la censura.
 - **Reparar:** guarda lo que se pueda leer en otro archivo; el dañado se conserva.
 - **Vista previa en el Explorador:** funciona cuando RustPDF es el lector predeterminado (Alt+P muestra el panel).
-- **Contraseña:** cifrado AES de 256 bits en una copia. No se puede recuperar si se olvida.
+- **Contraseña:** cifrado AES de 256 bits en una copia. No se puede recuperar si se olvida. También puede impedir imprimir o
+  copiar; los programas de PDF lo respetan, pero nada impide una foto de la pantalla. RustPDF respeta esos permisos.
 - **Recuperación:** 45 segundos después de un cambio se guarda una copia en `%LOCALAPPDATA%\RustPDF`, que se borra al guardar o
   cerrar bien. Tras un cierre inesperado, el programa ofrece recuperarla.
 - **Registro de errores:** `%LOCALAPPDATA%\RustPDF\registro.txt`, sin nombres, rutas ni contenido de documentos.
@@ -120,6 +133,18 @@ Cada función está en una sola pestaña, según lo que se quiere hacer. «Inici
 - **Accesibilidad:** todo se maneja con el teclado (F6 o Tab, Intro y Esc) y funciona con lectores de pantalla.
 - **Word, Excel y PowerPoint a PDF** usan el Microsoft Office instalado. Lo demás no necesita nada más.
 - **PDF a Word** no incluye comentarios ni sellos añadidos sobre la página.
+
+## Desde la consola
+
+`rustpdf.com`, en la carpeta del programa, hace trabajos sin abrir ventanas, por ejemplo en una tarea programada:
+
+```bat
+"C:\Program Files\RustPDF\rustpdf.com" ocr C:\escaneos --en=C:\listos
+"C:\Program Files\RustPDF\rustpdf.com" ayuda
+```
+
+Admite `unir`, `comprimir`, `ocr`, `word`, `excel`, `powerpoint`, `texto`, `imagenes`, `dividir`, `pdf` y `validar`, con
+archivos, carpetas o `*.pdf`. Devuelve 0 si todo salió bien, 1 si algo falló y 2 si la orden está mal escrita.
 
 ## Atajos
 
@@ -172,6 +197,9 @@ Para depurar sin robar el foco: `RUSTPDF_POS=x,y`, en píxeles físicos.
 | `src/seals.rs`, `threats.rs`, `i18n.rs` | Sellos, contenido peligroso, idioma de la interfaz (`recursos/idiomas.tsv`) |
 | `vista/` | Vista previa del Explorador (DLL aparte) |
 | `src/crypt.rs`, `stamps.rs`, `recovery.rs`, `log.rs` | Contraseñas, firmas guardadas, copias de recuperación, registro |
+| `src/fields.rs`, `merge.rs` | Crear y detectar campos, documentos desde Excel |
+| `src/timestamp.rs`, `trust.rs` | Sello de tiempo y confianza de los certificados |
+| `src/console.rs`, `consola/` | Órdenes de consola y su lanzador |
 | `src/access.rs` | Lectores de pantalla |
 | `src/app/`, `ribbon.rs`, `gfx.rs`, `theme.rs` | Interfaz: estado, cinta, dibujo y temas |
 | `src/main.rs` | Ventana, diálogos y teclado |

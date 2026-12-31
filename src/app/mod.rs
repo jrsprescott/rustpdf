@@ -1,6 +1,7 @@
 //! Estado de la ventana. La entrada está en `input` y el dibujo en `paint`.
 
 mod access;
+mod bar;
 mod chat;
 mod dialog;
 mod elements;
@@ -31,13 +32,15 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::batch::Task;
 use crate::convert::{Export, Finished};
+use crate::crypt::{Lock, Rights};
 use crate::dossier::Dossier;
 use crate::gfx::{self, rect, text_width};
 use crate::layout::{Anchor, Fit, Layout, PxRect};
 use crate::lots::Marker;
 use crate::orders::{self, Ask, Make, Order, TranslatedAs};
-use crate::pdfium::{AnnotInfo, Edit, LineInfo, Link, PdfError, Region, Rgb, Target, Typed};
+use crate::pdfium::{AnnotInfo, Dash, Edit, Ends, LineInfo, Link, PdfError, RawSignature, Region, Rgb, Target, Typed};
 use crate::recovery::Orphan;
+use crate::relayout::Unit;
 use crate::ribbon::{self, Button, COLORS, Cell, Cmd, Kind, Tab, Tint, Tool, WIDTHS};
 use crate::seals::Draft;
 use crate::settings::Settings;
@@ -72,7 +75,7 @@ const STATUS_H: i32 = 32;
 const SIDE_W: i32 = 190;
 const THUMB_W: i32 = 116;
 /// Alto de la ficha de cada firma.
-const CARD_H: i32 = 236;
+const CARD_H: i32 = 290;
 /// Miniaturas que se conservan en memoria.
 const MAX_THUMBS: usize = 80;
 pub const TIMER_SCROLL: usize = 1;
@@ -97,6 +100,12 @@ pub enum Action {
     Install(Installer),
     Close,
     Copy(String),
+    /// Copiar una imagen: ancho, alto y puntos.
+    CopyImage(i32, i32, Vec<u32>),
+    /// Pasar el documento a otra ventana, al lado.
+    TwoWindows,
+    /// Abrir lo que quedó abierto la última vez.
+    Reopen,
     Browse(String),
     ShowError(String),
     /// Elegir una imagen para colocarla; si es una firma, se ofrece guardarla.
@@ -112,7 +121,7 @@ pub enum Action {
     Scan {
         with_text: bool,
     },
-    Compare,
+    Compare(crate::compare::Look),
     /// Confirmar la censura.
     Redact,
     ShowLog,
@@ -133,6 +142,8 @@ pub enum Action {
     ChooseToSign,
     /// Elegir los formularios que se reúnen en una hoja de Excel.
     ChooseForms,
+    /// Elegir el Excel con que se rellena el documento.
+    ChooseBook,
     /// Firmar esos archivos o, si no hay ninguno, este documento.
     Sign(Box<Signing>, Vec<PathBuf>),
     /// Elegir el logo que acompañará a la firma, y firmar.
@@ -168,9 +179,7 @@ pub enum Action {
     /// Falta la fuente original: se pregunta si descargarla.
     MissingFont {
         version: u64,
-        page: usize,
-        chars: (usize, usize),
-        text: String,
+        edit: Box<Edit>,
         font: FontRequest,
     },
     Launch(PathBuf),
@@ -182,8 +191,6 @@ enum Side {
     Thumbs,
     Outline,
     Signatures,
-    /// Lo que se ha insertado en el documento.
-    Elements,
 }
 
 /// Zona sensible al ratón fuera de la página.
@@ -203,6 +210,19 @@ enum Item {
     Size,
     Bold,
     Italic,
+    /// Barra de lo elegido: desplegables y lo que ofrecen.
+    Drop(bar::Drop),
+    Dash(Dash),
+    Fill(Option<Rgb>),
+    Opacity(u8),
+    Ends(Ends),
+    Unit(usize),
+    Ratio(u32),
+    MoreScales,
+    /// Dar por bueno lo que se dibujó, escribió o eligió.
+    Accept,
+    /// Quitar la última esquina del área que se mide.
+    CornerBack,
     /// Editar o borrar lo elegido.
     EditPicked,
     DeletePicked,
@@ -210,8 +230,11 @@ enum Item {
     Element(usize),
     ElementEdit(usize),
     ElementDelete(usize),
+    ElementsClose,
     Side(Side),
     Recent(usize),
+    /// Abrir lo de la última vez.
+    Reopen,
     Banner,
     /// Aviso de contenido peligroso, y su botón de cerrar.
     Danger,
@@ -327,12 +350,37 @@ enum State {
 enum Drag {
     None,
     Text,
-    Pan { from: (i32, i32), scroll: (f64, f64) },
-    Stroke { page: usize, points: Vec<Point> },
-    Shape { page: usize, from: Point, to: Point },
-    Object { page: usize, target: Target, original: Rect, grip: Grip, from: Point, rect: Rect },
-    ScrollBar { offset: f64 },
+    Pan {
+        from: (i32, i32),
+        scroll: (f64, f64),
+    },
+    Stroke {
+        page: usize,
+        points: Vec<Point>,
+    },
+    Shape {
+        page: usize,
+        from: Point,
+        to: Point,
+    },
+    Object {
+        page: usize,
+        target: Target,
+        original: Rect,
+        grip: Grip,
+        from: Point,
+        rect: Rect,
+    },
+    ScrollBar {
+        offset: f64,
+    },
     Signature,
+    /// Páginas que se llevan a otro sitio en el panel, y ante cuál quedarían.
+    Pages {
+        pages: Vec<usize>,
+        from: i32,
+        before: Option<usize>,
+    },
 }
 
 /// Grupo de la cinta, ya colocado.
@@ -361,6 +409,8 @@ enum Grip {
     Body,
     /// Esquina: derecha, abajo.
     Corner(bool, bool),
+    /// Punto de una medida.
+    Point(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -407,8 +457,30 @@ enum InlineKind {
         original: Box<Typed>,
         cover: Rect,
     },
-    /// Línea existente y versión del documento a la que pertenece.
-    Line(Box<LineInfo>, u64),
+    /// Línea que ya estaba en el documento.
+    Line(Box<LineEdit>),
+}
+
+/// Línea del documento que se está cambiando.
+struct LineEdit {
+    line: LineInfo,
+    /// El párrafo entero, si es lo que se cambia.
+    paragraph: Option<Unit>,
+    /// Versión del documento a la que pertenece.
+    version: u64,
+    /// Letra con que se abrió, y la que estaba elegida para escribir.
+    look: Pen,
+    before: Pen,
+}
+
+/// Letra con que se escribe.
+#[derive(Debug, Clone, PartialEq)]
+struct Pen {
+    font: String,
+    bold: bool,
+    italic: bool,
+    size: f32,
+    color: Rgb,
 }
 
 struct Toast {
@@ -489,6 +561,8 @@ pub struct App {
     focused: Option<Item>,
     /// Se abrió con contraseña.
     has_password: bool,
+    /// Lo que permite quien protegió el documento.
+    rights: Rights,
     orphan: Option<Orphan>,
     /// Zonas marcadas para censurar, todavía sin aplicar.
     censor: Vec<(usize, Rect)>,
@@ -500,6 +574,8 @@ pub struct App {
     status: Status,
     locked: bool,
     signatures: Vec<Signature>,
+    /// Lo mismo, tal como está en el archivo.
+    raw_signatures: Vec<RawSignature>,
     /// Ya se avisó de que las copias de un documento firmado pierden la firma.
     warned_copy: bool,
     outline: Outline,
@@ -516,6 +592,15 @@ pub struct App {
     color: Rgb,
     highlight: Rgb,
     width: f32,
+    dash: Dash,
+    /// De 0 a 100.
+    opacity: u8,
+    fill: Option<Rgb>,
+    ends: Ends,
+    /// Desplegable abierto en la barra de lo elegido.
+    dropped: Option<bar::Drop>,
+    /// Herramienta con la que se dibujó lo elegido: vuelve al aceptarlo.
+    again: Option<Tool>,
     /// Letra con la que se escribe sobre la página.
     font: String,
     text_size: f32,
@@ -547,12 +632,15 @@ pub struct App {
     picked: Option<(usize, Target, Rect)>,
     /// Datos de lo elegido, si es algo insertado. Se consultan con `picked_info`.
     picked_data: Option<AnnotInfo>,
+    /// Lo elegido es un texto del propio documento.
+    is_text_picked: bool,
     /// Falta saber qué quedó elegido tras un cambio: hasta entonces su número puede ser de otro.
     is_awaiting: bool,
     /// Lo insertado en cada página, para el panel.
     elements: BTreeMap<usize, Vec<AnnotInfo>>,
     /// Ya se pidió lo insertado en todo el documento.
     lists_elements: bool,
+    elements_scroll: i32,
     stamp: Option<Stamp>,
     /// Sello que se colocará con un clic, y si va en todas las páginas.
     seal: Option<(Draft, bool)>,
@@ -607,6 +695,7 @@ impl App {
             query: String::new(),
             focused: None,
             has_password: false,
+            rights: Rights::ALL,
             orphan: None,
             censor: Vec::new(),
             is_redacting: false,
@@ -617,6 +706,7 @@ impl App {
             status: Status::default(),
             locked: false,
             signatures: Vec::new(),
+            raw_signatures: Vec::new(),
             warned_copy: false,
             outline: Vec::new(),
             pending_search: None,
@@ -628,6 +718,12 @@ impl App {
             color: COLORS[4],
             highlight: COLORS[0],
             width: WIDTHS[1],
+            dash: Dash::Solid,
+            opacity: 100,
+            fill: None,
+            ends: Ends::Arrows,
+            dropped: None,
+            again: None,
             font: letter.font,
             text_size: letter.tenths as f32 / 10.0,
             bold: letter.bold,
@@ -656,9 +752,11 @@ impl App {
             mark_anchor: 0,
             picked: None,
             picked_data: None,
+            is_text_picked: false,
             is_awaiting: false,
             elements: BTreeMap::new(),
             lists_elements: false,
+            elements_scroll: 0,
             stamp: None,
             seal: None,
             threats: Vec::new(),
@@ -811,6 +909,7 @@ impl App {
         let left = if self.has_side() { self.px(SIDE_W) } else { 0 };
         let top = self.px(TITLE_H + RIBBON_H + banner);
         let right = if self.has_chat() { w - self.px(chat::CHAT_W) } else { w };
+        let right = if self.has_elements() { right - self.px(elements::ELEMENTS_W) } else { right };
         RECT { left, top, right: right.max(left + 1), bottom: (h - self.px(STATUS_H)).max(top + 1) }
     }
 
@@ -943,6 +1042,7 @@ impl App {
         self.close_inline();
         self.path = Some(source.path.clone());
         self.has_password = source.password.is_some();
+        self.rights = Rights::ALL;
         self.orphan = source.orphan.clone();
         self.censor.clear();
         self.is_redacting = false;
@@ -955,6 +1055,7 @@ impl App {
         self.status = Status::default();
         self.locked = false;
         self.signatures.clear();
+        self.raw_signatures.clear();
         self.threats.clear();
         self.disarmed.clear();
         self.is_disarming = false;
@@ -976,6 +1077,7 @@ impl App {
         self.is_awaiting = false;
         self.elements.clear();
         self.lists_elements = false;
+        self.elements_scroll = 0;
         self.stamp = None;
         self.seal = None;
         self.modal = None;
@@ -1007,7 +1109,11 @@ impl App {
 
     /// Envía la contraseña escrita por el usuario.
     pub fn submit_password(&mut self) {
-        let password = get_text(self.controls.password);
+        self.open_with(get_text(self.controls.password));
+    }
+
+    /// Vuelve a abrir el documento con otra contraseña.
+    fn open_with(&mut self, password: String) {
         if let Some(path) = self.path.clone()
             && !password.is_empty()
         {
@@ -1135,6 +1241,7 @@ impl App {
                         Ok(false) | Err(_) => {}
                     }
                 }
+                Event::Snapshot(w, h, pixels) => actions.push(Action::CopyImage(w, h, pixels)),
                 Event::Installer(result) => {
                     self.progress = None;
                     match result {
@@ -1198,11 +1305,12 @@ impl App {
 
     fn on_event(&mut self, event: Event, actions: &mut Vec<Action>) {
         match event {
-            Event::Opened { sizes, outline, locked } => {
+            Event::Opened { sizes, outline, locked, rights } => {
                 self.worker.set_page_count(sizes.len());
                 self.layout.set_sizes(sizes);
                 self.outline = outline;
                 self.locked = locked;
+                self.rights = rights;
                 self.state = State::Ready;
                 let page =
                     self.path.as_ref().map_or(0, |p| self.settings.borrow().last_page(p)).min(self.layout.len() - 1);
@@ -1212,6 +1320,8 @@ impl App {
                 self.focus_document();
                 if self.orphan.is_some() {
                     self.tell("Documento recuperado. Guárdalo para conservar los cambios");
+                } else if let Some(why) = self.restriction() {
+                    self.tell(why);
                 }
                 if let Some(query) = self.pending_search.take() {
                     self.search_when_ready(query);
@@ -1227,7 +1337,7 @@ impl App {
                 self.state = State::Failed(e.to_string());
                 self.resize();
             }
-            Event::Signatures(found) => self.signatures = found,
+            Event::Signatures(found, raw) => (self.signatures, self.raw_signatures) = (found, raw),
             Event::Revocation(i, state) => {
                 if let Some(s) = self.signatures.get_mut(i) {
                     s.revocation = state;
@@ -1342,7 +1452,10 @@ impl App {
                 self.after_save = None;
                 actions.push(Action::ShowError(e));
             }
-            Event::Picked { page, found, info } => self.on_picked(page, found, info),
+            Event::Picked { page, found, info, is_text } => {
+                self.on_picked(page, found, info);
+                self.is_text_picked = is_text;
+            }
             Event::Elements { page, annots } => self.on_elements(page, annots),
             Event::Grabbed { page, annot, image } => {
                 let info = self.picked_info().filter(|i| i.index == annot);
@@ -1350,7 +1463,7 @@ impl App {
                     self.open_image(image, elements::Goal::Replace { page, annot, rect });
                 }
             }
-            Event::Line(line, version) if self.is_shown => self.edit_line(line, version),
+            Event::Line(line, unit, version) if self.is_shown => self.edit_line(line, unit, version),
             Event::FormFocus(false) => self.form = None,
             _ => {}
         }
@@ -1496,6 +1609,7 @@ impl App {
         self.arrange(anchor, (0.0, 0.0));
         self.place();
         self.redraw();
+        self.request_elements();
     }
 
     /// Recoloca las páginas y deja `anchor` en el punto `at` de la vista.
@@ -1675,7 +1789,6 @@ impl App {
             Side::Thumbs => self.thumb_tops().last().copied().unwrap_or(0),
             Side::Outline => self.outline.len() as i32 * self.px(28) + self.px(12),
             Side::Signatures => self.signatures.len() as i32 * self.px(CARD_H + 8) + self.px(12),
-            Side::Elements => self.elements_height(),
         }
     }
 
@@ -1683,9 +1796,6 @@ impl App {
         let a = self.side_area();
         self.side_scroll = y.clamp(0, (self.side_height() - (a.bottom - a.top)).max(0));
         self.request_thumbs();
-        if self.side == Side::Elements {
-            self.place();
-        }
         self.redraw();
     }
 
@@ -1717,11 +1827,7 @@ impl App {
 
     fn start_inline(&mut self, page: usize, at: Point, size: f32, kind: InlineKind, text: &str) {
         self.close_inline();
-        let font = if let InlineKind::Line(..) = kind {
-            gfx::font("Arial", (f64::from(size) * self.scale()).round().clamp(8.0, 400.0) as i32, 400)
-        } else {
-            self.inline_font(size)
-        };
+        let font = self.inline_font(size);
         self.inline = Some(Inline { page, at, size, kind, font });
         set_font(self.controls.input, font);
         self.put(self.controls.input, text);
@@ -1747,42 +1853,115 @@ impl App {
             }
             // SAFETY: fuente propia que el control ya no usa.
             unsafe { DeleteObject(inline.font) };
+            if let InlineKind::Line(edit) = inline.kind {
+                // La letra del documento no debe quedar elegida para lo próximo que se escriba.
+                self.set_pen(edit.before);
+            }
             self.show(self.controls.input, None);
             self.set_backdrop(None);
             self.redraw();
         }
     }
 
-    fn edit_line(&mut self, line: LineInfo, version: u64) {
+    fn edit_line(&mut self, line: LineInfo, paragraph: Option<Unit>, version: u64) {
         let (page, at, size, text) = (line.page, (line.rect.x0, line.rect.y0), line.style.size, line.text.clone());
-        self.start_inline(page, at, size, InlineKind::Line(Box::new(line), version), &text);
+        let family = crate::fonts::family_name(&line.font);
+        let look = Pen {
+            font: crate::fonts::similar(&family).unwrap_or(family),
+            bold: line.style.bold,
+            italic: line.style.italic,
+            size,
+            color: line.style.color,
+        };
+        (self.picked, self.drag) = (None, Drag::None);
+        // Si había otro texto abierto, primero repone su letra.
+        self.close_inline();
+        let before = self.pen();
+        self.set_pen(look.clone());
+        let edit = LineEdit { line, paragraph, version, look, before };
+        self.start_inline(page, at, size, InlineKind::Line(Box::new(edit)), &text);
+    }
+
+    fn pen(&self) -> Pen {
+        let (bold, italic, size, color) = (self.bold, self.italic, self.text_size, self.color);
+        Pen { font: self.font.clone(), bold, italic, size, color }
+    }
+
+    fn set_pen(&mut self, pen: Pen) {
+        (self.font, self.bold, self.italic) = (pen.font, pen.bold, pen.italic);
+        (self.text_size, self.color) = (pen.size, pen.color);
+    }
+
+    /// Lleva al documento la línea cambiada. Si su fuente no trae todas las letras y no está instalada, hay que
+    /// preguntar qué se hace.
+    fn commit_line(&mut self, edit: &LineEdit, text: String) -> Option<Action> {
+        let (line, version, now) = (&edit.line, edit.version, self.pen());
+        if text == line.text && now == edit.look {
+            return None;
+        }
+        let style = crate::pdfium::TextStyle {
+            bold: now.bold,
+            italic: now.italic,
+            size: now.size,
+            color: now.color,
+            ..line.style.clone()
+        };
+        if let Some(unit) = &edit.paragraph {
+            let is_western = text.chars().all(|c| u32::from(c) < 0x100);
+            let face = crate::fonts::face(&now.font, now.bold, now.italic, is_western);
+            if face.is_err() {
+                self.warn(&format!("No se pudo usar la fuente «{}»: se escribió con una parecida", now.font));
+            }
+            let size = self.layout.sizes().get(line.page).copied().unwrap_or((595.0, 842.0));
+            let size = (f64::from(size.0), f64::from(size.1));
+            let mut unit = unit.clone();
+            unit.style = style;
+            let new = Box::new(crate::relayout::rearranged(&unit, &text, size, face.ok().map(|f| f.data)));
+            self.worker.change(Change::EditVersion(version, Edit::Rewrite { page: line.page, new }));
+            return None;
+        }
+        let same_letter = (&now.font, now.bold, now.italic) == (&edit.look.font, edit.look.bold, edit.look.italic);
+        let replace = |font| Edit::ReplaceLine {
+            page: line.page,
+            first: line.first,
+            last: line.last,
+            text: text.clone(),
+            font,
+            style: (now != edit.look).then(|| style.clone()),
+        };
+        if !same_letter {
+            let is_western = text.chars().all(|c| u32::from(c) < 0x100);
+            match crate::fonts::face(&now.font, now.bold, now.italic, is_western) {
+                Ok(face) => self.worker.change(Change::EditVersion(version, replace(Some(face.data)))),
+                Err(e) => self.warn(&e),
+            }
+            return None;
+        }
+        let missing = text.chars().any(|c| c != ' ' && !line.known.contains(&c));
+        let family = crate::fonts::family_name(&line.font);
+        let (bold, italic) = (line.style.bold, line.style.italic);
+        let installed = missing.then(|| crate::fonts::installed(&family, bold, italic)).flatten();
+        if missing && installed.is_none() && !family.is_empty() && !crate::fonts::is_standard(&family) {
+            let font = FontRequest { family, bold, italic };
+            return Some(Action::MissingFont { version, edit: Box::new(replace(None)), font });
+        }
+        self.worker.change(Change::EditVersion(version, replace(installed)));
+        None
     }
 
     /// Pasa al documento lo que se estaba escribiendo.
     pub fn commit_inline(&mut self) -> Option<Action> {
-        let inline = self.inline.as_ref()?;
-        let text = get_text(self.controls.input).replace("\r\n", "\n");
-        let page = inline.page;
+        let text = get_text(self.controls.input).replace("\r\n", " ").replace('\n', " ");
         let mut action = None;
-        match &inline.kind {
-            InlineKind::New { .. } | InlineKind::Again { .. } => self.commit_typed(),
-            InlineKind::Line(line, version) if line.text != text => {
-                let version = *version;
-                let text = text.replace('\n', " ");
-                let missing = text.chars().any(|c| c != ' ' && !line.known.contains(&c));
-                let chars = (line.first, line.last);
-                let family = crate::fonts::family_name(&line.font);
-                let (bold, italic) = (line.style.bold, line.style.italic);
-                let installed = missing.then(|| crate::fonts::installed(&family, bold, italic)).flatten();
-                if missing && installed.is_none() && !family.is_empty() && !crate::fonts::is_standard(&family) {
-                    let font = FontRequest { family, bold, italic };
-                    action = Some(Action::MissingFont { version, page, chars, text, font });
-                } else {
-                    let edit = Edit::ReplaceLine { page, first: chars.0, last: chars.1, text, font: installed };
-                    self.worker.change(Change::EditVersion(version, edit));
-                }
+        if let Some(inline) = self.inline.take_if(|i| matches!(i.kind, InlineKind::Line(..))) {
+            if let InlineKind::Line(edit) = &inline.kind {
+                action = self.commit_line(edit, text);
             }
-            InlineKind::Line(..) => {}
+            self.inline = Some(inline);
+        } else if self.inline.is_some() {
+            self.commit_typed();
+        } else {
+            return None;
         }
         self.close_inline();
         self.focus_document();
@@ -1807,19 +1986,7 @@ impl App {
                 })
             }
             (Some(Modal::Form(f)), _) => self.form_input(f),
-            (None, Some(i)) if !matches!(i.kind, InlineKind::Line(..)) => self.inline_rect(i),
-            (None, Some(i)) => self.layout.rect(i.page).map(|p| {
-                let (area, r) = (self.area(), self.on_screen(p));
-                let left = (r.x + f64::from(i.at.0) * r.w) as i32;
-                let top = (r.y + f64::from(i.at.1) * r.h) as i32;
-                let line = (f64::from(i.size) * self.scale() * 1.25) as i32;
-                let (w, h) = match &i.kind {
-                    InlineKind::Line(l, _) => (((l.rect.x1 - l.rect.x0) as f64 * r.w) as i32 + self.px(120), line),
-                    _ => (self.px(280), line * 4),
-                };
-                let right = (left + w).min(area.right - self.px(14)).max(left + self.px(60));
-                RECT { left, top, right, bottom: (top + h).min(area.bottom) }
-            }),
+            (None, Some(i)) => self.inline_rect(i),
             _ => None,
         };
         // Fuera de la zona de páginas taparía la cinta o el panel.
@@ -1852,7 +2019,7 @@ impl App {
                 FormKind::Translate { .. } => "Traducir",
                 FormKind::Handwriting { .. } => "Leer",
                 FormKind::SignDigital { .. } => "Firmar",
-                FormKind::AutoBookmarks => "Crear",
+                FormKind::AutoBookmarks | FormKind::Field { .. } | FormKind::Merge { .. } => "Crear",
                 FormKind::Numbering(_) => "Ir a la página",
                 FormKind::Functions(_) => "Usar",
                 FormKind::Found(_) => "Abrir",
@@ -1860,6 +2027,7 @@ impl App {
                 FormKind::Image(ref task) if matches!(task.goal, elements::Goal::Insert { .. }) => "Colocar",
                 FormKind::Updates(Some(_)) => "Actualizar",
                 FormKind::Updates(None) => "Buscar ahora",
+                FormKind::About => "Ver el proyecto",
                 FormKind::Threats { can_remove: true, .. } => "Quitarlo",
                 FormKind::Threats { .. } => "Entendido",
                 _ => "Aceptar",
@@ -1879,6 +2047,7 @@ impl App {
                 | FormKind::Comments(_)
                 | FormKind::Numbering(_)
                 | FormKind::Questions
+                | FormKind::About
                 | FormKind::Updates(None) => Some("Cerrar"),
                 _ => Some("Cancelar"),
             },
@@ -2023,6 +2192,7 @@ impl App {
 
     fn set_tool(&mut self, tool: Tool) {
         self.tool = tool;
+        (self.again, self.dropped) = (None, None);
         self.outline_drawn = None;
         if tool != Tool::Place {
             self.stamp = None;
@@ -2071,11 +2241,12 @@ impl App {
                 hots.push(Hot { rect: close, item: Item::DangerClose });
             }
             if self.has_side() {
-                // En un documento firmado no se inserta nada: su sitio lo ocupan las firmas.
-                let last = if self.locked { (Side::Signatures, "Firmas") } else { (Side::Elements, "Elementos") };
-                let tabs = [(Side::Thumbs, "Páginas"), (Side::Outline, "Índice"), last];
+                let mut tabs = vec![(Side::Thumbs, "Páginas"), (Side::Outline, "Índice")];
+                if self.locked {
+                    tabs.push((Side::Signatures, "Firmas"));
+                }
                 // Cada pestaña recibe sitio según lo largo de su nombre.
-                let widths = tabs.map(|t| text_width(self.fonts.note, t.1) + self.px(10));
+                let widths: Vec<i32> = tabs.iter().map(|t| text_width(self.fonts.note, t.1) + self.px(10)).collect();
                 let (all, room) = (widths.iter().sum::<i32>().max(1), self.px(SIDE_W - 16));
                 let (mut x, top) = (self.px(8), self.area().top + self.px(6));
                 for ((side, _), width) in tabs.into_iter().zip(widths) {
@@ -2083,9 +2254,9 @@ impl App {
                     hots.push(Hot { rect: rect(x, top, width, self.px(28)), item: Item::Side(side) });
                     x += width;
                 }
-                if self.side == Side::Elements {
-                    self.place_elements(&mut hots);
-                }
+            }
+            if self.has_elements() {
+                self.place_elements(&mut hots);
             }
         }
         if matches!(self.state, State::Empty | State::Failed(_)) {
@@ -2148,9 +2319,9 @@ impl App {
         let tabs = |pad: i32| ribbon::TABS.map(|(_, label)| gfx::text_width(self.fonts.bold, label) + self.px(pad));
         // Sitio que piden el buscador más corto y los botones de la derecha.
         let widths = tabs(24);
-        let is_narrow = w - x - widths.iter().sum::<i32>() < self.px(364);
+        let is_narrow = w - x - widths.iter().sum::<i32>() < self.px(398);
         let widths = if is_narrow { tabs(12) } else { widths };
-        let room = w - x - self.px(if self.is_ready() { 286 } else { 94 });
+        let room = w - x - self.px(if self.is_ready() { 320 } else { 128 });
         // Las que no caben enteras pasan a un menú; la abierta siempre se ve.
         let mut shown: Vec<(Tab, i32)> = ribbon::TABS.iter().zip(widths).map(|(t, width)| (t.0, width)).collect();
         let more = self.px(30);
@@ -2165,8 +2336,10 @@ impl App {
         }
         let mut right = w - self.px(8) - size;
         hots.push(Hot { rect: rect(right, top, size, size), item: Item::Small(&ribbon::THEME) });
-        right -= size + self.px(2);
-        hots.push(Hot { rect: rect(right, top, size, size), item: Item::Small(&ribbon::FUNCTIONS) });
+        for b in [&ribbon::ABOUT, &ribbon::FUNCTIONS] {
+            right -= size + self.px(2);
+            hots.push(Hot { rect: rect(right, top, size, size), item: Item::Small(b) });
+        }
         if !is_narrow {
             right -= size + self.px(2);
             hots.push(Hot { rect: rect(right, top, size, size), item: Item::Small(&ribbon::LANGUAGE) });
@@ -2334,6 +2507,11 @@ impl App {
             hots.push(Hot { rect: r, item: Item::Card(b) });
         }
         y += self.px(92 + 48);
+        if !self.settings.borrow().session.is_empty() {
+            let width = gfx::text_width(self.fonts.text, "Reabrir lo último") + self.px(48);
+            let r = rect(hero.right - width, y - self.px(38), width, self.px(30));
+            hots.push(Hot { rect: r, item: Item::Reopen });
+        }
         let recent = self.settings.borrow().recent.len();
         for i in 0..recent {
             let r = rect(hero.left, y, width, self.px(44));
@@ -2405,13 +2583,6 @@ impl App {
         let top = f64::from(track.top) + (length - thumb) * self.scroll.1 / (content - view);
         Some((track, RECT { top: top as i32, bottom: (top + thumb) as i32, ..track }))
     }
-}
-
-/// Línea con una punta en cada extremo, como las cotas de un plano.
-fn dimension(from: Point, to: Point, aspect: f32) -> Vec<Vec<Point>> {
-    let mut all = arrow(from, to, aspect);
-    all.extend(arrow(to, from, aspect).into_iter().skip(1));
-    all
 }
 
 /// Marca con la punta en `to`. Los puntos van en 0..1 de la página, cuya proporción es `aspect`.

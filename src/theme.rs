@@ -59,6 +59,44 @@ pub const DARK: Theme = Theme {
     error: 0xF7_768E,
 };
 
+/// Color propio de cada familia de herramientas y de elementos: ayuda a encontrarlos de un vistazo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hue {
+    Blue,
+    Indigo,
+    Violet,
+    Green,
+    Teal,
+    Amber,
+    Rose,
+    Red,
+    Cyan,
+    Slate,
+}
+
+impl Theme {
+    pub fn hue(&self, hue: Hue) -> Color {
+        let (light, dark) = match hue {
+            Hue::Blue => (0x25_63EB, 0x7A_A2F7),
+            Hue::Indigo => (0x4F_46E5, 0x99_9EFF),
+            Hue::Violet => (0x7C_3AED, 0xBB_9AF7),
+            Hue::Green => (0x15_803D, 0x86_D67A),
+            Hue::Teal => (0x0F_766E, 0x4F_D6BE),
+            Hue::Amber => (0xB4_5309, 0xF0_B860),
+            Hue::Rose => (0xDB_2777, 0xF7_8FB9),
+            Hue::Red => (0xD0_2020, 0xF7_768E),
+            Hue::Cyan => (0x03_69A1, 0x7D_CFFF),
+            Hue::Slate => (0x47_5569, 0xA9_B4C8),
+        };
+        if self.is_dark { dark } else { light }
+    }
+
+    /// Fondo suave de una ficha de ese color sobre las barras.
+    pub fn soft(&self, hue: Hue) -> Color {
+        mix(self.surface, self.hue(hue), if self.is_dark { 44 } else { 28 })
+    }
+}
+
 /// Mezcla `t` partes de 255 de `b` sobre `a`.
 pub fn mix(a: Color, b: Color, t: u32) -> Color {
     let channel = |shift: u32| {
@@ -102,6 +140,17 @@ mod tests {
                 for back in [t.surface, t.raised, t.popover] {
                     assert!(contrast(color, back) >= 4.5, "{name} {back:06X}: {:.2}", contrast(color, back));
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn icons_stand_out_on_their_tile() {
+        use Hue::*;
+        for t in [LIGHT, DARK] {
+            for hue in [Blue, Indigo, Violet, Green, Teal, Amber, Rose, Red, Cyan, Slate] {
+                assert!(contrast(t.hue(hue), t.soft(hue)) >= 3.5, "{hue:?} {}", t.is_dark);
+                assert!(contrast(t.on_accent, t.hue(hue)) >= 4.5, "{hue:?} {}", t.is_dark);
             }
         }
     }

@@ -24,6 +24,7 @@ use crate::i18n::tr;
 use crate::objects::{self, dict_entry, entry, follow};
 use crate::pdfium::RawSignature;
 use crate::signature::{self, Integrity};
+use crate::timestamp::{self, Service};
 use crate::{log, wide};
 
 /// Certificado abierto. Windows cuenta sus usos, así que se puede compartir entre hilos.
@@ -71,13 +72,25 @@ impl Certificate {
         Self(unsafe { CertDuplicateCertificateContext(cert) })
     }
 
+    /// Se queda con un certificado que Windows entrega ya abierto.
+    ///
+    /// # Safety
+    /// `cert` debe ser nulo o un certificado abierto que nadie más libere.
+    pub unsafe fn own(cert: *const CERT_CONTEXT) -> Option<Self> {
+        (!cert.is_null()).then_some(Self(cert))
+    }
+
+    pub fn as_ptr(&self) -> *const CERT_CONTEXT {
+        self.0
+    }
+
     /// Nombre de la persona o entidad.
     pub fn name(&self) -> String {
         // SAFETY: certificado vivo.
         unsafe { signature::name(self.0, 0) }
     }
 
-    fn encoded(&self) -> &[u8] {
+    pub fn encoded(&self) -> &[u8] {
         // SAFETY: Windows mantiene el certificado codificado mientras el contexto vive.
         unsafe { std::slice::from_raw_parts((*self.0).pbCertEncoded, (*self.0).cbCertEncoded as usize) }
     }
@@ -204,10 +217,12 @@ pub struct Signing {
     pub emblem: Option<Emblem>,
     /// Ventana sobre la que Windows pide el PIN.
     pub owner: isize,
+    /// Servicio que certifica la hora, si se usa uno.
+    pub clock: Option<Service>,
 }
 
-/// Bytes reservados para la firma: caben el certificado, sus emisores y claves de 4096 bits.
-const ROOM: usize = 24 << 10;
+/// Bytes reservados para la firma: caben el certificado, sus emisores, claves de 4096 bits y el sello de tiempo.
+const ROOM: usize = 32 << 10;
 /// Hueco cuadrado para el logo, a la izquierda del texto.
 const EMBLEM: f64 = 56.0;
 /// Tamaño de la firma visible sin logo, en puntos.
@@ -328,7 +343,11 @@ pub fn sign(data: &[u8], how: &Signing) -> Result<Vec<u8>, SignError> {
     }
     let added = if is_signed { data.len() } else { 0 };
     let (start, end) = seal_range(&mut file, added)?;
-    let message = message(how, &[&file[..start], &file[end..]])?;
+    let mut message = message(how, &[&file[..start], &file[end..]])?;
+    if let Some(service) = &how.clock {
+        let failed = |e: String| format!("{} {}", tr(&e), tr("No se creó ningún archivo."));
+        message = timestamp::add(&message, service).map_err(failed)?;
+    }
     if message.len() > ROOM {
         return Err("El certificado es demasiado grande para guardarlo en el PDF.".into());
     }
@@ -697,6 +716,7 @@ mod tests {
                 mark: Some((Sheet::At(page), corner)),
                 emblem: (page == 1).then(|| Emblem::plain(80, 64, [220, 0, 0, 255])),
                 owner: 0,
+                clock: None,
             };
             let file = sign(&data, &how).expect("firma");
             let doc = library.open_bytes(file.clone(), None).expect("se abre");
@@ -730,9 +750,36 @@ mod tests {
             mark: None,
             emblem: None,
             owner: 0,
+            clock: None,
         };
         let file = sign(&data, &hidden).expect("firma sin marca");
         assert_eq!(signature::embedded(&file).len(), 1);
+    }
+
+    #[test]
+    #[ignore = "usa Internet"]
+    fn certifies_the_time() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/basico.pdf");
+        let data = std::fs::read(path).expect("se lee");
+        let service = Service { url: timestamp::FREE.into(), user: String::new(), password: String::new() };
+        let how = Signing {
+            certificate: certificate(),
+            reason: String::new(),
+            place: String::new(),
+            mark: None,
+            emblem: None,
+            owner: 0,
+            clock: Some(service),
+        };
+        let file = sign(&data, &how).expect("firma y sella");
+        let seen = verify(&signature::embedded(&file)[0], &file);
+        println!("{seen:?}");
+        let clock = seen.clock.expect("lleva sello");
+        assert!(seen.integrity == Integrity::Intact && clock.is_trusted && clock.by.contains("DigiCert"));
+        assert_eq!(seen.date[..10], crate::seals::now()[..10]);
+        // Un servicio que no existe no deja un archivo a medias.
+        let broken = Service { url: "https://sello.invalid/x".into(), user: String::new(), password: String::new() };
+        assert!(sign(&data, &Signing { clock: Some(broken), ..how }).is_err());
     }
 
     #[test]
@@ -752,6 +799,7 @@ mod tests {
                 mark: Some((sheet, Corner::BottomRight)),
                 emblem: None,
                 owner: 0,
+                clock: None,
             };
             let first = sign(&data, &how("Primera", Sheet::Last)).expect("firma");
             let second = sign(&first, &how("Segunda", Sheet::Last)).expect("vuelve a firmar");

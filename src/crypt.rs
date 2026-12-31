@@ -16,6 +16,61 @@ pub const MAX_PASSWORD: usize = 127;
 
 type Bytes<const N: usize> = [u8; N];
 
+/// Lo que se permite a quien abre un documento sin la contraseña de permisos, en los bits de la entrada `/P`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rights(i32);
+
+impl Rights {
+    pub const ALL: Self = Self(-4);
+    /// Imprimir, en borrador y con toda la calidad.
+    const PRINT: i32 = 1 << 2 | 1 << 11;
+    const COPY: i32 = 1 << 4;
+    /// Bits que la norma reserva y no dicen nada.
+    const RESERVED: i32 = 0b11;
+
+    pub fn new(print: bool, copy: bool) -> Self {
+        let mut bits = Self::ALL.0;
+        if !print {
+            bits &= !Self::PRINT;
+        }
+        if !copy {
+            bits &= !Self::COPY;
+        }
+        Self(bits)
+    }
+
+    /// Los de un documento, tal como los informa PDFium.
+    pub fn from_bits(bits: u32) -> Self {
+        Self(bits.cast_signed() & !Self::RESERVED)
+    }
+
+    pub fn can_print(self) -> bool {
+        self.0 & (1 << 2) != 0
+    }
+
+    pub fn can_copy(self) -> bool {
+        self.0 & Self::COPY != 0
+    }
+}
+
+/// Protección de un documento.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lock {
+    /// Contraseña para abrirlo. Vacía si se abre sin preguntar.
+    pub open: String,
+    /// Contraseña que levanta las restricciones.
+    pub owner: String,
+    pub rights: Rights,
+}
+
+impl Lock {
+    /// Una sola contraseña, sin restricciones.
+    #[cfg(test)]
+    pub fn simple(password: &str) -> Self {
+        Self { open: password.to_owned(), owner: password.to_owned(), rights: Rights::ALL }
+    }
+}
+
 fn broken() -> String {
     "La estructura del documento no permite ponerle contraseña.".to_owned()
 }
@@ -24,7 +79,7 @@ fn check(status: i32) -> Result<(), String> {
     if status >= 0 { Ok(()) } else { Err(format!("Falló el cifrado de Windows (0x{status:08X}).")) }
 }
 
-fn random<const N: usize>() -> Result<Bytes<N>, String> {
+pub fn random<const N: usize>() -> Result<Bytes<N>, String> {
     let mut out = [0; N];
     // SAFETY: búfer local con su tamaño real.
     check(unsafe { BCryptGenRandom(ptr::null_mut(), out.as_mut_ptr(), N as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG) })?;
@@ -65,6 +120,11 @@ pub fn is_signed(data: &[u8], signature: &Bytes<64>, key: &Bytes<64>) -> bool {
     let key = Key(handle);
     // SAFETY: clave recién creada y búferes con su tamaño real; solo se leen.
     unsafe { BCryptVerifySignature(key.0, ptr::null(), hash.as_ptr(), 32, signature.as_ptr(), 64, 0) == 0 }
+}
+
+/// Huella SHA-256 de unos datos.
+pub fn sha256(data: &[u8]) -> Result<Bytes<32>, String> {
+    digest(BCRYPT_SHA256_ALG_HANDLE, 32, data)?.try_into().map_err(|_| broken())
 }
 
 /// Texto al azar en hexadecimal, de 64 cifras.
@@ -190,10 +250,10 @@ fn hex(data: &[u8]) -> String {
 }
 
 /// Clave del archivo y diccionario `/Encrypt` correspondiente.
-fn lock(password: &[u8]) -> Result<(Key, String), String> {
+fn lock(how: &Lock) -> Result<(Key, String), String> {
     let secret = random::<32>()?;
     // Comprobación y clave envuelta, para el usuario y para el propietario.
-    let entry = |user: &[u8]| -> Result<(Vec<u8>, Vec<u8>), String> {
+    let entry = |password: &[u8], user: &[u8]| -> Result<(Vec<u8>, Vec<u8>), String> {
         let (check_salt, key_salt) = (random::<8>()?, random::<8>()?);
         let mut value = stretch(password, &check_salt, user)?;
         value.extend(check_salt);
@@ -201,17 +261,16 @@ fn lock(password: &[u8]) -> Result<(Key, String), String> {
         let wrap = Key::new(BCRYPT_AES_CBC_ALG_HANDLE, &stretch(password, &key_salt, user)?)?;
         Ok((value, wrap.encrypt(Some([0; BLOCK]), &secret)?))
     };
-    let (u, ue) = entry(&[])?;
-    let (o, oe) = entry(&u)?;
-    // Todos los permisos: quien conoce la contraseña puede hacer cualquier cosa.
-    const PERMISSIONS: i32 = -4;
+    let (u, ue) = entry(how.open.as_bytes(), &[])?;
+    let (o, oe) = entry(how.owner.as_bytes(), &u)?;
+    let permissions = how.rights.0;
     let mut perms = [0xFF; BLOCK];
-    perms[..4].copy_from_slice(&PERMISSIONS.to_le_bytes());
+    perms[..4].copy_from_slice(&permissions.to_le_bytes());
     perms[8..12].copy_from_slice(b"Tadb");
     perms[12..].copy_from_slice(&random::<4>()?);
     let perms = Key::new(BCRYPT_AES_ECB_ALG_HANDLE, &secret)?.encrypt(None, &perms)?;
     let dictionary = format!(
-        "<</Filter/Standard/V 5/R 6/Length 256/P {PERMISSIONS}/U<{}>/UE<{}>/O<{}>/OE<{}>/Perms<{}>\
+        "<</Filter/Standard/V 5/R 6/Length 256/P {permissions}/U<{}>/UE<{}>/O<{}>/OE<{}>/Perms<{}>\
          /CF<</StdCF<</CFM/AESV3/AuthEvent/DocOpen/Length 32>>>>/StmF/StdCF/StrF/StdCF>>",
         hex(&u),
         hex(&ue),
@@ -420,11 +479,11 @@ impl<'pdf> Reader<'pdf> {
 
 /// Protege un PDF sin cifrar recién escrito por PDFium. Quien llama debe comprobar que el
 /// resultado se abre antes de usarlo.
-pub fn protect(pdf: &[u8], password: &str) -> Result<Vec<u8>, String> {
-    if password.is_empty() || password.len() > MAX_PASSWORD {
+pub fn protect(pdf: &[u8], how: &Lock) -> Result<Vec<u8>, String> {
+    if how.owner.is_empty() || how.owner.len().max(how.open.len()) > MAX_PASSWORD {
         return Err("La contraseña debe tener entre 1 y 127 caracteres.".into());
     }
-    let (key, dictionary) = lock(password.as_bytes())?;
+    let (key, dictionary) = lock(how)?;
     let mut reader = Reader { data: pdf, at: 0 };
     let mut out = b"%PDF-2.0\n%\xE2\xE3\xCF\xD3\n".to_vec();
     let mut offsets: Vec<(usize, usize, usize)> = Vec::new();
@@ -540,7 +599,7 @@ mod tests {
         let doc = library.open(&fixture, None).expect("el PDF es válido");
         let plain = doc.to_bytes().expect("se guarda");
         let password = "clave ñ-2026 €";
-        let locked = protect(&plain, password).expect("se protege");
+        let locked = protect(&plain, &Lock::simple(password)).expect("se protege");
         for wrong in [None, Some(""), Some("otra")] {
             assert_eq!(library.open_bytes(locked.clone(), wrong).err(), Some(PdfError::Password), "{wrong:?}");
         }
@@ -556,6 +615,26 @@ mod tests {
         assert!(library.open_bytes(again, Some(password)).is_ok());
         let free = open.to_bytes_unlocked().expect("se guarda");
         assert_eq!(library.open_bytes(free, None).expect("sin clave").page_count(), 3);
-        assert!(protect(&plain, "").is_err() && protect(b"%PDF-1.7\nbasura", "x").is_err());
+        assert!(protect(&plain, &Lock::simple("")).is_err());
+        assert!(protect(b"%PDF-1.7\nbasura", &Lock::simple("x")).is_err());
+    }
+
+    #[test]
+    fn restrictions_need_the_other_password() {
+        let _guard = TEST_LOCK.lock();
+        let library = Library::load(&test_dll()).expect("pdfium.dll está en vendor");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/basico.pdf");
+        let plain = library.open(&fixture, None).and_then(|d| d.to_bytes()).expect("se lee");
+        for (print, copy, open) in [(false, true, ""), (true, false, "abre"), (false, false, "")] {
+            let rights = Rights::new(print, copy);
+            let how = Lock { open: open.into(), owner: "dueño".into(), rights };
+            let file = protect(&plain, &how).expect("se protege");
+            let reader = library.open_bytes(file.clone(), Some(open)).expect("se abre");
+            assert_eq!((reader.rights().can_print(), reader.rights().can_copy()), (print, copy));
+            let owner = library.open_bytes(file, Some("dueño")).expect("se abre");
+            assert_eq!(owner.rights(), Rights::ALL);
+            assert_eq!(owner.reader_rights(), rights, "se sabe lo que verán los demás");
+        }
+        assert_eq!(library.open_bytes(plain, None).expect("se abre").rights(), Rights::ALL);
     }
 }

@@ -12,14 +12,17 @@ export RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$casa\\.carg
 exe=$(cargo build --release --locked --workspace --message-format=json-render-diagnostics | python -c '
 import json, sys
 m = [json.loads(l) for l in sys.stdin]
-print([x["executable"] for x in m if x.get("executable")][-1])
+exes = [x["executable"] for x in m if x.get("executable")]
+print(next(e for e in exes if e.endswith("rustpdf.exe")))
+print(next(e for e in exes if e.endswith("rustpdf-consola.exe")))
 print([f for x in m for f in x.get("filenames", []) if f.endswith("rustpdf_vista.dll")][-1])')
-{ read -r exe; read -r vista; } <<< "${exe//$'\r'/}"
+{ read -r exe; read -r consola; read -r vista; } <<< "${exe//$'\r'/}"
 mkdir -p dist/ocr dist/ia
 cp "$exe" "$vista" vendor/pdfium/pdfium.dll dist/
+cp "$consola" dist/rustpdf.com
 cp vendor/ocr/{tesseract.exe,spa.traineddata,eng.traineddata} dist/ocr/
 cp vendor/ia/*.{exe,dll} dist/ia/
-if grep -aqF "$casa" dist/*.{exe,dll} dist/ocr/*.exe dist/ia/*; then echo "Hay rutas personales en la entrega"; exit 1; fi
+if grep -aqF "$casa" dist/*.{com,exe,dll} dist/ocr/*.exe dist/ia/*; then echo "Hay rutas personales en la entrega"; exit 1; fi
 # Nada de lo que se entrega puede depender de algo que falte en una PC recién instalada.
 PYTHONUTF8=1 python instalador/dependencias.py dist
 python instalador/licencias.py dist/licencias.txt

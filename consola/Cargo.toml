@@ -1,0 +1,7 @@
+[package]
+name = "rustpdf-consola"
+version = "1.10.0"
+edition = "2024"
+description = "Órdenes de RustPDF para la consola"
+license = "MIT"
+publish = false

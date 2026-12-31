@@ -49,6 +49,19 @@ pub fn family_name(font: &str) -> String {
     out.trim().to_owned()
 }
 
+/// Fuente instalada que corresponde a una familia del documento, con su nombre en Windows.
+pub fn similar(family: &str) -> Option<String> {
+    let wanted = family.to_lowercase();
+    let name = match wanted.as_str() {
+        "" => "arial",
+        w if w.starts_with("helvetica") => "arial",
+        w if w.starts_with("times") => "times new roman",
+        w if w.starts_with("courier") => "courier new",
+        w => w,
+    };
+    families().iter().find(|f| f.to_lowercase() == name).cloned()
+}
+
 /// Fuentes básicas de PDF: Windows trae equivalentes con las mismas medidas.
 pub fn is_standard(family: &str) -> bool {
     ["helvetica", "times", "courier", "arial"].iter().any(|s| family.to_lowercase().starts_with(s))

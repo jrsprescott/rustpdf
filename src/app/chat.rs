@@ -62,7 +62,7 @@ impl App {
 
     fn chat_parts(&self) -> Parts {
         let (area, w) = (self.area(), self.client().0);
-        let all = RECT { left: area.right, right: w, ..area };
+        let all = RECT { left: w - self.px(CHAT_W), right: w, ..area };
         let foot = RECT { top: all.bottom - self.px(FOOT), ..all };
         let foot = if self.chat.has_model { foot } else { RECT { top: all.bottom, ..all } };
         Parts { all, foot, list: RECT { top: all.top + self.px(HEAD), bottom: foot.top, ..all } }

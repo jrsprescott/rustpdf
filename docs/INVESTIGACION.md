@@ -38,16 +38,9 @@ Una prueba impide que una función aparezca en dos pestañas o con dos nombres.
 
 ## Ideas pendientes
 
-Lo que ofrecen otros programas y RustPDF todavía no, por orden de utilidad para una oficina pública:
+La versión 1.10.0 incorporó el resto de la lista anterior. Queda:
 
-1. **Sello de tiempo en la firma digital (PAdES-T) y datos de validación.** Hoy la firma es de nivel B.
-2. **Ordenar páginas arrastrando las miniaturas.** Ahora se usan «Subir» y «Bajar» (Foxit, pdfarranger, Paperbat).
-3. **Crear formularios rellenables** y detectar los campos de uno plano. Ahora solo se rellenan (Foxit, PDF-XChange, KillerPDF).
-4. **Editar por párrafos**, no solo por líneas (KillerPDF).
-5. **Combinar una plantilla con una hoja de Excel** para generar muchos documentos (KillerPDF).
-6. **Comparar dos versiones lado a lado**; hoy se marcan los cambios sobre una (KillerPDF, Open PDF Studio).
-7. **Firmar el código del instalador**, para que Windows no muestre «Editor desconocido».
-8. **Permisos en la contraseña**: impedir imprimir o copiar (Paperbat, Foxit).
-9. **Copiar una zona de la página como imagen.**
-10. **Reabrir los documentos de la última sesión** y dividir la ventana en dos (KillerPDF).
-11. **Uso desde la línea de órdenes** para tareas programadas (KillerPDF, Paperbat).
+1. **Firmar el código del instalador**, para que Windows no muestre «Editor desconocido». Hace falta un certificado de firma
+   de código: comprado, o el gratuito que SignPath Foundation da a proyectos libres si acepta la solicitud, que debe
+   hacer el responsable del proyecto.
+2. **Datos de validación a largo plazo en la firma** (PAdES-LT).

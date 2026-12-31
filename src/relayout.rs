@@ -10,19 +10,19 @@ use crate::text::Rect;
 use crate::translate::Translator;
 use crate::{fonts, sfnt};
 
-/// Texto que se traduce y se coloca junto, normalmente un párrafo o una celda.
-#[derive(Debug, Clone)]
-struct Unit {
-    rect: Rect,
+/// Texto que se coloca junto, normalmente un párrafo o una celda.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unit {
+    pub rect: Rect,
     /// Hasta dónde llega la última línea reunida.
     last_right: f32,
     lines: usize,
     /// Altura de un renglón.
     line: f32,
-    text: String,
-    style: TextStyle,
+    pub text: String,
+    pub style: TextStyle,
     /// Hasta dónde puede crecer sin tapar a sus vecinos.
-    room: Rect,
+    pub room: Rect,
     /// Está centrado en su espacio.
     is_centered: bool,
 }
@@ -96,6 +96,8 @@ fn is_turned(span: &TextSpan, size: (f64, f64)) -> bool {
 fn units(mut spans: Vec<TextSpan>, size: (f64, f64), is_scan: bool) -> Vec<Unit> {
     // Un sello girado en el margen abarca varios renglones y los juntaría.
     spans.retain(|s| !is_turned(s, size));
+    // Muchos programas escriben espacios que no se parten: aquí separan palabras como los demás.
+    spans.iter_mut().filter(|s| s.text.contains('\u{A0}')).for_each(|s| s.text = s.text.replace('\u{A0}', " "));
     level_marks(&mut spans);
     /// Parte del tamaño de una letra que ocupan sus trazos, de lo más alto a lo más bajo.
     const INK: f64 = 1.1;
@@ -199,10 +201,11 @@ fn give_room(units: &mut [Unit]) {
 
 /// Anchos de las letras de cada estilo, en milésimas. Windows trae las fuentes con las medidas de las que usa un PDF.
 #[derive(Default)]
-struct Widths(HashMap<(u8, bool, bool), Vec<i64>>);
+pub struct Widths(HashMap<(u8, bool, bool), Vec<i64>>);
 
 impl Widths {
-    fn measure(&mut self, style: &TextStyle, text: &str) -> f64 {
+    /// Ancho de un texto, en puntos.
+    pub fn measure(&mut self, style: &TextStyle, text: &str) -> f64 {
         /// Ancho corriente, por si falta la fuente.
         const USUAL: i64 = 556;
         let key = (style.family as u8, style.bold, style.italic);
@@ -219,7 +222,7 @@ impl Widths {
 }
 
 /// Parte un texto en renglones que no pasan de `width` puntos.
-fn wrapped(text: &str, width: f64, style: &TextStyle, widths: &mut Widths) -> Vec<String> {
+pub fn wrapped(text: &str, width: f64, style: &TextStyle, widths: &mut Widths) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for word in text.split_whitespace() {
         if let Some(line) = lines.last_mut() {
@@ -264,10 +267,34 @@ fn fitted(unit: &Unit, text: &str, page: (f64, f64), widths: &mut Widths) -> Wri
                 unit.room.x0 + (slack / page.0) as f32
             };
             let lines = lines.into_iter().map(|l| (start(&l, widths), l)).collect();
-            return Written { area: unit.rect, lines, leading: (leading * scale) as f32, style };
+            return Written { area: unit.rect, lines, leading: (leading * scale) as f32, style, face: None };
         }
         style.size *= STEP;
     }
+}
+
+/// Párrafo de una página que contiene ese punto.
+///
+/// # Errors
+///
+/// Si la página no se puede leer, es un escaneo o ahí no hay ningún párrafo.
+pub fn paragraph_at(doc: &Document, page: usize, (x, y): (f32, f32)) -> Result<Unit, String> {
+    let error = |e: PdfError| e.to_string();
+    if doc.has_hidden_text(page).map_err(error)? {
+        return Err("Esta página es un escaneo: su texto es una imagen y no se puede cambiar.".into());
+    }
+    let size = doc.page_size(page).ok_or("La página no existe.")?;
+    let found = units(doc.spans(page).map_err(error)?, size, false).into_iter().find(|u| u.rect.contains(x, y));
+    found.ok_or_else(|| "Aquí no hay un párrafo que se pueda cambiar. Prueba con «Editar texto».".into())
+}
+
+/// Reparte un texto nuevo en el sitio de un párrafo. Si no cabe, lo reduce un poco.
+pub fn rearranged(unit: &Unit, text: &str, page: (f64, f64), face: Option<Vec<u8>>) -> Written {
+    let mut widths = Widths::default();
+    if let Some(known) = face.as_deref().and_then(sfnt::western) {
+        widths.0.insert((unit.style.family as u8, unit.style.bold, unit.style.italic), known.widths);
+    }
+    Written { face, ..fitted(unit, text, page, &mut widths) }
 }
 
 /// Hay algo que traducir: un número o un código se dejan intactos.
@@ -400,12 +427,42 @@ mod tests {
     }
 
     #[test]
+    fn a_paragraph_is_rewritten_in_its_place() {
+        use crate::pdfium::{Edit, TEST_LOCK, test_dll};
+        let _guard = TEST_LOCK.lock();
+        let library = Library::load(&test_dll()).expect("pdfium.dll está en vendor");
+        let doc = library.create().expect("se crea");
+        doc.new_page(0, PAGE).expect("se crea");
+        let lines = [
+            "El presente informe resume las actividades realizadas durante el año por la",
+            "oficina de estadística y las recomendaciones que se hicieron a cada una de",
+            "las áreas.",
+        ];
+        for (n, line) in lines.iter().chain([&"Otro párrafo que no cambia."]).enumerate() {
+            let y = 0.1 + n as f32 * 0.016 + if n > 2 { 0.1 } else { 0.0 };
+            doc.print_line(0, (0.1, y), 11.0, line).expect("se escribe");
+        }
+        let doc = library.open_bytes(doc.to_bytes().expect("se guarda"), None).expect("se abre");
+        let found = paragraph_at(&doc, 0, (0.3, 0.11)).expect("hay un párrafo");
+        assert_eq!(found.text, lines.join(" "));
+        let text =
+            found.text.replace("cada una de las áreas", "todas las áreas del hospital y de sus centros de salud");
+        let new = Box::new(rearranged(&found, &text, PAGE, None));
+        assert_eq!(new.lines.len(), 3, "{new:?}");
+        doc.apply(&Edit::Rewrite { page: 0, new }).expect("se cambia");
+        let doc = library.open_bytes(doc.to_bytes().expect("se guarda"), None).expect("se abre");
+        assert_eq!(paragraph_at(&doc, 0, (0.3, 0.11)).expect("sigue ahí").text, text);
+        assert!(!doc.text(0).expect("texto").find("Otro párrafo que no cambia.").is_empty());
+        assert!(paragraph_at(&doc, 0, (0.5, 0.8)).is_err());
+    }
+
+    #[test]
     fn paragraphs_join_and_cells_do_not() {
         let found = units(
             vec![
                 span("Un título", 0.4, 0.05, 0.6),
-                span("El hospital aprobó el informe de este año y lo en-", 0.1, 0.10, 0.9),
-                span("vió a la oficina.", 0.1, 0.115, 0.4),
+                span("El\u{A0}hospital\u{A0}aprobó\u{A0}el\u{A0}informe de este año y lo en-", 0.1, 0.10, 0.9),
+                span("vió a la\u{A0}oficina.", 0.1, 0.115, 0.4),
                 span("Lápiz azul", 0.1, 0.30, 0.2),
                 span("10.50", 0.5, 0.30, 0.56),
                 span("Papel bond", 0.1, 0.315, 0.2),

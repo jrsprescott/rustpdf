@@ -17,6 +17,7 @@ use crate::crypt::Sha256;
 use crate::wide;
 
 const HTTPS_PORT: u16 = 443;
+const HTTP_PORT: u16 = 80;
 const TIMEOUT_MS: i32 = 15_000;
 
 struct Http(*mut c_void);
@@ -41,29 +42,63 @@ pub enum Failure {
     Stopped(String),
 }
 
-/// Pide `url` desde el byte `from` y entrega lo que llega por partes.
+/// Servidor, puerto, ruta y si va cifrada.
+fn split(url: &str) -> Option<(&str, u16, String, bool)> {
+    let (scheme, rest) = url.trim().split_once("://")?;
+    let is_secure = scheme.eq_ignore_ascii_case("https");
+    if !is_secure && !scheme.eq_ignore_ascii_case("http") {
+        return None;
+    }
+    let (server, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let (host, port) = match server.split_once(':') {
+        Some((host, port)) => (host, port.parse().ok()?),
+        None => (server, if is_secure { HTTPS_PORT } else { HTTP_PORT }),
+    };
+    (!host.is_empty() && !host.contains('@')).then(|| (host, port, format!("/{path}"), is_secure))
+}
+
+/// Pide `url` desde el byte `from` y entrega lo que llega por partes. Solo por HTTPS.
 fn stream(url: &str, from: u64, take: &mut dyn FnMut(&[u8]) -> Result<(), String>) -> Result<(), Failure> {
-    let (host, path) = url.strip_prefix("https://").and_then(|u| u.split_once('/')).ok_or(Failure::Connection)?;
-    let (agent, host, path, get) = (wide("RustPDF"), wide(host), wide(&format!("/{path}")), wide("GET"));
-    let range: Vec<u16> = if from > 0 { format!("Range: bytes={from}-").encode_utf16().collect() } else { Vec::new() };
-    let headers = if range.is_empty() { ptr::null() } else { range.as_ptr() };
+    if !url.starts_with("https://") {
+        return Err(Failure::Connection);
+    }
+    // Si el servidor ignora el punto de partida, lo que envía no continúa lo que ya se tiene.
+    let (range, expected) = if from > 0 { (format!("Range: bytes={from}-"), 206) } else { (String::new(), 200) };
+    exchange(url, &range, None, expected, take)
+}
+
+/// Hace una petición y entrega la respuesta por partes. Con `body`, se lo envía.
+fn exchange(
+    url: &str,
+    headers: &str,
+    body: Option<&[u8]>,
+    expected: u32,
+    take: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+) -> Result<(), Failure> {
+    let (host, port, path, is_secure) = split(url).ok_or(Failure::Connection)?;
+    let verb = wide(if body.is_some() { "POST" } else { "GET" });
+    let (agent, host, path) = (wide("RustPDF"), wide(host), wide(&path));
+    let headers: Vec<u16> = headers.encode_utf16().collect();
+    let headers_at = if headers.is_empty() { ptr::null() } else { headers.as_ptr() };
+    let body = body.unwrap_or_default();
+    let len = u32::try_from(body.len()).map_err(|_| Failure::Connection)?;
     // SAFETY: cadenas terminadas en NUL o acompañadas de su longitud; los identificadores se cierran en orden
     // inverso al salir. Windows sigue las redirecciones solo si siguen siendo HTTPS.
     unsafe {
         let session =
             check(WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, ptr::null(), ptr::null(), 0))?;
         WinHttpSetTimeouts(session.0, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS);
-        let connection = check(WinHttpConnect(session.0, host.as_ptr(), HTTPS_PORT, 0))?;
+        let connection = check(WinHttpConnect(session.0, host.as_ptr(), port, 0))?;
         let request = check(WinHttpOpenRequest(
             connection.0,
-            get.as_ptr(),
+            verb.as_ptr(),
             path.as_ptr(),
             ptr::null(),
             ptr::null(),
             ptr::null(),
-            WINHTTP_FLAG_SECURE,
+            if is_secure { WINHTTP_FLAG_SECURE } else { 0 },
         ))?;
-        if WinHttpSendRequest(request.0, headers, range.len() as u32, ptr::null(), 0, 0, 0) == 0
+        if WinHttpSendRequest(request.0, headers_at, headers.len() as u32, body.as_ptr().cast(), len, len, 0) == 0
             || WinHttpReceiveResponse(request.0, ptr::null_mut()) == 0
         {
             return Err(Failure::Connection);
@@ -77,8 +112,7 @@ fn stream(url: &str, from: u64, take: &mut dyn FnMut(&[u8]) -> Result<(), String
             &mut size,
             ptr::null_mut(),
         );
-        // Si el servidor ignora el punto de partida, lo que envía no continúa lo que ya se tiene.
-        if status != if from > 0 { 206 } else { 200 } {
+        if status != expected {
             return Err(Failure::Status(status));
         }
         let mut chunk = vec![0u8; 256 << 10];
@@ -102,10 +136,28 @@ fn stream(url: &str, from: u64, take: &mut dyn FnMut(&[u8]) -> Result<(), String
 /// Si no se puede conectar, no existe o es demasiado grande.
 pub fn bytes(url: &str, max: usize) -> Result<Vec<u8>, Failure> {
     let mut data = Vec::new();
-    stream(url, 0, &mut |part| {
+    stream(url, 0, &mut gather(&mut data, max))?;
+    Ok(data)
+}
+
+/// Junta lo que llega, hasta un límite.
+fn gather(data: &mut Vec<u8>, max: usize) -> impl FnMut(&[u8]) -> Result<(), String> {
+    move |part| {
         data.extend_from_slice(part);
         if data.len() > max { Err("La descarga es demasiado grande.".into()) } else { Ok(()) }
-    })?;
+    }
+}
+
+/// Envía `body` y devuelve la respuesta. Cada cabecera termina en `\r\n`.
+///
+/// Admite direcciones sin cifrar: quien llama debe poder comprobar la respuesta por sí mismo.
+///
+/// # Errors
+///
+/// Si no se puede conectar, el servidor responde con un error o la respuesta pasa de `max` bytes.
+pub fn send(url: &str, headers: &str, body: &[u8], max: usize) -> Result<Vec<u8>, Failure> {
+    let mut data = Vec::new();
+    exchange(url, headers, Some(body), 200, &mut gather(&mut data, max))?;
     Ok(data)
 }
 

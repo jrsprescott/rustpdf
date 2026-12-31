@@ -8,6 +8,7 @@ use crate::measure::{Scale, UNITS};
 use crate::seals::{COLORS, Draft};
 
 const MAX_RECENT: usize = 12;
+const MAX_SESSION: usize = 30;
 pub const MAX_QUESTIONS: usize = 30;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +48,8 @@ impl Letter {
 pub struct Settings {
     pub is_dark: bool,
     pub shows_side: bool,
+    /// Panel derecho, con lo insertado.
+    pub shows_elements: bool,
     pub recent: Vec<Recent>,
     /// Idioma de la interfaz, dentro de [`i18n::LANGUAGES`].
     pub language: usize,
@@ -65,6 +68,11 @@ pub struct Settings {
     pub announced: String,
     /// Versión que se abrió la última vez.
     pub version: String,
+    /// Lo que estaba abierto al cerrar, y si se abre solo al empezar.
+    pub session: Vec<PathBuf>,
+    pub reopens: bool,
+    /// Esta ventana es la segunda: lo que quedó abierto lo recuerda la primera.
+    pub is_second: bool,
 }
 
 impl Default for Settings {
@@ -72,6 +80,7 @@ impl Default for Settings {
         Self {
             is_dark: false,
             shows_side: true,
+            shows_elements: true,
             recent: Vec::new(),
             language: 0,
             ocr: default_ocr(),
@@ -82,6 +91,9 @@ impl Default for Settings {
             questions: None,
             announced: String::new(),
             version: String::new(),
+            session: Vec::new(),
+            reopens: false,
+            is_second: false,
         }
     }
 }
@@ -107,7 +119,11 @@ impl Settings {
     pub fn save(&self) {
         if let Some(file) = file() {
             let _ = file.parent().map(fs::create_dir_all);
-            let _ = fs::write(file, self.format());
+            let mut now = self.clone();
+            if self.is_second {
+                now.session = Self::load().session;
+            }
+            let _ = fs::write(file, now.format());
         }
     }
 
@@ -117,6 +133,7 @@ impl Settings {
             match key {
                 "tema" => s.is_dark = value == "oscuro",
                 "panel" => s.shows_side = value == "si",
+                "elementos" => s.shows_elements = value == "si",
                 "reciente" => {
                     if let Some((page, path)) = value.split_once('|') {
                         s.recent.push(Recent { path: path.into(), page: page.parse().unwrap_or(0) });
@@ -140,6 +157,8 @@ impl Settings {
                     }
                 }
                 "anunciada" => s.announced = value.to_owned(),
+                "abierto" if s.session.len() < MAX_SESSION => s.session.push(value.into()),
+                "reabrir" => s.reopens = value == "si",
                 "version" => s.version = value.to_owned(),
                 "medida" => {
                     s.scale = value.split_once('|').and_then(|(ratio, unit)| {
@@ -196,6 +215,10 @@ impl Settings {
             // Un salto de línea pegado dentro de un campo crearía otra entrada.
             out.push_str(&format!("{key}={}\n", value.replace(['\r', '\n'], " ")));
         }
+        out.push_str(&format!("reabrir={}\nelementos={}\n", yes(self.reopens), yes(self.shows_elements)));
+        for path in self.session.iter().take(MAX_SESSION) {
+            out.push_str(&format!("abierto={}\n", path.display()));
+        }
         for r in &self.recent {
             out.push_str(&format!("reciente={}|{}\n", r.page, r.path.display()));
         }
@@ -221,7 +244,8 @@ mod tests {
 
     #[test]
     fn round_trips_and_limits_recent_files() {
-        let mut s = Settings { is_dark: true, shows_side: false, language: 1, ..Settings::default() };
+        let mut s =
+            Settings { is_dark: true, shows_side: false, shows_elements: false, language: 1, ..Settings::default() };
         s.ocr = vec!["spa".into(), "que".into()];
         (s.checks_updates, s.announced, s.version) = (false, "1.5.0".into(), "1.4.0".into());
         s.seal = Some(Draft { office: "Mesa de Partes = Ñ".into(), number: "0099".into(), ..Draft::default() });
@@ -234,6 +258,7 @@ mod tests {
         s.letter = Letter { font: "Segoe Print".into(), tenths: 145, bold: true, italic: false };
         s.questions = Some(vec!["¿Quién firma = y cuándo?".into(), "Resume".into()]);
         assert_eq!(Settings::parse(&s.format()), s);
+        (s.reopens, s.session) = (true, vec!["C:\\a = b\\uno.pdf".into(), "D:\\dos.pdf".into()]);
         s.questions = Some(Vec::new());
         assert_eq!(Settings::parse(&s.format()), s);
         assert_eq!(Settings::parse("basura\ntema\nocr=../x+--y\nletra=0|si|no|\nletra=9"), Settings::default());

@@ -140,7 +140,7 @@ pub fn fill(template: &str, parts: NameParts<'_>) -> String {
 pub fn split(
     tools: &Tools<'_>,
     data: Vec<u8>,
-    password: Option<&str>,
+    lock: Option<&crate::crypt::Lock>,
     (marker, template, source): (Marker, &str, &str),
     folder: &Path,
 ) -> Result<Finished, String> {
@@ -191,7 +191,7 @@ pub fn split(
             part.import(d, Some(pages), 0).map_err(error)?;
             part.to_bytes_unlocked().map_err(error)
         })?;
-        let bytes = crate::orders::sealed(bytes, password)?;
+        let bytes = crate::orders::sealed(bytes, lock)?;
         let name = fill(template, NameParts { file: source, code, number: i + 1, date });
         write_file(&free_path(folder, &name, "pdf"), &bytes)?;
     }

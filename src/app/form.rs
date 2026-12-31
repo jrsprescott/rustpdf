@@ -11,12 +11,14 @@ use crate::convert::megabytes;
 use crate::details::{Details, HIDDEN, Hidden, Properties};
 use crate::dossier::{Bookmark, Dossier, display_name};
 use crate::emblem::Emblem;
+use crate::fields;
 use crate::finder::Results;
 use crate::i18n;
 use crate::languages::{self, LANGUAGES};
 use crate::links;
 use crate::lots::MAX_SHEETS;
 use crate::measure::{self, Scale, UNITS};
+use crate::merge::{Book, Merge};
 use crate::numbering::Report;
 use crate::orders::{TranslatedAs, saved};
 use crate::pdfium::{Align as BandAlign, Band, Folio, LinkTarget, Place};
@@ -25,6 +27,7 @@ use crate::seals::{self, Draft};
 use crate::settings::MAX_QUESTIONS;
 use crate::sign::{Certificate, Corner, Sheet, Signing};
 use crate::threats::Threat;
+use crate::timestamp::{self, Service};
 use crate::translate;
 
 pub(super) enum FormKind {
@@ -32,11 +35,14 @@ pub(super) enum FormKind {
     /// Quitar el fondo de una imagen y retocarla antes de colocarla.
     Image(Box<ImageTask>),
     Protect,
+    /// Contraseña que levanta las restricciones del documento abierto.
+    Permissions,
     Batch(PathBuf),
     Scan,
     Clean,
     Dossier(Vec<PathBuf>),
     Resize,
+    Compare,
     SplitLot,
     Sheets,
     /// Buscar en una carpeta.
@@ -76,6 +82,16 @@ pub(super) enum FormKind {
         area: Rect,
         is_new: bool,
     },
+    /// Campo rellenable nuevo.
+    Field {
+        page: usize,
+        area: Rect,
+    },
+    /// Rellenar el documento con cada fila de un libro de Excel.
+    Merge {
+        book: Book,
+        folder: PathBuf,
+    },
     /// Escala de las medidas.
     Scale,
     /// Bytes que falta descargar de cada idioma, y el texto seleccionado.
@@ -92,6 +108,8 @@ pub(super) enum FormKind {
         certificate: Certificate,
         files: Vec<PathBuf>,
     },
+    /// Servicio de sellos de tiempo.
+    TimeStamp,
     AutoBookmarks,
     /// Lo que está mal en la numeración.
     Numbering(Report),
@@ -101,6 +119,7 @@ pub(super) enum FormKind {
     Functions(Vec<Function>),
     /// Versión nueva, si se conoce alguna.
     Updates(Option<Release>),
+    About,
 }
 
 /// Campo de texto. Solo uno a la vez se escribe de verdad; los demás se dibujan.
@@ -165,6 +184,8 @@ pub(super) struct Form {
     pub active: usize,
     pub rows: Vec<Row>,
     pub error: Option<&'static str>,
+    /// Hay un servicio de sellos de tiempo elegido.
+    pub has_clock: bool,
     /// Cuánto se ha desplazado el contenido, si no cabe.
     pub scroll: i32,
 }
@@ -223,7 +244,16 @@ impl Form {
                     0 => format!("Firmarás como «{}».", certificate.name()),
                     n => format!("Firmarás {n} archivos como «{}».", certificate.name()),
                 };
-                format!("{} {}", i18n::tr(&who), i18n::tr(self.note))
+                let clock = if self.has_clock { "Llevará la hora certificada." } else { "" };
+                format!("{} {} {}", i18n::tr(&who), i18n::tr(self.note), i18n::tr(clock)).trim_end().to_owned()
+            }
+            (None, FormKind::Merge { book, .. }) => {
+                let titles: Vec<&str> = book.titles.iter().map(String::as_str).filter(|t| !t.is_empty()).collect();
+                let shown = titles.iter().take(8).copied().collect::<Vec<_>>().join(", ");
+                let more = if titles.len() > 8 { "…" } else { "" };
+                let first =
+                    i18n::tr(&format!("Filas con datos: {}. Columnas: {shown}{more}.", book.rows.len())).into_owned();
+                format!("{first} {}", i18n::tr(self.note))
             }
             (None, FormKind::Numbering(report)) => {
                 let all = report.findings.len();
@@ -248,12 +278,13 @@ impl Form {
         match self.kind {
             FormKind::Folio => "\u{E9D5}",
             FormKind::Image(_) => "\u{E8B9}",
-            FormKind::Protect => "\u{E72E}",
+            FormKind::Protect | FormKind::Permissions => "\u{E72E}",
             FormKind::Batch(_) => "\u{E8B7}",
             FormKind::Scan => "\u{E8FE}",
             FormKind::Clean => "\u{E771}",
             FormKind::Dossier(_) => "\u{E8F1}",
             FormKind::Resize => "\u{E7A8}",
+            FormKind::Compare => "\u{E8AB}",
             FormKind::SplitLot => "\u{E8C6}",
             FormKind::Sheets => "\u{ED14}",
             FormKind::Search(_) | FormKind::Found(_) => "\u{E721}",
@@ -272,14 +303,18 @@ impl Form {
             FormKind::Comments(_) => "\u{E8F2}",
             FormKind::Link { .. } => "\u{E71B}",
             FormKind::Scale => "\u{E799}",
+            FormKind::Field { .. } => "\u{F0E3}",
+            FormKind::Merge { .. } => "\u{E8A9}",
             FormKind::Translate { .. } => "\u{F2B7}",
             FormKind::Handwriting { .. } => "\u{EE56}",
             FormKind::SignDigital { .. } => "\u{EB95}",
+            FormKind::TimeStamp => "\u{E823}",
             FormKind::AutoBookmarks => "\u{E8FD}",
             FormKind::Numbering(_) => "\u{E9D9}",
             FormKind::Questions => "\u{E734}",
             FormKind::Functions(_) => "\u{EA80}",
             FormKind::Updates(_) => "\u{E895}",
+            FormKind::About => "\u{E946}",
         }
     }
 
@@ -415,8 +450,15 @@ impl App {
             }
             FormKind::Protect => (
                 "Poner contraseña",
-                "Se creará una copia cifrada que pide esta contraseña. Si la olvidas, no hay forma de recuperarla.",
-                vec![Field::new("Contraseña", "")],
+                "Se creará una copia cifrada. Si olvidas la contraseña, no hay forma de recuperarla. Los programas de PDF \
+                 respetan los permisos, pero nada impide una foto de la pantalla.",
+                vec![Field::new("Contraseña para abrirlo", ""), Field::new("Contraseña de los permisos", "")],
+                vec![switch("Permitir imprimir", true), switch("Permitir copiar el contenido", true)],
+            ),
+            FormKind::Permissions => (
+                "Quitar las restricciones",
+                "Escribe la contraseña de los permisos. El documento se volverá a abrir sin restricciones.",
+                vec![Field::new("Contraseña de los permisos", "")],
                 Vec::new(),
             ),
             FormKind::Batch(_) => (
@@ -458,6 +500,25 @@ impl App {
                     switch("Crear un índice de los archivos", true),
                     row("Foliar", &["De la primera a la última", "De la última a la primera", "No"]),
                 ],
+            ),
+            FormKind::Compare => (
+                "Comparar dos versiones",
+                "Este documento es la versión nueva. A continuación elegirás la anterior y dónde guardar el resultado.",
+                vec![],
+                vec![Row {
+                    look: Look::Cards,
+                    options: vec![
+                        Choice {
+                            detail: "En rojo lo que se quitó y en verde lo que se añadió".into(),
+                            ..named("Lado a lado")
+                        },
+                        Choice {
+                            detail: "Lo añadido en verde y una nota con lo que decía antes".into(),
+                            ..named("Marcas sobre la nueva")
+                        },
+                    ],
+                    ..row("Resultado", &[])
+                }],
             ),
             FormKind::Resize => (
                 "Ajustar páginas",
@@ -658,6 +719,21 @@ impl App {
                 vec![Field::new("Lleva a", "")],
                 if *is_new { Vec::new() } else { vec![row("Acción", &["Cambiar", "Quitar"])] },
             ),
+            FormKind::Field { .. } => (
+                "Campo nuevo",
+                "El nombre es lo que se pide, como «DNI». Las opciones son solo para una lista: sepáralas con punto y coma.",
+                vec![Field::new("Nombre", ""), Field::new("Opciones", "")],
+                vec![row("Tipo", &["Texto", "Texto de varias líneas", "Casilla", "Lista"])],
+            ),
+            FormKind::Merge { book, .. } => {
+                let first = book.titles.iter().find(|t| !t.is_empty()).map(|t| format!("{{{t}}}")).unwrap_or_default();
+                (
+                    "Rellenar desde Excel",
+                    "Cada fila creará un PDF en una carpeta nueva, junto al Excel. Cada columna rellena el campo que se llama igual o la marca {Columna} escrita en el texto.",
+                    vec![Field::new("Nombre del PDF", &first)],
+                    vec![switch("Dejar los datos fijos, sin que se puedan cambiar", true)],
+                )
+            }
             FormKind::Scale => {
                 let scale = self.scale_used();
                 (
@@ -728,6 +804,23 @@ impl App {
                     },
                 ],
             ),
+            FormKind::TimeStamp => {
+                let saved = Service::saved();
+                let chosen = saved.as_ref().map_or(0, |s| if s.url == timestamp::FREE { 1 } else { 2 });
+                let own = saved.filter(|_| chosen == 2);
+                let value = |f: fn(&Service) -> &String| Field::new("", own.as_ref().map_or("", |s| f(s)));
+                (
+                    "Hora certificada",
+                    "Un servicio de sello de tiempo prueba a qué hora se firmó. Solo recibe una huella, nunca el \
+                     documento. Para trámites, usa uno acreditado por el Indecopi.",
+                    vec![
+                        Field { label: "Dirección del servicio", ..value(|s| &s.url) },
+                        Field { label: "Usuario", ..value(|s| &s.user) },
+                        Field { label: "Contraseña", ..value(|s| &s.password) },
+                    ],
+                    vec![Row { chosen, ..row("Servicio", &["No usar", "DigiCert (gratuito)", "Otro"]) }],
+                )
+            }
             FormKind::AutoBookmarks => (
                 "Crear el índice",
                 if self.outline.is_empty() {
@@ -774,6 +867,23 @@ impl App {
                 vec![Field::new("Buscar", "")],
                 vec![Row { look: Look::Cards, ..row("", &[]) }],
             ),
+            FormKind::About => (
+                "Acerca de RustPDF",
+                "Lector y editor de PDF para Windows, libre y gratuito. Tus documentos no salen de este equipo.",
+                Vec::new(),
+                vec![Row {
+                    options: [
+                        ("Versión", env!("CARGO_PKG_VERSION")),
+                        ("Licencia", "MIT: se puede usar, copiar y modificar"),
+                        ("Motor de PDF", "PDFium"),
+                        ("Proyecto", "github.com/jrsprescott/rustpdf"),
+                    ]
+                    .map(|(title, detail)| Choice { detail: detail.into(), ..named(title) })
+                    .into(),
+                    look: Look::Facts,
+                    ..row("", &[])
+                }],
+            ),
             FormKind::Updates(release) => (
                 if release.is_some() { "Hay una versión nueva" } else { "Actualizaciones" },
                 "",
@@ -789,8 +899,17 @@ impl App {
         // Lo propuesto suele bastar: Intro coloca la imagen sin más.
         let first = first.filter(|_| !matches!(kind, FormKind::Image(_)));
         let text = fields.first().map(|f| f.text.clone()).unwrap_or_default();
-        self.modal =
-            Some(Modal::Form(Box::new(Form { kind, title, note, fields, active: 0, rows, error: None, scroll: 0 })));
+        self.modal = Some(Modal::Form(Box::new(Form {
+            kind,
+            title,
+            note,
+            fields,
+            active: 0,
+            rows,
+            error: None,
+            has_clock: Service::saved().is_some(),
+            scroll: 0,
+        })));
         self.focused = None;
         self.put(self.controls.input, &text);
         self.refresh_functions("");
@@ -829,9 +948,27 @@ impl App {
                 }
                 None => "El primer folio debe terminar en un número, por ejemplo 000125.",
             },
-            FormKind::Protect if text.is_empty() => "Escribe una contraseña.",
-            FormKind::Protect if text.len() > crate::crypt::MAX_PASSWORD => "La contraseña es demasiado larga.",
-            FormKind::Protect => return Some(Action::Export(Export::Protect(text))),
+            FormKind::Permissions if text.is_empty() => "Escribe una contraseña.",
+            FormKind::Permissions => {
+                self.open_with(text);
+                return None;
+            }
+            FormKind::Protect => {
+                let rights = Rights::new(chosen(0) == 0, chosen(1) == 0);
+                let owner = form.fields.get(1).map(|f| f.text.clone()).unwrap_or_default();
+                if text.len().max(owner.len()) > crate::crypt::MAX_PASSWORD {
+                    "La contraseña es demasiado larga."
+                } else if rights != Rights::ALL && owner.is_empty() {
+                    "Para no permitir algo hace falta la contraseña de los permisos, que es la que lo levanta."
+                } else if rights != Rights::ALL && owner == text {
+                    "Las dos contraseñas deben ser distintas: la de los permisos deja hacerlo todo."
+                } else if text.is_empty() && rights == Rights::ALL {
+                    "Escribe una contraseña."
+                } else {
+                    let owner = if owner.is_empty() { text.clone() } else { owner };
+                    return Some(Action::Export(Export::Protect(Box::new(Lock { open: text, owner, rights }))));
+                }
+            }
             FormKind::Batch(folder) => {
                 self.progress = Some("Preparando los archivos…".into());
                 self.worker.batch(folder.clone(), task(chosen(0), chosen(1)));
@@ -857,6 +994,10 @@ impl App {
                     };
                     return Some(Action::Dossier(files.clone(), dossier));
                 }
+            }
+            FormKind::Compare => {
+                use crate::compare::Look;
+                return Some(Action::Compare(if chosen(0) == 0 { Look::Sides } else { Look::Marks }));
             }
             FormKind::Resize => match chosen(0) {
                 n @ (2 | 3) => return Some(Action::Make(Make::PerSheet(if n == 2 { 2 } else { 4 }))),
@@ -1015,11 +1156,38 @@ impl App {
                     Err(e) => e,
                 }
             }
+            FormKind::Field { .. } if value(0).is_empty() => "Escribe qué se pide en este campo.",
+            FormKind::Field { page, area } => {
+                let options: Vec<String> =
+                    value(1).split(';').map(|o| o.trim().to_owned()).filter(|o| !o.is_empty()).collect();
+                let kind = match chosen(0) {
+                    0 => fields::Kind::Text { is_multiline: false },
+                    1 => fields::Kind::Text { is_multiline: true },
+                    2 => fields::Kind::Check,
+                    _ => fields::Kind::List(options.clone()),
+                };
+                if chosen(0) == 3 && options.len() < 2 {
+                    "Escribe al menos dos opciones, separadas por punto y coma."
+                } else if self.worker.is_busy() {
+                    "Espera a que termine el trabajo en curso"
+                } else {
+                    let field = fields::NewField { page: *page, area: *area, name: value(0), kind };
+                    self.worker.order(Order::Field(fields::Change::Add(field)));
+                    return None;
+                }
+            }
+            FormKind::Merge { .. } if value(0).is_empty() => "Escribe cómo se llamarán los archivos.",
+            FormKind::Merge { .. } if self.worker.is_busy() => "Espera a que termine el trabajo en curso",
+            FormKind::Merge { book, folder } => {
+                let merge =
+                    Merge { book: book.clone(), folder: folder.clone(), name: value(0), is_fixed: chosen(0) == 0 };
+                self.worker.order(Order::Merge(Box::new(merge)));
+                return None;
+            }
             FormKind::Scale => match measure::parse(&text) {
                 Some(ratio) => {
                     let scale = Scale { ratio, unit: chosen(0).min(UNITS.len() - 1) };
-                    self.settings.borrow_mut().scale = Some(scale);
-                    self.settings.borrow().save();
+                    self.use_scale(scale);
                     self.tell(&format!("Escala 1:{ratio}, en {}", UNITS[scale.unit].0));
                     return None;
                 }
@@ -1068,9 +1236,32 @@ impl App {
                     mark,
                     emblem: saved.filter(|_| chosen(2) == 1),
                     owner: self.hwnd as isize,
+                    clock: Service::saved(),
                 });
                 let files = files.clone();
                 return Some(if picks { Action::ChooseEmblem(signing, files) } else { Action::Sign(signing, files) });
+            }
+            FormKind::TimeStamp => {
+                let service = match chosen(0) {
+                    // Quien escribe una dirección quiere usarla.
+                    0 | 1 if !value(0).is_empty() && Service::saved().is_none_or(|s| s.url != value(0)) => 2,
+                    n => n,
+                };
+                let service = match service {
+                    0 => None,
+                    1 => Some(Service { url: timestamp::FREE.into(), user: String::new(), password: String::new() }),
+                    _ => Some(Service { url: value(0), user: value(1), password: value(2) }),
+                };
+                if let Some(problem) = service.as_ref().and_then(Service::problem) {
+                    problem
+                } else {
+                    match Service::save(service.as_ref()) {
+                        Ok(()) if service.is_some() => self.tell("Tus firmas llevarán la hora certificada"),
+                        Ok(()) => self.tell("Tus firmas llevarán la hora de este equipo"),
+                        Err(e) => self.warn(&e),
+                    }
+                    return None;
+                }
             }
             FormKind::AutoBookmarks => {
                 self.side = Side::Outline;
@@ -1120,6 +1311,7 @@ impl App {
                 }
                 None => "No se encontró nada parecido. Prueba con otra palabra.",
             },
+            FormKind::About => return Some(Action::Browse("https://github.com/jrsprescott/rustpdf".into())),
             FormKind::Updates(Some(_)) => {
                 self.download_update();
                 return None;
@@ -1368,6 +1560,11 @@ impl App {
         {
             field.text = text;
         }
+    }
+
+    /// Pregunta cómo rellenar el documento con un libro de Excel.
+    pub fn ask_merge(&mut self, book: Book, folder: PathBuf) {
+        self.open_form(FormKind::Merge { book, folder });
     }
 
     /// Lo que está escrito en el buscador.

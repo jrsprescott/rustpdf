@@ -9,7 +9,9 @@ use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, metadata::Orie
 
 use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
 
+use crate::crypt::{Lock, Rights};
 use crate::dossier::JoinedPart;
+use crate::i18n::tr;
 use crate::office::{self, PageContent, Slide};
 use crate::pdfium::{Document, Image, Library, OcrWord, PdfError, Purpose};
 use crate::text::{PageText, Rect};
@@ -27,7 +29,7 @@ pub enum Export {
     /// Un JPG por página.
     Images,
     /// Copia que pide esta contraseña para abrirse.
-    Protect(String),
+    Protect(Box<Lock>),
     /// Copia sin contraseña.
     Unlock,
     Extract(Vec<usize>),
@@ -221,9 +223,13 @@ pub fn export(
             Export::Protect(new) => {
                 let plain = library.open_bytes(doc.to_bytes_unlocked().map_err(error)?, None).map_err(error)?;
                 let data = crate::crypt::protect(&plain.to_bytes().map_err(error)?, new)?;
-                // Se comprueba que se abre con la contraseña, y solo con ella, antes de escribir nada.
-                let opened = library.open_bytes(data.clone(), Some(new)).is_ok_and(|d| d.page_count() == total);
-                if !opened || library.open_bytes(data.clone(), None).is_ok() {
+                // Se comprueba que cada contraseña hace lo suyo, y nada más, antes de escribir nada.
+                let opens = |password: &str, rights| {
+                    let doc = library.open_bytes(data.clone(), Some(password));
+                    doc.is_ok_and(|d| d.page_count() == total && d.rights() == rights)
+                };
+                let is_free = library.open_bytes(data.clone(), None).is_ok();
+                if !opens(&new.owner, Rights::ALL) || !opens(&new.open, new.rights) || is_free != new.open.is_empty() {
                     return Err("No se pudo proteger el documento; no se creó ningún archivo.".into());
                 }
                 (data, "Copia protegida con contraseña".to_owned())
@@ -375,6 +381,9 @@ fn outlined(data: &[u8], parts: &[JoinedPart]) -> Result<Vec<u8>, String> {
     crate::objects::save(&mut pdf)
 }
 
+/// Respuesta ante un documento protegido contra la copia.
+pub const NO_COPY: &str = "está protegido y no permite copiar su contenido";
+
 /// Une archivos PDF e imágenes en un documento nuevo, en el orden dado.
 pub fn combine(library: &Library, inputs: Vec<PathBuf>, output: PathBuf) -> Result<Job, String> {
     let library = library.clone();
@@ -393,11 +402,12 @@ pub fn combine(library: &Library, inputs: Vec<PathBuf>, output: PathBuf) -> Resu
             let message = format!("PDF creado con {} páginas", doc.page_count());
             return Ok(Progress::Done(Finished { message, path: output.clone() }));
         };
-        let part = if IMAGE_EXTENSIONS.contains(&extension(input).as_str()) {
-            library.images_to_pdf([load_image(input)?])
-        } else {
-            library.open(input, None)
-        };
+        let is_image = IMAGE_EXTENSIONS.contains(&extension(input).as_str());
+        let part = if is_image { library.images_to_pdf([load_image(input)?]) } else { library.open(input, None) };
+        if !is_image && part.as_ref().is_ok_and(|p| !p.rights().can_copy()) {
+            let name = input.file_name().unwrap_or_default().to_string_lossy();
+            return Err(format!("«{name}» {}", tr(NO_COPY)));
+        }
         let start = doc.page_count();
         part.and_then(|p| {
             parts.push((crate::dossier::display_name(input), start, p.outline()));

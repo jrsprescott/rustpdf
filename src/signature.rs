@@ -4,20 +4,26 @@ use std::io::Read;
 use std::path::Path;
 use std::ptr;
 
-use windows_sys::Win32::Foundation::FILETIME;
+use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows_sys::Win32::Security::Cryptography::{
     CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL, CERT_CHAIN_CONTEXT, CERT_CHAIN_PARA,
     CERT_CHAIN_REVOCATION_ACCUMULATIVE_TIMEOUT, CERT_CHAIN_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT, CERT_CONTEXT,
     CERT_DIGITAL_SIGNATURE_KEY_USAGE, CERT_NAME_ISSUER_FLAG, CERT_NAME_SIMPLE_DISPLAY_TYPE,
     CERT_NON_REPUDIATION_KEY_USAGE, CERT_TRUST_IS_NOT_TIME_VALID, CERT_TRUST_IS_OFFLINE_REVOCATION,
-    CERT_TRUST_IS_REVOKED, CERT_TRUST_REVOCATION_STATUS_UNKNOWN, CRYPT_VERIFY_MESSAGE_PARA, CTL_USAGE, CertCloseStore,
+    CERT_TRUST_IS_PARTIAL_CHAIN, CERT_TRUST_IS_REVOKED, CERT_TRUST_IS_UNTRUSTED_ROOT,
+    CERT_TRUST_REVOCATION_STATUS_UNKNOWN, CRYPT_VERIFY_MESSAGE_PARA, CTL_USAGE, CertCloseStore,
     CertFreeCertificateChain, CertFreeCertificateContext, CertGetCertificateChain, CertGetEnhancedKeyUsage,
     CertGetIntendedKeyUsage, CertGetNameStringW, CryptGetMessageCertificates, CryptVerifyDetachedMessageSignature,
     PKCS_7_ASN_ENCODING, X509_ASN_ENCODING,
 };
 
+use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+
+use crate::i18n::{self, tr};
 use crate::pdfium::{Document, RawSignature};
 use crate::sign::Certificate;
+use crate::timestamp::{self, Stamp};
+use crate::trust::TrustList;
 
 const ENCODING: u32 = X509_ASN_ENCODING | PKCS_7_ASN_ENCODING;
 
@@ -65,8 +71,77 @@ pub struct Signature {
     pub integrity: Integrity,
     pub trust: Trust,
     pub revocation: Revocation,
+    /// La entidad que emitió el certificado está en la lista oficial del Indecopi.
+    pub is_accredited: bool,
+    /// Quién certifica la hora, si lleva sello de tiempo. Entonces `date` es la certificada.
+    pub clock: Option<Clock>,
+    /// Certificados desde el firmante hasta la entidad raíz.
+    pub path: Vec<Link>,
     /// Si hay contenido añadido después de firmar, por ejemplo otra firma.
     pub extended_later: bool,
+}
+
+/// Servicio que puso un sello de tiempo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clock {
+    pub by: String,
+    /// Windows o el Indecopi lo reconocen. Si no, su hora no prueba nada.
+    pub is_trusted: bool,
+}
+
+/// Certificado de la ruta de certificación.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub subject: String,
+    pub issuer: String,
+    pub serial: String,
+    /// Vigencia.
+    pub from: String,
+    pub to: String,
+    pub is_accredited: bool,
+}
+
+/// Cuánto se puede confiar en una firma.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Good,
+    Doubtful,
+    Bad,
+}
+
+impl Signature {
+    /// Conclusión, con las palabras que se muestran.
+    pub fn verdict(&self) -> (Verdict, &'static str) {
+        match (self.integrity, self.trust) {
+            (Integrity::Broken, _) => (Verdict::Bad, "No válida"),
+            _ if self.revocation == Revocation::Revoked => (Verdict::Bad, "Certificado revocado"),
+            (_, Trust::Trusted) if self.extended_later => (Verdict::Good, "Válida hasta su firma"),
+            (_, Trust::Trusted) => (Verdict::Good, "Válida"),
+            (_, Trust::Unsuitable) => (Verdict::Doubtful, "No apto para firmar"),
+            (_, Trust::Expired) => (Verdict::Doubtful, "Certificado no vigente"),
+            (_, Trust::UnknownIssuer) => (Verdict::Doubtful, "Emisor no reconocido"),
+        }
+    }
+
+    pub fn revocation_text(&self) -> &'static str {
+        match self.revocation {
+            Revocation::Pending => "Revocación: consultando…",
+            Revocation::Good => "Revocación: no figura como revocado.",
+            Revocation::Revoked => "Revocación: REVOCADO.",
+            Revocation::RevokedLater => "Revocación: revocado después de la fecha de la firma.",
+            Revocation::Unavailable => "Revocación: no se pudo consultar.",
+            Revocation::Skipped => "",
+        }
+    }
+
+    /// De dónde sale la hora.
+    pub fn clock_text(&self) -> String {
+        match &self.clock {
+            Some(c) if c.is_trusted => format!("Hora certificada por {}", c.by),
+            Some(c) => format!("Sello de tiempo de {}, que no se reconoce", c.by),
+            None => "Hora del equipo de quien firmó".to_owned(),
+        }
+    }
 }
 
 /// Trozos firmados del archivo, o ninguno si el tramo declarado no es de fiar.
@@ -111,6 +186,11 @@ fn open_signer(raw: &RawSignature, file: &[u8]) -> Option<(bool, *const CERT_CON
 
 /// Verifica una firma contra los bytes del archivo.
 pub fn verify(raw: &RawSignature, file: &[u8]) -> Signature {
+    verify_with(raw, file, &TrustList::default())
+}
+
+/// Verifica una firma dando por buenas también a las entidades de una lista.
+pub fn verify_with(raw: &RawSignature, file: &[u8], list: &TrustList) -> Signature {
     let end = raw.range.last().map_or(0, |r| r.0.saturating_add(r.1));
     let mut result = Signature {
         signer: String::new(),
@@ -120,6 +200,9 @@ pub fn verify(raw: &RawSignature, file: &[u8]) -> Signature {
         integrity: Integrity::Broken,
         trust: Trust::UnknownIssuer,
         revocation: Revocation::Skipped,
+        is_accredited: false,
+        clock: None,
+        path: Vec::new(),
         extended_later: file.get(end..).is_some_and(|rest| rest.iter().any(|b| !b.is_ascii_whitespace())),
     };
     let Some((valid, cert)) = open_signer(raw, file) else { return result };
@@ -130,7 +213,23 @@ pub fn verify(raw: &RawSignature, file: &[u8]) -> Signature {
         if valid {
             result.integrity = Integrity::Intact;
         }
-        result.trust = trust(cert, &raw.contents, &raw.time);
+        let declared = file_time(&raw.time);
+        let stamp = timestamp::of(&raw.contents);
+        let when = match &stamp {
+            Some(stamp) => {
+                let is_trusted = is_clock(stamp, list);
+                result.clock = Some(Clock { by: stamp.signer.name(), is_trusted });
+                // Una hora que no certifica nadie conocido vale lo mismo que la declarada.
+                let time = is_trusted.then_some(stamp.time);
+                if let Some(time) = &time {
+                    result.date = local_date(time);
+                }
+                time.or(declared)
+            }
+            None => declared,
+        };
+        (result.trust, result.is_accredited) = trust(cert, &raw.contents, when.as_ref(), list);
+        result.path = links(cert, &raw.contents, list);
         // Preguntar por un certificado de emisor desconocido sería conectarse a donde diga el documento.
         if result.integrity == Integrity::Intact && matches!(result.trust, Trust::Trusted | Trust::Expired) {
             result.revocation = Revocation::Pending;
@@ -196,37 +295,126 @@ pub unsafe fn issuers(cert: *const CERT_CONTEXT) -> Vec<Certificate> {
     // SAFETY: lo garantiza quien llama; los de la cadena se copian antes de soltarla.
     unsafe {
         with_chain(cert, &[], None, CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL, |chain| {
-            let Some(simple) = chain.rgpChain.as_ref().and_then(|c| c.as_ref()) else { return Vec::new() };
-            let all = std::slice::from_raw_parts(simple.rgpElement, simple.cElement as usize);
             let is_root = |c: *const CERT_CONTEXT| name(c, 0) == name(c, CERT_NAME_ISSUER_FLAG);
-            all.iter()
-                .skip(1)
-                .filter_map(|e| e.as_ref())
-                .filter(|e| !is_root(e.pCertContext))
-                .map(|e| Certificate::copy(e.pCertContext))
-                .collect()
+            let all = elements(chain).into_iter().skip(1);
+            all.filter(|&c| !is_root(c)).map(|c| Certificate::copy(c)).collect()
         })
         .unwrap_or_default()
     }
 }
 
-/// Comprueba la cadena en la fecha declarada de la firma, sin conectarse a Internet.
+/// Certificados de una cadena, del firmante a la raíz.
+///
+/// # Safety
+/// `chain` debe venir de Windows y seguir viva.
+unsafe fn elements(chain: &CERT_CHAIN_CONTEXT) -> Vec<*const CERT_CONTEXT> {
+    // SAFETY: Windows garantiza los contadores y sus listas; cada puntero opcional se comprueba.
+    unsafe {
+        let Some(simple) = chain.rgpChain.as_ref().and_then(|c| c.as_ref()) else { return Vec::new() };
+        let all = std::slice::from_raw_parts(simple.rgpElement, simple.cElement as usize);
+        all.iter().filter_map(|e| e.as_ref()).map(|e| e.pCertContext).collect()
+    }
+}
+
+/// Fallos de la cadena en una fecha, sin conectarse a Internet, y si la avala alguien que reconoce `knows`.
 ///
 /// # Safety
 /// `cert` debe ser un certificado abierto.
-unsafe fn trust(cert: *const CERT_CONTEXT, message: &[u8], time: &str) -> Trust {
-    let when = file_time(time);
+unsafe fn chain_status(
+    cert: *const CERT_CONTEXT,
+    message: &[u8],
+    when: Option<&FILETIME>,
+    knows: impl Fn(&[u8]) -> bool,
+) -> Option<(u32, bool)> {
+    // SAFETY: lo garantiza quien llama; los certificados se leen mientras la cadena sigue viva.
+    unsafe {
+        with_chain(cert, message, when, CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL, |chain| {
+            let is_known = elements(chain).iter().any(|c| knows(Certificate::copy(*c).encoded()));
+            let status = chain.TrustStatus.dwErrorStatus;
+            // La lista oficial suple a la raíz que Windows no conoce, pero no a una firma rota ni a una caducada.
+            let forgiven = if is_known { CERT_TRUST_IS_UNTRUSTED_ROOT | CERT_TRUST_IS_PARTIAL_CHAIN } else { 0 };
+            (status & !forgiven, is_known)
+        })
+    }
+}
+
+/// Si el sello viene de un servicio de hora reconocido por Windows o por la lista.
+fn is_clock(stamp: &Stamp, list: &TrustList) -> bool {
+    const TIME_STAMPING: &[u8] = b"1.3.6.1.5.5.7.3.8";
+    let cert = stamp.signer.as_ptr();
+    let knows = |c: &[u8]| list.has_clock(c) || list.has_issuer(c);
+    // SAFETY: certificado vivo.
+    unsafe {
+        chain_status(cert, &stamp.token, Some(&stamp.time), knows).is_some_and(|(status, _)| status == 0)
+            && usages(cert).is_some_and(|all| all.iter().any(|u| u == TIME_STAMPING))
+    }
+}
+
+/// Ruta de certificación, para mostrarla.
+///
+/// # Safety
+/// `cert` debe ser un certificado abierto.
+unsafe fn links(cert: *const CERT_CONTEXT, message: &[u8], list: &TrustList) -> Vec<Link> {
+    // SAFETY: lo garantiza quien llama; los certificados se leen mientras la cadena sigue viva.
+    unsafe {
+        let read = |&c: &*const CERT_CONTEXT| {
+            let info = &*(*c).pCertInfo;
+            let number = std::slice::from_raw_parts(info.SerialNumber.pbData, info.SerialNumber.cbData as usize);
+            let day = |t: &FILETIME| local_date(t).chars().take(10).collect();
+            Link {
+                subject: name(c, 0),
+                issuer: name(c, CERT_NAME_ISSUER_FLAG),
+                // Windows guarda el número al revés.
+                serial: number.iter().rev().map(|b| format!("{b:02X}")).collect(),
+                from: day(&info.NotBefore),
+                to: day(&info.NotAfter),
+                is_accredited: list.has_issuer(Certificate::copy(c).encoded()),
+            }
+        };
+        with_chain(cert, message, None, CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL, |chain| {
+            elements(chain).iter().map(read).collect()
+        })
+        .unwrap_or_default()
+    }
+}
+
+/// Comprueba la cadena en la fecha de la firma, sin conectarse a Internet. Dice también si la avala la lista.
+///
+/// # Safety
+/// `cert` debe ser un certificado abierto.
+unsafe fn trust(cert: *const CERT_CONTEXT, message: &[u8], when: Option<&FILETIME>, list: &TrustList) -> (Trust, bool) {
     // SAFETY: lo garantiza quien llama.
-    let status = unsafe {
-        with_chain(cert, message, when.as_ref(), CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL, |c| c.TrustStatus.dwErrorStatus)
-    };
-    match status {
+    let found = unsafe { chain_status(cert, message, when, |c| list.has_issuer(c)) };
+    let trust = match found.map(|f| f.0) {
         // SAFETY: lo garantiza quien llama.
         Some(0) if !unsafe { is_for_signing(cert) } || uses_weak_digest(message) => Trust::Unsuitable,
         Some(0) => Trust::Trusted,
         // Solo si la vigencia es el único problema: un emisor desconocido es más grave.
         Some(CERT_TRUST_IS_NOT_TIME_VALID) => Trust::Expired,
         _ => Trust::UnknownIssuer,
+    };
+    (trust, found.is_some_and(|f| f.1))
+}
+
+/// Usos para los que se emitió un certificado. `None` si no los limita.
+///
+/// # Safety
+/// `cert` debe ser un certificado abierto.
+unsafe fn usages(cert: *const CERT_CONTEXT) -> Option<Vec<Vec<u8>>> {
+    // SAFETY: certificado válido; el búfer tiene el tamaño que informa la primera llamada y está alineado para
+    // `CTL_USAGE`, que contiene punteros a él mismo.
+    unsafe {
+        let mut len = 0;
+        if CertGetEnhancedKeyUsage(cert, 0, ptr::null_mut(), &mut len) == 0 {
+            return None;
+        }
+        let mut buf = vec![0u64; (len as usize).div_ceil(8).max(size_of::<CTL_USAGE>().div_ceil(8))];
+        let list = buf.as_mut_ptr().cast::<CTL_USAGE>();
+        if CertGetEnhancedKeyUsage(cert, 0, list, &mut len) == 0 || (*list).cUsageIdentifier == 0 {
+            return None;
+        }
+        let all = std::slice::from_raw_parts((*list).rgpszUsageIdentifier, (*list).cUsageIdentifier as usize);
+        Some(all.iter().map(|id| std::ffi::CStr::from_ptr(id.cast()).to_bytes().to_vec()).collect())
     }
 }
 
@@ -244,8 +432,7 @@ pub unsafe fn is_for_signing(cert: *const CERT_CONTEXT) -> bool {
         b"1.2.840.113583.1.1.5",
         b"2.5.29.37.0",
     ];
-    // SAFETY: certificado válido; cada búfer tiene el tamaño que informa la primera llamada y está
-    // alineado para `CTL_USAGE`, que contiene punteros.
+    // SAFETY: certificado válido y dato local con su tamaño real.
     unsafe {
         let mut usage = 0u8;
         if CertGetIntendedKeyUsage(X509_ASN_ENCODING, (*cert).pCertInfo, &mut usage, 1) != 0
@@ -253,18 +440,7 @@ pub unsafe fn is_for_signing(cert: *const CERT_CONTEXT) -> bool {
         {
             return false;
         }
-        let mut len = 0;
-        if CertGetEnhancedKeyUsage(cert, 0, ptr::null_mut(), &mut len) == 0 {
-            return true;
-        }
-        let mut buf = vec![0u64; (len as usize).div_ceil(8).max(size_of::<CTL_USAGE>().div_ceil(8))];
-        let list = buf.as_mut_ptr().cast::<CTL_USAGE>();
-        if CertGetEnhancedKeyUsage(cert, 0, list, &mut len) == 0 || (*list).cUsageIdentifier == 0 {
-            return true;
-        }
-        std::slice::from_raw_parts((*list).rgpszUsageIdentifier, (*list).cUsageIdentifier as usize)
-            .iter()
-            .any(|id| ACCEPTED.contains(&std::ffi::CStr::from_ptr(id.cast()).to_bytes()))
+        usages(cert).is_none_or(|all| all.iter().any(|id| ACCEPTED.contains(&id.as_slice())))
     }
 }
 
@@ -279,7 +455,7 @@ fn uses_weak_digest(message: &[u8]) -> bool {
 /// Pregunta por Internet a la entidad emisora si anuló el certificado. Puede tardar varios segundos.
 pub fn revocation(raw: &RawSignature, file: &[u8]) -> Revocation {
     let Some((_, cert)) = open_signer(raw, file) else { return Revocation::Unavailable };
-    let when = file_time(&raw.time);
+    let when = timestamp::of(&raw.contents).map(|s| s.time).or_else(|| file_time(&raw.time));
     // SAFETY: certificado recién abierto; los datos de la cadena se leen mientras sigue viva.
     unsafe {
         let flags = CERT_CHAIN_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT | CERT_CHAIN_REVOCATION_ACCUMULATIVE_TIMEOUT;
@@ -417,6 +593,102 @@ fn readable_date(date: &str) -> String {
     parse_date(date).map_or_else(String::new, |([y, m, d, h, min, _], _)| format!("{d:02}/{m:02}/{y} {h:02}:{min:02}"))
 }
 
+/// Fecha y hora de este equipo, como `22/10/2026 11:34`.
+fn local_date(time: &FILETIME) -> String {
+    let (mut utc, mut t) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+    // SAFETY: estructuras locales; con zona nula se usa la del equipo.
+    let ok = unsafe {
+        FileTimeToSystemTime(time, &mut utc) != 0 && SystemTimeToTzSpecificLocalTime(ptr::null(), &utc, &mut t) != 0
+    };
+    if ok {
+        format!("{:02}/{:02}/{} {:02}:{:02}", t.wDay, t.wMonth, t.wYear, t.wHour, t.wMinute)
+    } else {
+        String::new()
+    }
+}
+
+/// Informe de validación de todas las firmas, como página web. Consulta por Internet la lista oficial y si los
+/// certificados fueron anulados.
+pub fn report(name: &str, raw: &[RawSignature], file: &[u8]) -> String {
+    let escape = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+    let list = TrustList::current();
+    let mut found: Vec<Signature> = raw.iter().map(|r| verify_with(r, file, &list)).collect();
+    for (signature, raw) in found.iter_mut().zip(raw).filter(|(s, _)| s.revocation == Revocation::Pending) {
+        signature.revocation = revocation(raw, file);
+    }
+    let verdicts: Vec<Verdict> = found.iter().map(|s| s.verdict().0).collect();
+    let summary = if verdicts.contains(&Verdict::Bad) {
+        "Alguna firma no es válida."
+    } else if found.last().is_some_and(|s| s.extended_later) {
+        "Hay cambios posteriores a la última firma, que no ha firmado nadie."
+    } else if verdicts.contains(&Verdict::Doubtful) {
+        "Las firmas están íntegras, pero no se pudo confirmar algún certificado."
+    } else {
+        "Todas las firmas son válidas."
+    };
+    let mut body = String::new();
+    for (i, s) in found.iter().enumerate() {
+        let (verdict, state) = s.verdict();
+        let class = match verdict {
+            Verdict::Good => "bien",
+            Verdict::Doubtful => "ver",
+            Verdict::Bad => "mal",
+        };
+        let title = tr(&format!("Firma {}", i + 1)).into_owned();
+        body.push_str(&format!("<h2>{title}: <span class=\"{class}\">{}</span></h2><table>", tr(state)));
+        let yes = |is: bool| tr(if is { "Sí" } else { "No" }).into_owned();
+        let revocation = tr(s.revocation_text()).into_owned();
+        let rows = [
+            ("Firmante", s.signer.clone()),
+            ("Emisor", s.issuer.clone()),
+            ("Fecha", if s.date.is_empty() { tr("Sin fecha declarada").into_owned() } else { s.date.clone() }),
+            ("Origen de la hora", tr(&s.clock_text()).into_owned()),
+            ("Motivo", s.reason.clone()),
+            ("El contenido firmado no cambió", yes(s.integrity == Integrity::Intact)),
+            ("Entidad acreditada por el Indecopi", yes(s.is_accredited)),
+            ("Revocación", revocation.split_once(": ").map_or(String::new(), |r| r.1.to_owned())),
+            ("Hay contenido añadido después", yes(s.extended_later)),
+        ];
+        for (label, value) in rows.iter().filter(|r| !r.1.is_empty()) {
+            body.push_str(&format!("<tr><th scope=\"row\">{}</th><td>{}</td></tr>", tr(label), escape(value)));
+        }
+        let [path, holder, issuer, serial, valid] =
+            ["Ruta de certificación", "Titular", "Emisor", "Número de serie", "Vigencia"].map(tr);
+        body.push_str(&format!(
+            "</table><h3>{path}</h3><table><tr><th>{holder}</th><th>{issuer}</th><th>{serial}</th><th>{valid}</th></tr>"
+        ));
+        for l in &s.path {
+            let mark = if l.is_accredited { " ✔ Indecopi" } else { "" };
+            let cells =
+                [escape(&l.subject) + mark, escape(&l.issuer), l.serial.clone(), format!("{} – {}", l.from, l.to)];
+            body.push_str(&format!("<tr>{}</tr>", cells.map(|c| format!("<td>{c}</td>")).concat()));
+        }
+        body.push_str("</table>");
+    }
+    let mut summary = tr(summary);
+    if list.is_empty() {
+        summary.to_mut().push(' ');
+        summary.to_mut().push_str(&tr("No se pudo consultar la lista oficial del Indecopi."));
+    }
+    let [title, note] = [
+        "Informe de validación de firmas",
+        "Es una comprobación hecha con RustPDF y no reemplaza a un validador oficial.",
+    ]
+    .map(tr);
+    format!(
+        "<!DOCTYPE html>\n<html lang=\"{}\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width\"><title>{title}</title><style>\
+         body{{font:16px/1.5 'Segoe UI',sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;color:#1b1f27}}\
+         table{{border-collapse:collapse;width:100%}}th,td{{text-align:left;vertical-align:top;padding:.45rem;\
+         border-bottom:1px solid #8a919e;overflow-wrap:anywhere}}.bien{{color:#17663a}}.mal{{color:#a3141f}}\
+         .ver{{color:#7a4b00}}h2{{margin-top:2rem}}</style></head><body><h1>{title}</h1><p>{}<br>{}</p>\
+         <p><strong>{summary}</strong></p>{body}<p>{note}</p></body></html>\n",
+        i18n::LANGUAGES[i18n::current()].0,
+        escape(&tr(&format!("Documento: {name}"))),
+        tr(&format!("Fecha de la comprobación: {}", crate::seals::now())),
+    )
+}
+
 /// Convierte a FILETIME en UTC.
 fn file_time(date: &str) -> Option<FILETIME> {
     let ([y, m, d, h, min, s], offset) = parse_date(date)?;
@@ -473,6 +745,17 @@ mod tests {
         let mut ranges: Vec<_> = embedded(&file).into_iter().map(|s| s.range).collect();
         ranges.sort();
         assert_eq!(ranges.len(), 2, "se encuentran también en los bytes");
+        // Con Internet, la lista oficial reconoce a la entidad.
+        let list = TrustList::current();
+        if !list.is_empty() {
+            let seen = verify_with(&raw[0], &file, &list);
+            assert!(seen.is_accredited && seen.path.iter().any(|l| l.is_accredited), "{:?}", seen.path);
+            let page = report("a<b>.pdf", &raw, &file);
+            assert!(page.contains("a&lt;b&gt;.pdf") && page.contains("✔ Indecopi"));
+            if let Some(folder) = std::env::var_os("RUSTPDF_INFORME") {
+                std::fs::write(folder, page).expect("se escribe");
+            }
+        }
         // Con Internet debe dar una respuesta; sin conexión, decir que no se pudo consultar.
         let revocation: Vec<_> = raw.iter().map(|r| revocation(r, &file)).collect();
         println!("{revocation:?}");

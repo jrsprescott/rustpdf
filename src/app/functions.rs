@@ -11,14 +11,24 @@ pub(super) type Function = (Option<Tab>, &'static Button);
 pub(super) const MAX_FUNCTIONS: usize = 5;
 
 /// Otras formas de pedir lo mismo. Las del botón y su explicación ya se buscan.
-const SYNONYMS: [(Cmd, &str); 43] = [
+const SYNONYMS: [(Cmd, &str); 54] = [
     (Cmd::Ocr, "ocr escaneado buscable copiar imagen texto reconocimiento"),
     (Cmd::Folio, "folios foliado foliacion numerar expediente"),
     (Cmd::CheckNumbers, "faltan paginas faltantes perdidas desordenadas invertidas folios numeracion"),
     (Cmd::NumberPages, "numero pagina numeracion"),
     (Cmd::SignDigital, "dnie dni electronico token refirma certificado reniec firmar"),
     (Cmd::Handwriting, "escrito mano manuscrito cursiva transcribir historia clinica caligrafia"),
+    (Cmd::FillFromExcel, "combinar correspondencia plantilla cartas constancias certificados masivo campos"),
+    (Cmd::DetectFields, "formulario rellenable automatico lineas casillas"),
+    (Cmd::Tool(Tool::Field), "formulario rellenable casilla lista crear"),
     (Cmd::FormData, "campos encuesta respuestas tabla reunir recopilar datos"),
+    (Cmd::Tool(Tool::Snapshot), "captura pantalla recorte recortar imagen pedazo copiar"),
+    (Cmd::Elements, "panel lateral objetos insertados lista capas"),
+    (Cmd::About, "version licencia informacion programa autor"),
+    (Cmd::TwoWindows, "dividir pantalla ventana lado comparar dos"),
+    (Cmd::Reopens, "sesion anterior ultima recordar abiertos"),
+    (Cmd::TimeStamp, "sello tiempo tsa cronologico fecha hora rfc"),
+    (Cmd::Validate, "verificar validador comprobar indecopi reniec autentico informe firma"),
     (Cmd::SignMany, "lote masivo varias muchos firmar certificado"),
     (Cmd::SignDraw, "rubrica visto bueno firmar mano"),
     (Cmd::SignImage, "rubrica escaneada firmar quitar fondo transparente"),
@@ -32,9 +42,9 @@ const SYNONYMS: [(Cmd, &str); 43] = [
     (Cmd::ExtractPages, "sacar guardar paginas sueltas"),
     (Cmd::DeletePages, "borrar quitar hoja"),
     (Cmd::RotatePages, "rotar voltear enderezar vuelta"),
-    (Cmd::PageUp, "mover ordenar reordenar"),
-    (Cmd::PageDown, "mover ordenar reordenar"),
-    (Cmd::Protect, "clave cifrar encriptar bloquear password contrasena"),
+    (Cmd::PageUp, "mover ordenar reordenar arrastrar"),
+    (Cmd::PageDown, "mover ordenar reordenar arrastrar"),
+    (Cmd::Protect, "permisos impedir evitar imprimir copiar clave cifrar encriptar bloquear password contrasena"),
     (Cmd::Unlock, "clave descifrar desbloquear password"),
     (Cmd::RedactApply, "tachar ocultar censurar anonimizar"),
     (Cmd::Tool(Tool::Redact), "tachar ocultar censurar anonimizar negro"),
@@ -54,6 +64,7 @@ const SYNONYMS: [(Cmd, &str); 43] = [
     (Cmd::Watermark, "borrador copia confidencial"),
     (Cmd::Dossier, "caratula juntar unir"),
     (Cmd::Tool(Tool::EditText), "corregir modificar escribir cambiar"),
+    (Cmd::Tool(Tool::Paragraph), "corregir modificar escribir cambiar texto renglones"),
     (Cmd::Tool(Tool::Distance), "regla medir plano"),
 ];
 

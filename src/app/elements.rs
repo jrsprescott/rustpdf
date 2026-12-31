@@ -9,15 +9,18 @@ use super::form::{Form, FormKind};
 use super::paint::rgb;
 use super::*;
 use crate::cutout::{Backdrop, Ink, Picture, Recipe};
-use crate::gfx::{Align, Canvas, contains, inset, plain_height, plain_width};
+use crate::gfx::{Align, Canvas, inset, plain_height, plain_width};
 use crate::i18n::tr;
-use crate::pdfium::{IMAGE, Image, TextStyle, Typed};
-use crate::theme::{colorref, mix};
+use crate::pdfium::{Dash, Drawn, Ends, IMAGE, Image, Measured, TextStyle, Typed};
+use crate::theme::{Hue, colorref, mix};
 
 /// Alto de cada fila del panel.
-const ROW_H: i32 = 46;
-/// Alto de la barra que acompaña a lo elegido.
-const BAR_H: i32 = 38;
+const ROW_H: i32 = 54;
+/// Ancho del panel y alto de su cabecera.
+pub(super) const ELEMENTS_W: i32 = 252;
+const HEAD: i32 = 46;
+/// Con menos sitio para la página, el panel no se muestra.
+const MIN_ROOM: i32 = 560;
 /// Tamaños de letra que se ofrecen, en puntos.
 pub const SIZES: [u16; 16] = [6, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 60, 72];
 
@@ -58,6 +61,16 @@ pub enum Look {
     Italic,
     Color(Rgb),
     Width(f32),
+    Dash(Dash),
+    Fill(Option<Rgb>),
+    Opacity(u8),
+    Ends(Ends),
+}
+
+/// Tamaño de letra como se muestra: con un decimal si hace falta.
+pub(super) fn points(size: f32) -> String {
+    let text = format!("{size:.1}");
+    text.strip_suffix(".0").map_or(text.clone(), str::to_owned)
 }
 
 /// Qué se hará con una imagen cuando esté preparada.
@@ -91,28 +104,30 @@ fn fitted(area: Rect, aspect: f32) -> Rect {
     Rect { x0: cx - nw / 2.0, y0: cy - nh / 2.0, x1: cx + nw / 2.0, y1: cy + nh / 2.0 }
 }
 
-fn icon(kind: &str) -> &'static str {
+/// Icono y color con que se reconoce cada tipo de elemento.
+fn look_of(kind: &str) -> (&'static str, Hue) {
     match kind {
-        "Texto" => "\u{E8D2}",
-        IMAGE => "\u{E8B9}",
-        "Sello" => "\u{E73A}",
-        "Dibujo" => "\u{EDC6}",
-        "Rectángulo" => "\u{E739}",
-        "Elipse" => "\u{EA3A}",
-        "Medida" => "\u{E799}",
-        "Nota" => "\u{E70B}",
-        "Resaltado" | "Subrayado" | "Tachado" => "\u{E7E6}",
-        _ => "\u{E8F2}",
+        "Texto" => ("\u{E8D2}", Hue::Blue),
+        IMAGE => ("\u{E8B9}", Hue::Green),
+        "Sello" => ("\u{E73A}", Hue::Rose),
+        "Dibujo" => ("\u{EDC6}", Hue::Violet),
+        "Rectángulo" => ("\u{E739}", Hue::Violet),
+        "Elipse" => ("\u{EA3A}", Hue::Violet),
+        "Medida" => ("\u{ED5E}", Hue::Teal),
+        "Nota" => ("\u{E70B}", Hue::Amber),
+        _ => ("\u{E8F2}", Hue::Slate),
     }
 }
 
-fn is_drawn(kind: &str) -> bool {
+pub(super) fn is_drawn(kind: &str) -> bool {
     matches!(kind, "Rectángulo" | "Elipse" | "Dibujo")
 }
 
 /// Se le puede cambiar el color.
 fn has_color(info: &AnnotInfo) -> bool {
-    info.typed.is_some() || is_drawn(info.kind) || matches!(info.kind, "Resaltado" | "Subrayado" | "Tachado" | "Nota")
+    info.typed.is_some()
+        || is_drawn(info.kind)
+        || matches!(info.kind, "Resaltado" | "Subrayado" | "Ondulado" | "Tachado" | "Nota")
 }
 
 /// Renglones tal como se ven en el campo, también los que se partieron por falta de sitio.
@@ -188,8 +203,15 @@ impl App {
             Look::Italic => self.italic = !self.italic,
             Look::Color(color) => self.color = *color,
             Look::Width(width) => self.width = *width,
+            Look::Dash(dash) => self.dash = *dash,
+            Look::Fill(fill) => self.fill = *fill,
+            Look::Opacity(opacity) => self.opacity = *opacity,
+            Look::Ends(ends) => self.ends = *ends,
         }
-        if !matches!(look, Look::Color(_) | Look::Width(_)) {
+        let is_line = matches!(self.inline, Some(Inline { kind: InlineKind::Line(..), .. }));
+        // La letra de una línea del documento no es la que se prefiere para escribir.
+        let is_letter = matches!(look, Look::Font(_) | Look::Size(_) | Look::Bold | Look::Italic);
+        if !is_line && is_letter {
             let mut settings = self.settings.borrow_mut();
             settings.letter = crate::settings::Letter {
                 font: self.font.clone(),
@@ -210,17 +232,21 @@ impl App {
     fn restyle(&mut self, page: usize, annot: usize, info: &AnnotInfo, look: &Look) {
         if let Some(old) = &info.typed {
             let new = self.typed(old.at, old.lines.clone());
-            if new != **old && !matches!(look, Look::Width(_)) {
+            if new != **old {
                 self.replace_text(page, annot, new);
             }
             return;
         }
-        let (color, width) = match look {
-            Look::Color(color) if has_color(info) => (Some(*color), None),
-            Look::Width(width) if is_drawn(info.kind) => (None, Some(*width)),
-            _ => return,
-        };
-        self.worker.edit(Edit::Restyle { page, annot, color, width });
+        if let Some(m) = info.measured.as_deref() {
+            self.replace_measure(Measured { drawn: self.drawn(), ends: self.ends, ..m.clone() });
+            return;
+        }
+        if !is_drawn(info.kind) && !(has_color(info) && matches!(look, Look::Color(_))) {
+            return;
+        }
+        // Un resaltado es siempre translúcido por su cuenta: solo cambia de color.
+        let drawn = if is_drawn(info.kind) { self.drawn() } else { Drawn::plain(self.color, self.width) };
+        self.worker.edit(Edit::Restyle { page, annot, drawn });
         self.select(page, Some(annot));
     }
 
@@ -251,6 +277,14 @@ impl App {
         if let Some(typed) = info.as_ref().and_then(|i| i.typed.clone()) {
             self.adopt(&typed);
         }
+        if let Some(drawn) = info.as_ref().and_then(|i| i.drawn) {
+            (self.color, self.width) = (drawn.color, drawn.width);
+            (self.dash, self.opacity, self.fill) = (drawn.dash, drawn.opacity, drawn.fill);
+        }
+        if let Some(m) = info.as_ref().and_then(|i| i.measured.as_deref()) {
+            self.ends = m.ends;
+        }
+        self.dropped = self.dropped.filter(|_| self.picked.is_some());
         self.picked_data = info;
     }
 
@@ -271,6 +305,35 @@ impl App {
         let (target, rect) = (Target::Annot(info.index), info.rect);
         self.on_picked(page, Some((target, rect)), Some(info));
         self.drag = Drag::Object { page, target, original: rect, grip: Grip::Body, from: at, rect };
+    }
+
+    /// Texto del documento que se puede cambiar en ese punto: una letra suya.
+    fn line_at(&self, page: usize, at: Point) -> Option<usize> {
+        /// Cuánto se puede fallar, en partes de la página.
+        const NEAR: f32 = 0.012;
+        let text = &self.pages.get(&page)?.text;
+        text.nearest(at.0, at.1).filter(|i| text.chars[*i].rect.distance(at.0, at.1) <= NEAR)
+    }
+
+    /// Abre la línea del documento que hay en ese punto. `false` si no hay ninguna.
+    pub(super) fn open_line(&mut self, page: usize, at: Point) -> bool {
+        let Some(index) = self.line_at(page, at).filter(|_| !self.locked) else { return false };
+        self.drag = Drag::None;
+        self.worker.change(Change::Line { page, index });
+        true
+    }
+
+    /// Abre el texto del documento que está elegido.
+    pub(super) fn open_picked_line(&mut self) {
+        let Some((page, Target::Object(_), r)) = self.picked else { return };
+        let inside = |c: &crate::text::TextChar| {
+            !c.rect.is_empty() && r.contains((c.rect.x0 + c.rect.x1) / 2.0, (c.rect.y0 + c.rect.y1) / 2.0)
+        };
+        let found = self.pages.get(&page).and_then(|p| p.text.chars.iter().position(inside));
+        match found {
+            Some(index) => self.worker.change(Change::Line { page, index }),
+            None => self.warn("Aquí no hay texto que se pueda cambiar"),
+        }
     }
 
     /// Abre para cambiarlo algo que ya está insertado.
@@ -313,10 +376,6 @@ impl App {
 
     fn renew_inline_font(&mut self) {
         let size = self.text_size;
-        let is_line = matches!(self.inline, Some(Inline { kind: InlineKind::Line(..), .. }));
-        if is_line {
-            return;
-        }
         let font = self.inline_font(size);
         if let Some(inline) = &mut self.inline {
             inline.size = size;
@@ -345,10 +404,24 @@ impl App {
         let limit = ((page.x + page.w) as i32).min(area.right - self.px(14)) - left;
         let cover = match &i.kind {
             InlineKind::Again { cover, .. } => Some(to_rect(within(*cover, page, turns))),
-            _ => None,
+            InlineKind::Line(edit) => Some(to_rect(within(edit.line.rect, page, turns))),
+            InlineKind::New { .. } => None,
+        };
+        let top = match (&i.kind, cover) {
+            // De una línea ya escrita se sabe el recuadro de sus letras: se centra en él.
+            (InlineKind::Line(edit), Some(c)) if edit.paragraph.is_some() => c.top,
+            (InlineKind::Line(_), Some(c)) => (c.top + c.bottom - line) / 2,
+            _ => top,
         };
         let covered = cover.map_or(self.px(150), |c| c.right - left);
+        let paragraph = match &i.kind {
+            InlineKind::Line(edit) => edit.paragraph.as_ref(),
+            _ => None,
+        };
         let width = (widest + size as i32 + self.px(6)).max(covered).min(limit).max(self.px(40));
+        // El párrafo se reparte en el ancho que tiene en la página.
+        let width =
+            paragraph.map_or(width, |u| (to_rect(within(u.room, page, turns)).right - left + self.px(4)).min(limit));
         let tall = |l: &str| if l.is_empty() { line } else { plain_height(i.font, l, width).max(line) };
         let height: i32 = text.split('\n').map(tall).sum();
         let is_wrapped = widest > width;
@@ -366,13 +439,7 @@ impl App {
             set_on_page((0, 0, 0));
             return;
         };
-        let mut paper = [
-            0xFF_FFFF,
-            rgb(match &inline.kind {
-                InlineKind::Line(line, _) => line.style.color,
-                _ => self.color,
-            }),
-        ];
+        let mut paper = [0xFF_FFFF, rgb(self.color)];
         tint_pixels(&mut paper, self.tint);
         let (w, h) = ((r.right - r.left) as usize, (r.bottom - r.top) as usize);
         let mut pixels = vec![paper[0]; w * h];
@@ -426,7 +493,7 @@ impl App {
                 let mut edits = vec![Edit::Typed { page, typed, frame }];
                 if let Some(to) = *arrow_to {
                     let strokes = arrow((at.0 - 0.006, at.1 + 0.008), to, self.aspect(page));
-                    edits.insert(0, Edit::Ink { page, strokes, color: self.color, width: 1.0 });
+                    edits.insert(0, Edit::Ink { page, strokes, drawn: Drawn::plain(self.color, 1.0) });
                 }
                 self.worker.change(Change::Edit(edits));
                 self.select(page, None);
@@ -450,115 +517,49 @@ impl App {
         }
     }
 
-    // ---- Barra de lo elegido ----
-
-    /// Barra junto a lo que se escribe o se eligió, con sus botones.
-    pub(super) fn bar(&self) -> Option<(RECT, Vec<Hot>)> {
-        let is_free = self.is_ready() && self.modal.is_none() && !self.is_presenting() && !self.locked;
-        if !is_free || matches!(self.drag, Drag::Object { .. }) {
-            return None;
-        }
-        let (gap, tall, area) = (self.px(8), self.px(28), self.area());
-        let swatch = self.px(22);
-        let mut cells: Vec<(Option<Item>, i32)> = Vec::new();
-        let space = (None, gap);
-        let letter = [
-            (Some(Item::Font), self.px(136)),
-            (Some(Item::Size), self.px(48)),
-            space,
-            (Some(Item::Bold), tall),
-            (Some(Item::Italic), tall),
-        ];
-        let colors = COLORS.map(|c| (Some(Item::Color(c)), swatch));
-        let anchor = if let Some(inline) = &self.inline {
-            if matches!(inline.kind, InlineKind::Line(..)) {
-                return None;
-            }
-            cells.extend(letter);
-            cells.push(space);
-            cells.extend(colors);
-            self.inline_rect(inline)?
-        } else {
-            let (page, _, rect) = self.picked?;
-            let info = self.picked_info();
-            if info.is_some_and(|i| i.typed.is_some()) {
-                cells.extend(letter);
-                cells.push(space);
-            }
-            if info.is_some_and(has_color) {
-                cells.extend(colors);
-                cells.push(space);
-            }
-            if info.is_some_and(|i| is_drawn(i.kind)) {
-                cells.extend(WIDTHS.map(|w| (Some(Item::Width(w)), swatch)));
-                cells.push(space);
-            }
-            if info.is_some_and(|i| i.kind == IMAGE) {
-                cells.push((Some(Item::EditPicked), text_width(self.fonts.text, self.edit_label()) + self.px(44)));
-                cells.push(space);
-            } else if info.is_some_and(|i| i.typed.is_some() || i.is_note) {
-                cells.push((Some(Item::EditPicked), tall));
-            }
-            cells.push((Some(Item::DeletePicked), tall));
-            self.rect_on_screen(page, rect)?
-        };
-        if anchor.bottom < area.top || anchor.top > area.bottom {
-            return None;
-        }
-        let pad = self.px(6);
-        let width = cells.iter().map(|c| c.1).sum::<i32>() + pad * 2;
-        let left = anchor.left.min(area.right - width - self.px(16)).max(area.left + self.px(4));
-        let (height, away) = (self.px(BAR_H), self.px(12));
-        let above = anchor.top - height - away;
-        let top = if above >= area.top + self.px(4) {
-            above
-        } else if anchor.bottom + away + height <= area.bottom {
-            anchor.bottom + away
-        } else {
-            area.top + self.px(4)
-        };
-        let frame = rect(left, top, width, height);
-        let mut x = left + pad;
-        let mut hots = Vec::new();
-        for (item, width) in cells {
-            if let Some(item) = item {
-                hots.push(Hot { rect: rect(x, top + (height - tall) / 2, width, tall), item });
-            }
-            x += width;
-        }
-        Some((frame, hots))
-    }
-
-    /// Todo lo que responde al ratón, con la barra por encima.
-    pub(super) fn all_hots(&self) -> Vec<Hot> {
-        let mut all = self.hots.clone();
-        all.extend(self.bar().into_iter().flat_map(|b| b.1));
-        all
-    }
-
-    pub(super) fn is_on_bar(&self, x: i32, y: i32) -> bool {
-        self.bar().is_some_and(|(frame, _)| contains(&frame, x, y))
-    }
-
-    pub(super) fn edit_label(&self) -> &'static str {
-        if self.picked_info().is_some_and(|i| i.kind == IMAGE) { "Mejorar imagen" } else { "Editar" }
-    }
-
-    pub(super) fn paint_bar(&self, c: &Canvas) {
-        let Some((frame, hots)) = self.bar() else { return };
-        c.shadow(frame, self.px(10), self.px(10), 50);
-        c.round(frame, self.px(10), Some(self.theme.popover), Some(self.theme.border));
-        for hot in &hots {
-            self.paint_hot(c, hot);
-        }
-    }
-
     // ---- Panel ----
+
+    /// Se ve el panel derecho. En un documento firmado no se inserta nada, y en una ventana estrecha estorbaría.
+    pub(super) fn has_elements(&self) -> bool {
+        let is_wanted = self.is_ready() && !self.locked && !self.full_screen && self.settings.borrow().shows_elements;
+        let side = if self.has_side() { SIDE_W } else { 0 };
+        let chat = if self.has_chat() { chat::CHAT_W } else { 0 };
+        is_wanted && self.client().0 >= self.px(side + chat + ELEMENTS_W + MIN_ROOM)
+    }
+
+    /// Todo el panel, con su cabecera.
+    pub(super) fn elements_panel(&self) -> RECT {
+        let area = self.area();
+        RECT { left: area.right, right: area.right + self.px(ELEMENTS_W), ..area }
+    }
+
+    fn elements_area(&self) -> RECT {
+        let all = self.elements_panel();
+        RECT { top: all.top + self.px(HEAD), ..all }
+    }
+
+    pub(super) fn scroll_elements(&mut self, by: i32) {
+        let a = self.elements_area();
+        let hidden = (self.elements_height() - (a.bottom - a.top)).max(0);
+        self.elements_scroll = (self.elements_scroll + by).clamp(0, hidden);
+        self.place();
+        self.redraw();
+    }
+
+    pub(super) fn toggle_elements(&mut self) {
+        let shows = !self.has_elements();
+        self.settings.borrow_mut().shows_elements = shows;
+        self.settings.borrow().save();
+        self.resize();
+        if shows && !self.has_elements() {
+            self.warn("La ventana es estrecha para este panel. Ensánchala para verlo");
+        }
+        self.request_elements();
+    }
 
     /// Pide lo insertado en todo el documento, si el panel está a la vista.
     pub(super) fn request_elements(&mut self) {
-        let is_visible = self.has_side() && self.side == Side::Elements;
-        if is_visible && !self.lists_elements {
+        if self.has_elements() && !self.lists_elements {
             self.lists_elements = true;
             self.elements.clear();
             self.worker.elements(0..self.layout.len());
@@ -568,7 +569,7 @@ impl App {
     /// Una página cambió, o todas: lo que se sabía de ellas ya no vale.
     pub(super) fn renew_elements(&mut self, page: Option<usize>) {
         match page {
-            Some(page) if self.lists_elements && self.side == Side::Elements => self.worker.elements([page]),
+            Some(page) if self.lists_elements && self.has_elements() => self.worker.elements([page]),
             _ => {
                 self.lists_elements = false;
                 self.request_elements();
@@ -578,8 +579,8 @@ impl App {
 
     pub(super) fn on_elements(&mut self, page: usize, annots: Vec<AnnotInfo>) {
         self.elements.insert(page, annots);
-        if self.side == Side::Elements && self.is_shown {
-            self.scroll_side(self.side_scroll);
+        if self.has_elements() && self.is_shown {
+            self.scroll_elements(0);
         }
     }
 
@@ -596,15 +597,18 @@ impl App {
     }
 
     pub(super) fn place_elements(&self, hots: &mut Vec<Hot>) {
-        let (a, row) = (self.side_area(), self.px(ROW_H));
+        let (a, row) = (self.elements_area(), self.px(ROW_H));
+        let (all, size) = (self.elements_panel(), self.px(28));
+        let close = rect(all.right - size - self.px(9), all.top + self.px(9), size, size);
+        hots.push(Hot { rect: close, item: Item::ElementsClose });
         let count = self.elements.values().map(Vec::len).sum::<usize>();
-        let first = ((self.side_scroll - self.px(6)) / row).max(0) as usize;
+        let first = ((self.elements_scroll - self.px(6)) / row).max(0) as usize;
         for i in first..count {
-            let top = a.top + self.px(6) + row * i as i32 - self.side_scroll;
+            let top = a.top + self.px(6) + row * i as i32 - self.elements_scroll;
             if top >= a.bottom {
                 break;
             }
-            let r = rect(a.left + self.px(5), top, a.right - a.left - self.px(11), row - self.px(3));
+            let r = rect(a.left + self.px(8), top, a.right - a.left - self.px(16), row - self.px(3));
             let shown = RECT { top: r.top.max(a.top), bottom: r.bottom.min(a.bottom), ..r };
             if shown.bottom - shown.top < self.px(10) {
                 continue;
@@ -629,16 +633,79 @@ impl App {
         }
     }
 
-    pub(super) fn paint_elements(&self, c: &Canvas, a: RECT) {
+    /// Ficha de color con el icono de un tipo de elemento. El punto lleva el color real del elemento.
+    pub(super) fn paint_kind(&self, c: &Canvas, kind: &str, r: RECT, dot: Option<Rgb>) {
         let t = &self.theme;
+        let radius = self.px(9);
+        let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        let at = |x: i32, y: i32| ((cx + self.px(x)) as f32, (cy + self.px(y)) as f32);
+        let thick = self.dpi as f32 / 96.0;
+        // Las marcas de texto se reconocen por lo que hacen: una letra marcada igual.
+        let line = match kind {
+            "Resaltado" => {
+                c.round(r, radius, Some(if t.is_dark { 0xE8_C547 } else { 0xFF_E066 }), None);
+                c.text(self.fonts.bold, "A", r, 0x1C_2333, Align::Center);
+                return;
+            }
+            "Subrayado" => Some(vec![at(-6, 9), at(6, 9)]),
+            "Ondulado" => Some((-3..=3).map(|i| at(i * 2, if i % 2 == 0 { 10 } else { 8 })).collect()),
+            "Tachado" => Some(vec![at(-8, 1), at(8, 1)]),
+            _ => None,
+        };
+        if let Some(line) = line {
+            let hue = if kind == "Tachado" { Hue::Red } else { Hue::Indigo };
+            c.round(r, radius, Some(t.soft(hue)), None);
+            c.text(self.fonts.bold, "A", r, t.text, Align::Center);
+            c.line(&line, t.hue(hue), 1.8 * thick);
+            return;
+        }
+        let (glyph, hue) = look_of(kind);
+        c.round(r, radius, Some(t.soft(hue)), None);
+        c.text(self.fonts.icons, glyph, r, t.hue(hue), Align::Center);
+        if let Some(color) = dot {
+            let k = self.px(10);
+            let spot = rect(r.right - k + self.px(2), r.bottom - k + self.px(2), k, k);
+            c.ellipse(spot, Some(rgb(color)), Some((t.surface, 1.6 * thick)));
+        }
+    }
+
+    pub(super) fn paint_elements(&self, c: &Canvas) {
+        let (t, panel, a) = (&self.theme, self.elements_panel(), self.elements_area());
+        c.fill(panel, t.surface);
+        c.fill(RECT { right: panel.left + 1, ..panel }, t.border);
         let all: Vec<(usize, &AnnotInfo)> = self.listed().collect();
+        let head = RECT { left: panel.left + self.px(16), bottom: a.top, ..panel };
+        c.text(self.fonts.bold, "Elementos", head, t.text, Align::Left);
+        if !all.is_empty() {
+            let count = all.len().to_string();
+            let left = head.left + text_width(self.fonts.bold, "Elementos") + self.px(8);
+            let width = plain_width(self.fonts.small, &count) + self.px(14);
+            let pill = rect(left, (head.top + head.bottom - self.px(20)) / 2, width, self.px(20));
+            c.round(pill, self.px(10), Some(t.soft(Hue::Blue)), None);
+            c.plain(self.fonts.small, &count, pill, t.accent, Align::Center);
+        }
+        c.clipped(RECT { left: a.left + 1, ..a }, || self.paint_rows(c, a, &all));
+    }
+
+    fn paint_rows(&self, c: &Canvas, a: RECT, all: &[(usize, &AnnotInfo)]) {
+        let t = &self.theme;
         if all.is_empty() {
-            let text = if self.elements.len() < self.layout.len() {
+            let is_searching = self.elements.len() < self.layout.len();
+            let text = if is_searching {
                 "Buscando…"
             } else {
                 "Todavía no hay nada insertado. Aquí aparecerán los textos, imágenes, firmas, sellos, dibujos y notas."
             };
-            c.text(self.fonts.small, text, inset(a, self.px(14)), t.muted, Align::Wrap);
+            // Una muestra de lo que se podrá ver aquí.
+            let (size, gap) = (self.px(34), self.px(8));
+            let kinds = ["Texto", IMAGE, "Dibujo", "Nota", "Medida"];
+            let mut x = (a.left + a.right - (size + gap) * kinds.len() as i32 + gap) / 2;
+            for kind in kinds.iter().filter(|_| !is_searching) {
+                self.paint_kind(c, kind, rect(x, a.top + self.px(22), size, size), None);
+                x += size + gap;
+            }
+            let r = RECT { top: a.top + self.px(if is_searching { 12 } else { 72 }), ..inset(a, self.px(18)) };
+            c.text(self.fonts.small, text, r, t.muted, Align::Wrap);
         }
         for hot in &self.hots {
             let (r, Item::Element(i)) = (hot.rect, hot.item) else { continue };
@@ -647,34 +714,37 @@ impl App {
             let is_near = matches!(self.hover.or(self.focused),
                 Some(Item::Element(h) | Item::ElementEdit(h) | Item::ElementDelete(h)) if h == i);
             // Una fila a medio salir se dibuja entera: el recorte del panel quita lo que sobra.
-            let top = a.top + self.px(6) + self.px(ROW_H) * i as i32 - self.side_scroll;
+            let top = a.top + self.px(6) + self.px(ROW_H) * i as i32 - self.elements_scroll;
             let r = RECT { top, bottom: top + self.px(ROW_H - 3), ..r };
             if is_picked {
-                c.round(r, self.px(8), Some(mix(t.surface, t.accent, 40)), None);
+                c.round(r, self.px(11), Some(mix(t.surface, t.accent, 34)), Some(mix(t.surface, t.accent, 110)));
             } else if is_near {
-                c.round(r, self.px(8), Some(t.hover), None);
+                c.round(r, self.px(11), Some(t.hover), None);
             }
-            let sign = RECT { right: r.left + self.px(32), ..r };
-            c.text(self.fonts.icons, icon(info.kind), sign, if is_picked { t.accent } else { t.muted }, Align::Center);
+            let size = self.px(34);
+            let sign = rect(r.left + self.px(8), (r.top + r.bottom - size) / 2, size, size);
+            let dot = info.drawn.map(|d| d.color).or(info.typed.as_ref().map(|x| x.style.color));
+            self.paint_kind(c, info.kind, sign, dot);
             let has_buttons = (is_near || is_picked) && !self.locked;
-            let right = r.right - self.px(if has_buttons { 58 } else { 6 });
+            let right = r.right - self.px(if has_buttons { 60 } else { 8 });
             let middle = (r.top + r.bottom) / 2;
             let (title, detail) = Self::row_text(*page, info);
-            let first = RECT { left: sign.right, top: r.top + self.px(4), right, bottom: middle + self.px(2) };
+            let left = sign.right + self.px(11);
+            let first = RECT { left, top: r.top + self.px(6), right, bottom: middle + self.px(3) };
             c.plain(self.fonts.note, &title, first, t.text, Align::Left);
-            let second = RECT { top: middle, bottom: r.bottom - self.px(4), ..first };
+            let second = RECT { top: middle + self.px(1), bottom: r.bottom - self.px(6), ..first };
             c.plain(self.fonts.small, &detail, second, t.muted, Align::Left);
             if has_buttons {
                 for button in &self.hots {
-                    let glyph = match button.item {
-                        Item::ElementEdit(b) if b == i => "\u{E70F}",
-                        Item::ElementDelete(b) if b == i => "\u{E74D}",
+                    let (glyph, color) = match button.item {
+                        Item::ElementEdit(b) if b == i => ("\u{E70F}", t.accent),
+                        Item::ElementDelete(b) if b == i => ("\u{E74D}", t.error),
                         _ => continue,
                     };
                     if self.hover == Some(button.item) {
-                        c.round(button.rect, self.px(6), Some(mix(t.hover, t.accent, 60)), None);
+                        c.round(button.rect, self.px(8), Some(mix(t.surface, color, 50)), None);
                     }
-                    c.text(self.fonts.icons, glyph, button.rect, t.text, Align::Center);
+                    c.text(self.fonts.icons, glyph, button.rect, color, Align::Center);
                 }
             }
         }

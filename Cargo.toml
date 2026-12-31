@@ -1,9 +1,9 @@
 [workspace]
-members = ["vista"]
+members = ["consola", "vista"]
 
 [package]
 name = "rustpdf"
-version = "1.9.0"
+version = "1.10.0"
 edition = "2024"
 description = "Lector y editor de PDF ligero para Windows"
 license = "MIT"
@@ -12,6 +12,7 @@ publish = false
 [dependencies]
 memchr = "2"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+calamine = { version = "0.40", default-features = false }
 rust_xlsxwriter = "0.107"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 windows-sys = { version = "0.61", features = [
@@ -38,6 +39,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_SystemInformation",
+    "Win32_System_Time",
     "Win32_UI_Controls",
     "Win32_UI_Controls_Dialogs",
     "Win32_UI_HiDpi",

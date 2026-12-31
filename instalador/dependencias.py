@@ -35,7 +35,7 @@ def imports(path):
 
 
 root = pathlib.Path(sys.argv[1])
-files = [f for f in root.rglob("*") if f.suffix.lower() in (".exe", ".dll")]
+files = [f for f in root.rglob("*") if f.suffix.lower() in (".com", ".exe", ".dll")]
 assert files, "no hay ejecutables que comprobar"
 missing = []
 for file in files:

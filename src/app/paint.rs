@@ -9,8 +9,8 @@ use crate::gfx::{Align, Canvas, inset};
 use crate::i18n::tr;
 use crate::pdfium::Markup;
 use crate::ribbon::Icon;
-use crate::signature::{Integrity, Revocation, Trust};
-use crate::theme::{Color, mix};
+use crate::signature::{Integrity, Revocation, Trust, Verdict};
+use crate::theme::{Color, Hue, mix};
 
 const HIT: Color = 0xFF_D700;
 const CURRENT_HIT: Color = 0xFF_7800;
@@ -42,6 +42,9 @@ impl App {
             }
             if self.has_side() {
                 self.paint_side(&c);
+            }
+            if self.has_elements() {
+                self.paint_elements(&c);
             }
             if self.has_chat() {
                 self.paint_chat(&c);
@@ -150,8 +153,25 @@ impl App {
                 } else if hovered && enabled {
                     c.round(r, self.px(7), Some(t.hover), None);
                 }
-                if let Icon::Glyph(g) = b.icon {
+                let Icon::Glyph(g) = b.icon else { return };
+                // En la barra de título cada botón lleva el color de su familia; la de estado es discreta.
+                let is_top = r.bottom <= self.px(TITLE_H) && !matches!(b.cmd, Cmd::PrevHit | Cmd::NextHit);
+                if !is_top {
                     c.text(self.fonts.icons, g, r, ink, Align::Center);
+                    return;
+                }
+                let hue = b.cmd.hue();
+                let tile = inset(r, self.px(1));
+                if enabled {
+                    let back = if hovered { mix(t.surface, t.hue(hue), 70) } else { t.soft(hue) };
+                    c.round(tile, self.px(9), Some(back), None);
+                }
+                c.text(self.fonts.icons, g, r, if enabled { t.hue(hue) } else { ink }, Align::Center);
+                if b.cmd == Cmd::Save && self.is_dirty() {
+                    // Quedan cambios sin guardar.
+                    let k = self.px(9);
+                    let dot = rect(r.right - k, r.top, k, k);
+                    c.ellipse(dot, Some(t.hue(Hue::Amber)), Some((t.surface, 1.5)));
                 }
             }
             Item::Ribbon(b) => self.paint_ribbon_button(c, b, r, hovered && enabled, ink),
@@ -180,10 +200,14 @@ impl App {
             }
             Item::Color(color) => {
                 let current = if self.uses_highlight() { self.highlight } else { self.color };
+                // Siempre redondo, aunque la celda sea más alta que ancha.
+                let side = (r.right - r.left).min(r.bottom - r.top);
+                let dot = rect((r.left + r.right - side) / 2, (r.top + r.bottom - side) / 2, side, side);
                 if current == color {
-                    c.ellipse(inset(r, self.px(1)), None, Some((t.accent, 2.0)));
+                    c.ellipse(inset(dot, self.px(2)), None, Some((t.accent, 1.8)));
                 }
-                c.ellipse(inset(r, self.px(5)), Some(rgb(color)), Some((t.border, 1.0)));
+                let grown = if hovered && current != color { 4 } else { 5 };
+                c.ellipse(inset(dot, self.px(grown)), Some(rgb(color)), Some((t.border, 1.0)));
             }
             Item::Width(v) => {
                 if self.width == v {
@@ -202,7 +226,7 @@ impl App {
                 let arrow = RECT { left: r.right - self.px(17), ..r };
                 c.text(self.fonts.mini, "\u{E70D}", arrow, t.muted, Align::Center);
                 let inner = RECT { left: r.left + self.px(7), right: arrow.left, ..r };
-                let text = if hot.item == Item::Font { self.font.clone() } else { self.text_size.to_string() };
+                let text = if hot.item == Item::Font { self.font.clone() } else { elements::points(self.text_size) };
                 c.plain(self.fonts.small, &text, inner, t.text, Align::Left);
             }
             Item::Bold | Item::Italic => {
@@ -223,7 +247,7 @@ impl App {
                 let icon = if has_label { RECT { right: r.left + self.px(32), ..r } } else { r };
                 let glyph = match hot.item {
                     Item::DeletePicked => "\u{E74D}",
-                    _ if has_label => "\u{E771}",
+                    _ if has_label && !self.is_text_picked => "\u{E771}",
                     _ => "\u{E70F}",
                 };
                 c.text(self.fonts.icons, glyph, icon, t.text, Align::Center);
@@ -236,7 +260,6 @@ impl App {
                     Side::Thumbs => "Páginas",
                     Side::Outline => "Índice",
                     Side::Signatures => "Firmas",
-                    Side::Elements => "Elementos",
                 };
                 let color = if self.side == side { t.accent } else { t.muted };
                 let pill = inset(r, self.px(2));
@@ -263,14 +286,27 @@ impl App {
                 let size = self.px(40);
                 let back = rect((r.left + r.right - size) / 2, r.top + self.px(12), size, size);
                 if matches!(b.icon, Icon::Glyph(_)) {
-                    c.round(back, self.px(12), Some(mix(t.surface, t.accent, 30)), None);
+                    c.round(back, self.px(12), Some(t.soft(b.cmd.hue())), None);
                 }
-                self.paint_icon(c, b.icon, back, t.accent);
+                self.paint_icon(c, b.icon, back, t.hue(b.cmd.hue()));
                 let label =
                     RECT { left: r.left + self.px(4), right: r.right - self.px(4), top: back.bottom + self.px(4), ..r };
                 c.text(self.fonts.note, b.label, label, t.text, Align::Center);
             }
             Item::Recent(i) => self.paint_recent(c, i, r, hovered),
+            Item::ElementsClose => {
+                if hovered {
+                    c.round(r, self.px(8), Some(t.hover), None);
+                }
+                c.text(self.fonts.icons, "\u{E711}", r, t.muted, Align::Center);
+            }
+            Item::Reopen => {
+                c.round(r, self.px(9), Some(if hovered { t.hover } else { t.surface }), Some(t.border));
+                let icon = RECT { left: r.left + self.px(8), right: r.left + self.px(32), ..r };
+                c.text(self.fonts.icons, "\u{E81C}", icon, t.accent, Align::Center);
+                let text = RECT { left: icon.right + self.px(4), ..r };
+                c.text(self.fonts.text, "Reabrir lo último", text, t.text, Align::Left);
+            }
             Item::Banner => self.paint_banner(c, r),
             Item::Danger => self.paint_danger(c, r),
             Item::Update => {
@@ -323,17 +359,32 @@ impl App {
     fn paint_ribbon_button(&self, c: &Canvas, b: &Button, r: RECT, hovered: bool, ink: Color) {
         let t = &self.theme;
         let active = self.is_active(b.cmd);
+        let (color, enabled) = (t.hue(b.cmd.hue()), self.can_run(b.cmd));
         if active {
-            c.round(r, self.px(9), Some(mix(t.surface, t.accent, 36)), None);
+            c.round(r, self.px(10), Some(mix(t.surface, color, 30)), None);
         } else if hovered {
-            c.round(r, self.px(9), Some(t.hover), None);
+            c.round(r, self.px(10), Some(mix(t.surface, color, 16)), None);
         }
-        let ink = if active { t.accent } else { ink };
         let compact = r.right - r.left < self.px(50);
         let icon = if compact { r } else { RECT { bottom: r.top + self.px(38), top: r.top + self.px(2), ..r } };
-        self.paint_icon(c, b.icon, icon, ink);
+        if enabled && matches!(b.icon, Icon::Glyph(_) | Icon::Line) {
+            // Ficha del color de su familia: llena si es lo que se está usando.
+            let k = self.px(32);
+            let (x, y) = ((icon.left + icon.right - k) / 2, (icon.top + icon.bottom - k) / 2);
+            let tile = rect(x, y, k, k);
+            let back = match (active, hovered) {
+                (true, _) => color,
+                (_, true) => mix(t.surface, color, 72),
+                _ => t.soft(b.cmd.hue()),
+            };
+            c.round(tile, self.px(10), Some(back), None);
+            self.paint_icon(c, b.icon, icon, if active { t.on_accent } else { color });
+        } else {
+            self.paint_icon(c, b.icon, icon, ink);
+        }
         if !compact {
-            c.text(self.fonts.small, b.label, RECT { top: r.top + self.px(36), ..r }, ink, Align::Center);
+            let ink = if active { color } else { ink };
+            c.text(self.fonts.small, b.label, RECT { top: r.top + self.px(38), ..r }, ink, Align::Center);
         }
     }
 
@@ -483,28 +534,24 @@ impl App {
         let mut y = a.top + self.px(8) - self.side_scroll;
         for s in &self.signatures {
             let card = rect(a.left + self.px(8), y, a.right - a.left - self.px(16), self.px(CARD_H));
-            let (color, state) = match (s.integrity, s.trust) {
-                (Integrity::Broken, _) => (t.error, "No válida"),
-                _ if s.revocation == Revocation::Revoked => (t.error, "Certificado revocado"),
-                (_, Trust::Trusted) if s.extended_later => (t.ok, "Válida hasta su firma"),
-                (_, Trust::Trusted) => (t.ok, "Válida"),
-                (_, Trust::Unsuitable) => (t.warn, "No apto para firmar"),
-                (_, Trust::Expired) => (t.warn, "Certificado no vigente"),
-                (_, Trust::UnknownIssuer) => (t.warn, "Emisor no reconocido"),
+            let (verdict, state) = s.verdict();
+            let color = match verdict {
+                Verdict::Good => t.ok,
+                Verdict::Doubtful => t.warn,
+                Verdict::Bad => t.error,
             };
             c.round(card, self.px(10), Some(t.raised), Some(t.border));
             let r = inset(card, self.px(10));
             c.text(self.fonts.bold, state, RECT { bottom: r.top + self.px(20), ..r }, color, Align::Left);
             let date = if s.date.is_empty() { "Sin fecha declarada" } else { &s.date };
-            let mut detail = format!("{}\n{date}\nEmisor: {}", s.signer, s.issuer);
-            detail.push_str(match s.revocation {
-                Revocation::Pending => "\nRevocación: consultando…",
-                Revocation::Good => "\nRevocación: no figura como revocado.",
-                Revocation::Revoked => "\nRevocación: REVOCADO.",
-                Revocation::RevokedLater => "\nRevocación: revocado después de la fecha declarada de la firma.",
-                Revocation::Unavailable => "\nRevocación: no se pudo consultar.",
-                Revocation::Skipped => "",
-            });
+            let mut detail = format!("{}\n{date} · {}\nEmisor: {}", s.signer, tr(&s.clock_text()), s.issuer);
+            if s.is_accredited {
+                detail.push_str("\nEntidad acreditada por el Indecopi.");
+            }
+            let revocation = s.revocation_text();
+            if !revocation.is_empty() {
+                detail.push_str(&format!("\n{revocation}"));
+            }
             if !s.reason.is_empty() {
                 detail.push_str(&format!("\nMotivo: {}", s.reason));
             }
@@ -528,7 +575,6 @@ impl App {
             Side::Thumbs => self.paint_thumbs(c, list),
             Side::Outline => self.paint_outline(c, list),
             Side::Signatures => self.paint_signatures(c, list),
-            Side::Elements => self.paint_elements(c, list),
         });
     }
 
@@ -551,6 +597,17 @@ impl App {
             let label = rect(a.left, r.bottom + self.px(4), a.right - a.left, self.px(18));
             let color = if page == current { t.accent } else { t.muted };
             c.text(self.fonts.small, &(page + 1).to_string(), label, color, Align::Center);
+        }
+        // Dónde quedaría lo que se arrastra.
+        if let Drag::Pages { pages, before: Some(before), .. } = &self.drag {
+            let y = a.top + tops[*before] - self.side_scroll - self.px(6);
+            let line = rect(a.left + self.px(10), y - self.px(2), a.right - a.left - self.px(20), self.px(3));
+            c.round(line, self.px(2), Some(t.accent), None);
+            if pages.len() > 1 {
+                let badge = rect(a.right - self.px(44), y - self.px(11), self.px(28), self.px(21));
+                c.round(badge, self.px(10), Some(t.accent), None);
+                c.text(self.fonts.small, &pages.len().to_string(), badge, t.on_accent, Align::Center);
+            }
         }
     }
 
@@ -641,6 +698,24 @@ impl App {
             _ => self.picked.map(|(p, _, r)| (p, r)),
         };
         if let Some(r) = moving.and_then(|(p, r)| self.rect_on_screen(p, r)) {
+            let k = self.px(5);
+            if let Some((page, m)) = self.measure_shown() {
+                // Una medida se ajusta por sus puntos.
+                let on_screen = |p: &Point| self.rect_on_screen(page, Rect { x0: p.0, y0: p.1, x1: p.0, y1: p.1 });
+                let mut points: Vec<RECT> = m.points.iter().filter_map(on_screen).collect();
+                if matches!(self.drag, Drag::Object { .. }) {
+                    points.extend(points.first().copied().filter(|_| m.is_area));
+                    let line: Vec<_> = points.iter().map(|p| (p.left as f32, p.top as f32)).collect();
+                    c.line(&line, rgb(m.drawn.color), (f64::from(m.drawn.width) * self.scale()).max(1.0) as f32);
+                }
+                for p in points {
+                    let spot = rect(p.left - k, p.top - k, k * 2, k * 2);
+                    c.ellipse(spot, Some(PAPER), Some((LIGHT.accent, 2.0)));
+                }
+                return;
+            }
+            // Algo separado, para no tapar el borde de lo elegido.
+            let r = inset(r, -self.px(4));
             c.outline(r, LIGHT.accent, 1.5);
             let k = self.px(4);
             let corners = [(r.left, r.top), (r.right, r.top), (r.left, r.bottom), (r.right, r.bottom)];
@@ -650,17 +725,8 @@ impl App {
         }
         if let (Some(i), None) = (&self.inline, &self.modal) {
             // Recuadro del campo donde se escribe.
-            if !matches!(i.kind, InlineKind::Line(..)) {
-                if let Some(r) = self.inline_rect(i) {
-                    c.ring(inset(r, -self.px(4)), self.px(3), LIGHT.accent, 1.5);
-                }
-                return;
-            }
-            let page = self.layout.rect(i.page).map(|r| self.on_screen(r));
-            if let Some(r) = page {
-                let (x, y) = ((r.x + f64::from(i.at.0) * r.w) as f32, (r.y + f64::from(i.at.1) * r.h) as f32);
-                c.line(&[(x - 3.0, y - 3.0), (x + 60.0, y - 3.0)], LIGHT.accent, 2.0);
-                c.line(&[(x - 3.0, y - 3.0), (x - 3.0, y + 20.0)], LIGHT.accent, 2.0);
+            if let Some(r) = self.inline_rect(i) {
+                c.ring(inset(r, -self.px(4)), self.px(3), LIGHT.accent, 1.5);
             }
         }
     }
@@ -691,9 +757,9 @@ impl App {
                     (Tool::Redact, Some(r)) => c.outline(r, LIGHT.error, 2.0),
                     (Tool::Ellipse, Some(r)) => c.ellipse(r, None, Some((color, width))),
                     (Tool::Arrow, _) => arrow(*from, *to, self.aspect(*page)).iter().for_each(|s| line(*page, s)),
-                    (Tool::Link, Some(r)) => c.outline(r, LIGHT.accent, 2.0),
+                    (Tool::Link | Tool::Snapshot | Tool::Field, Some(r)) => c.outline(r, LIGHT.accent, 2.0),
                     (Tool::Distance, _) => {
-                        dimension(*from, *to, self.aspect(*page)).iter().for_each(|s| line(*page, s));
+                        line(*page, &[*from, *to]);
                         self.paint_measure(c, *page, *to, &self.scale_used().distance(*from, *to, self.paper(*page)));
                     }
                     (Tool::Callout, _) => arrow(*to, *from, self.aspect(*page)).iter().for_each(|s| line(*page, s)),
@@ -770,6 +836,8 @@ impl App {
                 if !self.settings.borrow().recent.is_empty() {
                     c.text(self.fonts.heading, "Recientes", line(self.px(156)), t.text, Align::Left);
                 }
+                let foot = RECT { top: area.bottom - self.px(30), ..area };
+                c.plain(self.fonts.small, concat!("RustPDF ", env!("CARGO_PKG_VERSION")), foot, t.muted, Align::Center);
                 return;
             }
         }
@@ -789,7 +857,7 @@ impl App {
         let Some(recent) = settings.recent.get(i) else { return };
         c.round(r, self.px(11), Some(if hovered { t.hover } else { t.surface }), Some(t.border));
         let icon = RECT { left: r.left + self.px(6), right: r.left + self.px(44), ..r };
-        c.text(self.fonts.ribbon, "\u{EA90}", icon, t.accent, Align::Center);
+        c.text(self.fonts.ribbon, "\u{EA90}", icon, t.hue(Hue::Red), Align::Center);
         let name = recent.path.file_name().unwrap_or_default().to_string_lossy();
         let folder = recent.path.parent().map(|p| p.display().to_string()).unwrap_or_default();
         let half = (r.top + r.bottom) / 2;
@@ -873,6 +941,12 @@ impl App {
             | Item::Italic
             | Item::EditPicked
             | Item::DeletePicked
+            | Item::Drop(_)
+            | Item::Dash(_)
+            | Item::Ends(_)
+            | Item::Accept
+            | Item::CornerBack
+            | Item::ElementsClose
             | Item::ElementEdit(_)
             | Item::ElementDelete(_) => self.item_name(hot.item),
             _ => return,

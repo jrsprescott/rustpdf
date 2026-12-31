@@ -1,7 +1,7 @@
 //! Órdenes del programa y su distribución en la cinta.
 
 use crate::pdfium::{Markup, Rgb};
-use crate::theme::Color;
+use crate::theme::{Color, Hue};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
@@ -18,15 +18,21 @@ pub enum Tool {
     Arrow,
     Eraser,
     EditText,
+    /// Cambiar un párrafo entero.
+    Paragraph,
     EditObject,
     /// Dibujar o cambiar un enlace.
     Link,
+    /// Dibujar o quitar un campo rellenable.
+    Field,
     /// Medir una distancia.
     Distance,
     /// Medir un área marcando sus esquinas.
     Area,
     /// Marcar una zona para censurarla.
     Redact,
+    /// Copiar una zona como imagen.
+    Snapshot,
     /// Colocar la firma o la imagen elegida.
     Place,
 }
@@ -106,10 +112,26 @@ pub enum Cmd {
     Handwriting,
     /// Datos de varios formularios a una hoja de Excel.
     FormData,
+    /// Crear los campos de un formulario impreso.
+    DetectFields,
+    /// Un documento por cada fila de un libro de Excel.
+    FillFromExcel,
     /// Firmar una copia con un certificado.
     SignDigital,
     /// Firmar varios archivos seguidos.
     SignMany,
+    /// Panel con lo insertado en el documento.
+    Elements,
+    /// Versión, licencia y proyecto.
+    About,
+    /// Pasar el documento a otra ventana, al lado.
+    TwoWindows,
+    /// Abrir al empezar lo que quedó abierto.
+    Reopens,
+    /// Servicio que certifica la hora de las firmas.
+    TimeStamp,
+    /// Informe de validación de las firmas.
+    Validate,
     /// Crear los marcadores a partir de los títulos.
     AutoBookmarks,
     /// Buscar páginas faltantes o desordenadas por su número.
@@ -183,11 +205,14 @@ impl Cmd {
                 | Self::Watch
                 | Self::Batch
                 | Self::SignMany
+                | Self::TimeStamp
                 | Self::FormData
                 | Self::Functions
                 | Self::OcrLanguages
                 | Self::Language
                 | Self::Updates
+                | Self::Reopens
+                | Self::About
                 | Self::ShowLog
                 | Self::CloseTab
                 | Self::NextTab
@@ -199,10 +224,50 @@ impl Cmd {
         )
     }
 
+    /// Color de su familia.
+    pub fn hue(self) -> Hue {
+        match self {
+            Self::Tool(Tool::Note | Tool::Callout) | Self::Comments => Hue::Amber,
+            Self::Tool(Tool::Pen | Tool::Line | Tool::Arrow | Tool::Rectangle | Tool::Ellipse) => Hue::Violet,
+            Self::Tool(Tool::Distance | Tool::Area) | Self::Scale => Hue::Teal,
+            Self::Tool(Tool::Redact | Tool::Eraser) => Hue::Red,
+            Self::Tool(Tool::TextBox | Tool::EditText | Tool::Paragraph) | Self::Replace => Hue::Blue,
+            Self::Tool(Tool::Link | Tool::EditObject) | Self::Elements => Hue::Indigo,
+            Self::Tool(Tool::Field) | Self::DetectFields => Hue::Teal,
+            Self::Tool(Tool::Snapshot) | Self::InsertImage | Self::FromImages | Self::ToImages => Hue::Green,
+            Self::Tool(_) | Self::SidePanel | Self::Theme | Self::ShowLog | Self::Properties => Hue::Slate,
+            Self::Open | Self::InsertPdf | Self::FindInFolder | Self::Batch | Self::Watch | Self::Dossier => Hue::Amber,
+            Self::Save | Self::SaveAs | Self::ToText | Self::About | Self::Find | Self::Functions => Hue::Blue,
+            Self::Print | Self::Compress | Self::Repair | Self::Flatten | Self::Resize => Hue::Slate,
+            Self::Undo | Self::Redo | Self::RotatePages | Self::RotateView | Self::Merge | Self::Split => Hue::Indigo,
+            Self::SignDraw | Self::SignImage | Self::SignDigital | Self::SignMany | Self::Validate => Hue::Blue,
+            Self::Seal | Self::Watermark | Self::Attachments => Hue::Rose,
+            Self::TimeStamp | Self::PageUp | Self::PageDown | Self::Band | Self::NumberPages | Self::Folio => Hue::Teal,
+            Self::Protect
+            | Self::CheckNumbers
+            | Self::Archive
+            | Self::InsertBlank
+            | Self::FormData
+            | Self::FillFromExcel => Hue::Green,
+            Self::Unlock => Hue::Amber,
+            Self::DeletePages | Self::RemoveBookmark | Self::RedactClear | Self::RedactApply => Hue::Red,
+            Self::RedactHits | Self::RedactPersonal | Self::HiddenData | Self::Review => Hue::Red,
+            Self::Ocr | Self::Scan | Self::CleanScan | Self::SplitLot | Self::Sheets => Hue::Cyan,
+            Self::OcrLanguages | Self::Language | Self::Translate | Self::Compare => Hue::Cyan,
+            Self::Assistant | Self::Handwriting | Self::ReadAloud | Self::Slides => Hue::Violet,
+            Self::AddBookmark | Self::RenameBookmark | Self::AutoBookmarks => Hue::Amber,
+            Self::Audit | Self::Updates => Hue::Green,
+            Self::Tint(Tint::None) => Hue::Amber,
+            Self::Tint(Tint::Sepia) => Hue::Rose,
+            Self::Tint(Tint::Dark) => Hue::Indigo,
+            _ => Hue::Blue,
+        }
+    }
+
     /// Cambia el documento, así que no está disponible en los que tienen firma digital.
     pub fn modifies(self) -> bool {
         match self {
-            Self::Tool(t) => !matches!(t, Tool::Hand | Tool::Select),
+            Self::Tool(t) => !matches!(t, Tool::Hand | Tool::Select | Tool::Snapshot),
             Self::Undo
             | Self::Redo
             | Self::SignDraw
@@ -219,6 +284,7 @@ impl Cmd {
             | Self::Seal
             | Self::Band
             | Self::Replace
+            | Self::DetectFields
             | Self::RedactHits
             | Self::RedactPersonal
             | Self::RedactClear
@@ -343,6 +409,7 @@ pub static QUICK: [Button; 5] = [
     button(Cmd::Redo, "\u{E7A6}", "", "Rehacer (Ctrl+Y)"),
 ];
 pub static THEME: Button = button(Cmd::Theme, "\u{E793}", "", "Cambiar entre tema claro y oscuro");
+pub static ABOUT: Button = button(Cmd::About, "\u{E946}", "", "Acerca de RustPDF: versión y licencia");
 pub static FUNCTIONS: Button = button(Cmd::Functions, "\u{EA80}", "", "Buscar una función del programa (Ctrl+K)");
 pub static LANGUAGE: Button = button(Cmd::Language, "\u{E774}", "", "Idioma del programa · Language");
 pub static HITS: [Button; 2] = [
@@ -380,14 +447,28 @@ static HOME: [Cell; 17] = [
     glyph(Cmd::Assistant, "\u{E99A}", "Asistente", "Resumir el documento y hacerle preguntas, sin enviarlo a Internet"),
 ];
 
-static EDIT: [Cell; 13] = [
+static EDIT: [Cell; 18] = [
     Cell::Group("Texto del documento"),
     tool(Tool::EditText, "\u{E8AC}", "Editar texto", "Cambiar una línea del documento"),
+    tool(
+        Tool::Paragraph,
+        "\u{E8E4}",
+        "Editar párrafo",
+        "Cambiar un párrafo entero: el texto se vuelve a repartir en sus renglones",
+    ),
     glyph(Cmd::Replace, "\u{E8EE}", "Reemplazar", "Cambiar un texto en todo el documento (Ctrl+H)"),
     Cell::Group("Insertar"),
     tool(Tool::TextBox, "\u{E8D2}", "Agregar texto", "Escribir en la página"),
     glyph(Cmd::InsertImage, "\u{E8B9}", "Imagen", "Insertar una imagen"),
     tool(Tool::Link, "\u{E71B}", "Enlace", "Arrastra para crear un enlace; haz clic en uno para cambiarlo"),
+    Cell::Group("Formulario"),
+    tool(Tool::Field, "\u{F0E3}", "Campo", "Arrastra para crear un campo rellenable; haz clic en uno para quitarlo"),
+    glyph(
+        Cmd::DetectFields,
+        "\u{E773}",
+        "Detectar campos",
+        "Crear los campos de un formulario impreso a partir de sus líneas y casillas",
+    ),
     Cell::Group("Lo insertado"),
     tool(
         Tool::EditObject,
@@ -395,6 +476,7 @@ static EDIT: [Cell; 13] = [
         "Mover o editar",
         "Mover, cambiar de tamaño o borrar (Supr). Doble clic para editar",
     ),
+    glyph(Cmd::Elements, "\u{E8FD}", "Elementos", "Mostrar u ocultar el panel con lo insertado en el documento"),
     glyph(Cmd::Flatten, "\u{E81E}", "Fijar cambios", "Integrar comentarios y formularios en la página"),
     Cell::Group("Color y letra"),
     Cell::Colors,
@@ -437,8 +519,8 @@ static PAGES: [Cell; 17] = [
     glyph(Cmd::DeletePages, "\u{E74D}", "Eliminar", "Eliminar las páginas marcadas en el panel"),
     glyph(Cmd::ExtractPages, "\u{EDE1}", "Extraer", "Guardar las páginas marcadas en otro PDF"),
     glyph(Cmd::RotatePages, "\u{E7AD}", "Girar", "Girar las páginas marcadas"),
-    glyph(Cmd::PageUp, "\u{E74A}", "Subir", "Mover la página hacia el principio"),
-    glyph(Cmd::PageDown, "\u{E74B}", "Bajar", "Mover la página hacia el final"),
+    glyph(Cmd::PageUp, "\u{E74A}", "Subir", "Mover la página hacia el principio. También se arrastra en el panel"),
+    glyph(Cmd::PageDown, "\u{E74B}", "Bajar", "Mover la página hacia el final. También se arrastra en el panel"),
     Cell::Group("Unir y dividir"),
     glyph(Cmd::Merge, "\u{EA3C}", "Fusionar", "Unir varios archivos en un PDF"),
     glyph(Cmd::Split, "\u{E8C6}", "Dividir", "Crear un PDF por página"),
@@ -449,7 +531,7 @@ static PAGES: [Cell; 17] = [
     glyph(Cmd::Resize, "\u{E7A8}", "Ajustar", "Pasar a A4, recortar márgenes o varias por hoja"),
 ];
 
-static CONVERT: [Cell; 12] = [
+static CONVERT: [Cell; 13] = [
     Cell::Group("Convertir este PDF"),
     cell(Cmd::ToOffice(Kind::Word), Icon::Badge("W", WORD), "PDF a Word", "Convertir este PDF a Word"),
     cell(Cmd::ToOffice(Kind::Excel), Icon::Badge("X", EXCEL), "PDF a Excel", "Convertir este PDF a Excel"),
@@ -460,6 +542,7 @@ static CONVERT: [Cell; 12] = [
         "Convertir este PDF a PowerPoint",
     ),
     glyph(Cmd::ToImages, "\u{E8B9}", "PDF a JPG", "Crear una imagen por página"),
+    tool(Tool::Snapshot, "\u{E7A8}", "Copiar zona", "Arrastra sobre una parte de la página para copiarla como imagen"),
     glyph(Cmd::ToText, "\u{E8A5}", "PDF a texto", "Guardar solo el texto"),
     glyph(Cmd::Archive, "\u{E7B8}", "PDF/A", "Crear una copia para archivo a largo plazo"),
     Cell::Group("Crear un PDF"),
@@ -474,7 +557,7 @@ static CONVERT: [Cell; 12] = [
     glyph(Cmd::FromImages, "\u{E8B9}", "JPG a PDF", "Unir imágenes en un PDF"),
 ];
 
-static SIGN: [Cell; 7] = [
+static SIGN: [Cell; 10] = [
     Cell::Group("Firma a mano y sello"),
     glyph(Cmd::SignDraw, "\u{EE56}", "Dibujar firma", "Dibujar la firma y colocarla en la página"),
     glyph(Cmd::SignImage, "\u{E8B9}", "Firma con imagen", "Colocar una firma guardada como imagen"),
@@ -482,6 +565,9 @@ static SIGN: [Cell; 7] = [
     Cell::Group("Firma con certificado"),
     glyph(Cmd::SignDigital, "\u{EB95}", "Firma digital", "Firmar una copia con tu certificado o DNI electrónico"),
     glyph(Cmd::SignMany, "\u{E762}", "Firmar varios", "Firmar de una vez varios PDF con el mismo certificado"),
+    glyph(Cmd::TimeStamp, "\u{E823}", "Hora certificada", "Elegir el servicio que certifica la hora de tus firmas"),
+    Cell::Group("Comprobar"),
+    glyph(Cmd::Validate, "\u{E9D5}", "Validar firmas", "Comprobar las firmas del documento y guardar un informe"),
 ];
 
 static PROTECT: [Cell; 12] = [
@@ -525,7 +611,7 @@ static DOSSIER: [Cell; 9] = [
     glyph(Cmd::RemoveBookmark, "\u{E74D}", "Quitar marcador", "Quitar el marcador elegido en el índice"),
 ];
 
-static TOOLS: [Cell; 18] = [
+static TOOLS: [Cell; 21] = [
     Cell::Group("Este documento"),
     glyph(Cmd::Compress, "\u{E73F}", "Comprimir", "Crear una copia que ocupe menos"),
     glyph(Cmd::Compare, "\u{E8AB}", "Comparar", "Marcar lo que cambió respecto a una versión anterior"),
@@ -549,14 +635,22 @@ static TOOLS: [Cell; 18] = [
         "Formularios a Excel",
         "Reunir en una hoja de Excel lo escrito en varios formularios PDF",
     ),
+    glyph(
+        Cmd::FillFromExcel,
+        "\u{E8A9}",
+        "Rellenar desde Excel",
+        "Crear un documento por cada fila de un Excel, con este como plantilla",
+    ),
     glyph(Cmd::Repair, "\u{E90F}", "Reparar PDF", "Intentar recuperar un archivo dañado"),
     Cell::Group("Programa"),
     glyph(Cmd::Language, "\u{E774}", "Idioma", "Elegir el idioma del programa"),
+    glyph(Cmd::Reopens, "\u{E81C}", "Reabrir al iniciar", "Abrir al empezar los documentos que quedaron abiertos"),
     glyph(Cmd::Updates, "\u{E895}", "Actualizar", "Buscar una versión nueva de RustPDF"),
     glyph(Cmd::ShowLog, "\u{E7BA}", "Registro", "Ver los errores anotados en este equipo"),
+    glyph(Cmd::About, "\u{E946}", "Acerca de", "Versión, licencia y página del proyecto"),
 ];
 
-static VIEW: [Cell; 17] = [
+static VIEW: [Cell; 18] = [
     Cell::Group("Tamaño"),
     glyph(Cmd::FitWidth, "\u{E8AB}", "Ancho", "Ajustar al ancho (Ctrl+2)"),
     glyph(Cmd::FitPage, "\u{E9A6}", "Página", "Página completa (Ctrl+0)"),
@@ -565,6 +659,7 @@ static VIEW: [Cell; 17] = [
     Cell::Group("Disposición"),
     glyph(Cmd::Columns(1), "\u{E7C3}", "Una página", "Una página por fila"),
     glyph(Cmd::Columns(2), "\u{E89A}", "Dos páginas", "Dos páginas por fila"),
+    glyph(Cmd::TwoWindows, "\u{E78B}", "Dos ventanas", "Pasar este documento a otra ventana, al lado de esta"),
     Cell::Group("Color de la página"),
     glyph(Cmd::Tint(Tint::None), "\u{E706}", "Normal", "Colores originales"),
     glyph(Cmd::Tint(Tint::Sepia), "\u{E793}", "Sepia", "Fondo cálido para leer"),

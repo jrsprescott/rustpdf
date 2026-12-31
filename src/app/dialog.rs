@@ -7,7 +7,7 @@ use super::paint::{PAPER, rgb};
 use super::*;
 use crate::gfx::{Align, Canvas, inset, text_height, text_width};
 use crate::seals::{self, Seal};
-use crate::theme::mix;
+use crate::theme::{Hue, mix};
 
 /// Margen interior de todos los cuadros.
 pub(super) const PAD: i32 = 24;
@@ -466,7 +466,19 @@ impl App {
                 Shape::Facts => {
                     c.round(r, self.px(10), Some(t.raised), Some(t.border));
                     let icon = rect(r.left + self.px(6), r.top, self.px(36), r.bottom - r.top);
-                    c.text(self.fonts.icons, "\u{E7BA}", icon, t.warn, Align::Center);
+                    let is_about = matches!(&self.modal, Some(Modal::Form(f)) if matches!(f.kind, FormKind::About));
+                    if is_about {
+                        const ICONS: [(&str, Hue); 4] = [
+                            ("\u{E8EC}", Hue::Blue),
+                            ("\u{E8D7}", Hue::Green),
+                            ("\u{E950}", Hue::Violet),
+                            ("\u{E774}", Hue::Teal),
+                        ];
+                        let (glyph, hue) = ICONS[i.min(3)];
+                        c.text(self.fonts.icons, glyph, icon, t.hue(hue), Align::Center);
+                    } else {
+                        c.text(self.fonts.icons, "\u{E7BA}", icon, t.warn, Align::Center);
+                    }
                     let half = (r.top + r.bottom) / 2;
                     let text = RECT { left: icon.right + self.px(6), right: r.right - self.px(12), ..r };
                     let first = RECT { top: r.top + self.px(8), bottom: half + self.px(2), ..text };

@@ -10,6 +10,7 @@ use std::ptr;
 use std::rc::Rc;
 
 use super::{BITMAP_BGRX, Document, FileAccess, FileWrite, Handle, Library, NORMAL_SPAN, PdfError, RectF, write_block};
+use crate::measure::{Scale, UNITS};
 use crate::seals::{self, Seal};
 use crate::text::Rect;
 use crate::wide;
@@ -30,6 +31,7 @@ const ANNOT_POPUP: c_int = 16;
 const ANNOT_WIDGET: c_int = 20;
 const FLAG_PRINT: c_int = 4;
 const OBJECT_TEXT: c_int = 1;
+const OBJECT_PATH: c_int = 2;
 const OBJECT_IMAGE: c_int = 3;
 const OBJECT_FORM: c_int = 5;
 const FONT_TRUETYPE: c_int = 2;
@@ -233,15 +235,13 @@ pub enum Edit {
     Ink {
         page: usize,
         strokes: Vec<Vec<(f32, f32)>>,
-        color: Rgb,
-        width: f32,
+        drawn: Drawn,
     },
     Shape {
         page: usize,
         kind: Shape,
         rect: Rect,
-        color: Rgb,
-        width: f32,
+        drawn: Drawn,
     },
     Note {
         page: usize,
@@ -267,8 +267,7 @@ pub enum Edit {
     Restyle {
         page: usize,
         annot: usize,
-        color: Option<Rgb>,
-        width: Option<f32>,
+        drawn: Drawn,
     },
     Image {
         page: usize,
@@ -295,12 +294,19 @@ pub enum Edit {
         annot: usize,
         text: String,
     },
+    /// Pone un texto, ya repartido en renglones, en el sitio de otro.
+    Rewrite {
+        page: usize,
+        new: Box<Written>,
+    },
     ReplaceLine {
         page: usize,
         first: usize,
         last: usize,
         text: String,
         font: Option<Vec<u8>>,
+        /// Aspecto nuevo; `None` conserva el que tenía.
+        style: Option<TextStyle>,
     },
     InsertBlank {
         at: usize,
@@ -311,8 +317,9 @@ pub enum Edit {
     },
     DeletePages(Vec<usize>),
     RotatePages(Vec<usize>),
-    MovePage {
-        from: usize,
+    /// Lleva unas páginas, en orden, a otro sitio: `to` es donde queda la primera.
+    MovePages {
+        pages: Vec<usize>,
         to: usize,
     },
     Watermark {
@@ -323,12 +330,9 @@ pub enum Edit {
     /// Medida dibujada, con su resultado escrito al lado.
     Measure {
         page: usize,
-        strokes: Vec<Vec<(f32, f32)>>,
-        label: String,
-        /// Centro del texto.
-        at: (f32, f32),
-        color: Rgb,
-        width: f32,
+        measured: Measured,
+        /// La que sustituye, si se está cambiando una.
+        replaces: Option<usize>,
     },
     NumberPages,
     Band(Band),
@@ -352,10 +356,110 @@ impl Edit {
             | Self::Delete { page, .. }
             | Self::SetNote { page, .. }
             | Self::Measure { page, .. }
-            | Self::ReplaceLine { page, .. } => Some(*page),
+            | Self::ReplaceLine { page, .. }
+            | Self::Rewrite { page, .. } => Some(*page),
             Self::Seal { pages, .. } if pages.len() == 1 => pages.first().copied(),
             _ => None,
         }
+    }
+}
+
+/// Cómo se traza una línea.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Dash {
+    #[default]
+    Solid,
+    Dashed,
+    Dotted,
+}
+
+/// Aspecto de lo que se dibuja sobre la página.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Drawn {
+    pub color: Rgb,
+    pub width: f32,
+    pub dash: Dash,
+    /// De 0 a 100.
+    pub opacity: u8,
+    /// Color de dentro, en las figuras cerradas.
+    pub fill: Option<Rgb>,
+}
+
+impl Drawn {
+    pub fn plain(color: Rgb, width: f32) -> Self {
+        Self { color, width, dash: Dash::Solid, opacity: 100, fill: None }
+    }
+
+    fn alpha(&self) -> u8 {
+        (u32::from(self.opacity.min(100)) * 255 / 100) as u8
+    }
+
+    fn marker(&self) -> String {
+        let hex = |c: Rgb| format!("{:02x}{:02x}{:02x}", c.0, c.1, c.2);
+        let fill = self.fill.map_or("-".to_owned(), hex);
+        format!("trazo|{}|{}|{}|{}|{fill}", hex(self.color), self.width, self.dash as u8, self.opacity)
+    }
+
+    fn parse(marker: &str) -> Option<Self> {
+        let parts: Vec<&str> = marker.split('|').collect();
+        let ["trazo", color, width, dash, opacity, fill, ..] = parts[..] else { return None };
+        let hex = |t: &str| {
+            let n = u32::from_str_radix(t, 16).ok().filter(|_| t.len() == 6)?;
+            Some(Rgb((n >> 16) as u8, (n >> 8) as u8, n as u8))
+        };
+        Some(Self {
+            color: hex(color)?,
+            width: width.parse().ok().filter(|w| (0.0..=100.0).contains(w))?,
+            dash: [Dash::Solid, Dash::Dashed, Dash::Dotted].into_iter().find(|d| (*d as u8).to_string() == dash)?,
+            opacity: opacity.parse().ok().filter(|o| *o <= 100)?,
+            fill: hex(fill),
+        })
+    }
+}
+
+/// Remate de los extremos de una medida.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Ends {
+    #[default]
+    Arrows,
+    Ticks,
+    Dots,
+    Plain,
+}
+
+/// Distancia o área medida, con lo que hace falta para volver a editarla.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Measured {
+    pub points: Vec<(f32, f32)>,
+    pub is_area: bool,
+    pub label: String,
+    pub ends: Ends,
+    pub scale: Scale,
+    pub drawn: Drawn,
+}
+
+impl Measured {
+    fn marker(&self) -> String {
+        let kind = if self.is_area { "area" } else { "distancia" };
+        let Scale { ratio, unit } = self.scale;
+        format!("{}|{kind}|{}|{ratio}|{unit}", self.drawn.marker(), self.ends as u8)
+    }
+
+    fn parse(marker: &str, label: &str, points: Vec<(f32, f32)>) -> Option<Self> {
+        let parts: Vec<&str> = marker.split('|').collect();
+        let [.., kind @ ("area" | "distancia"), ends, ratio, unit] = parts[..] else { return None };
+        let all = [Ends::Arrows, Ends::Ticks, Ends::Dots, Ends::Plain];
+        Some(Self {
+            is_area: kind == "area",
+            label: label.to_owned(),
+            ends: all.into_iter().find(|e| (*e as u8).to_string() == ends)?,
+            scale: Scale {
+                ratio: ratio.parse().ok().filter(|r: &f64| r.is_finite() && *r > 0.0)?,
+                unit: unit.parse().ok().filter(|u| *u < UNITS.len())?,
+            },
+            drawn: Drawn::parse(marker)?,
+            points: (points.len() >= 2).then_some(points)?,
+        })
     }
 }
 
@@ -372,6 +476,9 @@ pub struct AnnotInfo {
     pub contents: String,
     /// Si es un texto escrito encima, con qué letra; se puede volver a editar.
     pub typed: Option<Box<Typed>>,
+    /// Aspecto del trazo, si se dibujó con este programa.
+    pub drawn: Option<Drawn>,
+    pub measured: Option<Box<Measured>>,
 }
 
 /// Letras que las fuentes estándar de PDF saben escribir.
@@ -413,6 +520,8 @@ pub struct Written {
     /// Distancia entre renglones, en puntos.
     pub leading: f32,
     pub style: TextStyle,
+    /// Fuente que se incrusta; si falta, una de las que trae todo lector.
+    pub face: Option<Vec<u8>>,
 }
 
 /// Palabra reconocida por el OCR.
@@ -434,7 +543,8 @@ fn annot_name(kind: c_int) -> &'static str {
         ANNOT_INK => "Dibujo",
         ANNOT_STAMP => "Texto o imagen",
         ANNOT_HIGHLIGHT => "Resaltado",
-        ANNOT_UNDERLINE | ANNOT_SQUIGGLY => "Subrayado",
+        ANNOT_UNDERLINE => "Subrayado",
+        ANNOT_SQUIGGLY => "Ondulado",
         ANNOT_STRIKEOUT => "Tachado",
         _ => "Comentario",
     }
@@ -562,7 +672,7 @@ impl Document {
         usize::try_from(unsafe { (self.0.api.page_count)(self.0.handle) }).unwrap_or(0)
     }
 
-    fn new_page(&self, at: usize, (w, h): (f64, f64)) -> Result<(), PdfError> {
+    pub fn new_page(&self, at: usize, (w, h): (f64, f64)) -> Result<(), PdfError> {
         self.forget_page();
         // SAFETY: documento abierto; la página creada se cierra enseguida.
         unsafe {
@@ -692,14 +802,11 @@ impl Document {
     pub fn apply(&self, edit: &Edit) -> Result<(), PdfError> {
         match edit {
             Edit::Markup { page, kind, rects, color } => self.add_markup(*page, *kind, rects, *color),
-            Edit::Ink { page, strokes, color, width } => self.add_ink(*page, strokes, *color, *width),
-            Edit::Shape { page, kind, rect, color, width } => {
+            Edit::Ink { page, strokes, drawn } => self.add_ink(*page, strokes, drawn),
+            Edit::Shape { page, kind, rect, drawn } => {
                 let page = self.edit_page(*page)?;
                 let subtype = if *kind == Shape::Rectangle { ANNOT_SQUARE } else { ANNOT_CIRCLE };
-                let annot = page.create(subtype, &page.frame()?.rect(*rect))?;
-                annot.color(*color);
-                annot.border(*width);
-                Ok(())
+                page.create(subtype, &page.frame()?.rect(*rect))?.draw(drawn)
             }
             Edit::Note { page, at, text, color } => {
                 let page = self.edit_page(*page)?;
@@ -720,19 +827,7 @@ impl Document {
                 self.add_text(*page, &typed, *frame)
             }
             Edit::Typed { page, typed, frame } => self.add_text(*page, typed, *frame),
-            Edit::Restyle { page, annot, color, width } => {
-                let page = self.edit_page(*page)?;
-                let annot = page.annot(*annot)?;
-                // PDFium no cambia el color mientras haya un dibujo hecho.
-                annot.drop_appearance();
-                if let Some(color) = color {
-                    annot.color(*color);
-                }
-                if let Some(width) = width {
-                    annot.border(*width);
-                }
-                Ok(())
-            }
+            Edit::Restyle { page, annot, drawn } => self.edit_page(*page)?.annot(*annot)?.draw(drawn),
             Edit::Seal { pages, at, seal } => pages.iter().try_for_each(|&p| self.add_seal(p, *at, seal)),
             Edit::Image { page, rect, image } => {
                 let page = self.edit_page(*page)?;
@@ -758,9 +853,13 @@ impl Document {
                 }
             }
             Edit::SetNote { page, annot, text } => self.edit_page(*page)?.annot(*annot)?.set_string(c"Contents", text),
-            Edit::ReplaceLine { page, first, last, text, font } => {
-                self.replace_line(*page, *first, *last, text, font.as_deref())
+            Edit::ReplaceLine { page, first, last, text, font, style } => {
+                self.replace_line(*page, (*first, *last), text, font.as_deref(), style.as_ref())
             }
+            Edit::Rewrite { page, new } => match self.rewrite(*page, std::slice::from_ref(&**new), &[])? {
+                0 => Ok(()),
+                _ => Err(failed("Este párrafo está girado o forma parte de un bloque mayor. Usa «Editar texto».")),
+            },
             Edit::InsertBlank { at } => {
                 let near = at.saturating_sub(1).min(self.page_count().saturating_sub(1));
                 self.new_page(*at, self.page_size(near).unwrap_or((595.0, 842.0)))
@@ -794,27 +893,34 @@ impl Document {
                 }
                 Ok(())
             }
-            Edit::MovePage { from, to } => {
+            Edit::MovePages { pages, to } => {
                 self.forget_page();
-                let from = number(*from)?;
-                // SAFETY: documento abierto; la lista tiene un elemento.
-                let ok = unsafe { (self.0.api.move_pages)(self.0.handle, &from, 1, number(*to)?) };
+                let list = pages.iter().map(|&p| number(p)).collect::<Result<Vec<_>, _>>()?;
+                // SAFETY: documento abierto y lista con su longitud real; PDFium rechaza las que no existen.
+                let ok = unsafe {
+                    (self.0.api.move_pages)(self.0.handle, list.as_ptr(), list.len() as c_ulong, number(*to)?)
+                };
                 if ok != 0 { Ok(()) } else { Err(failed("No se pudo mover la página.")) }
             }
             Edit::Watermark { text, color, opacity } => self.watermark(text, *color, *opacity),
-            Edit::Measure { page, strokes, label, at, color, width } => {
-                self.add_ink(*page, strokes, *color, *width)?;
-                let last = self.annotations(*page)?.last().map(|a| a.index);
-                if let Some(index) = last {
-                    self.edit_page(*page)?.annot(index)?.set_string(c"Contents", label)?;
+            Edit::Measure { page, measured, replaces } => {
+                if let Some(i) = replaces {
+                    self.apply(&Edit::Delete { page: *page, target: Target::Annot(*i) })?;
                 }
-                self.add_label(*page, *at, label, *color)
+                self.add_measure(*page, measured)
             }
             Edit::NumberPages => self.number_pages(),
             Edit::Band(band) => self.add_band(band),
             Edit::Folio(folio) => self.add_folios(folio),
             Edit::Flatten => {
                 for i in 0..self.page_count() {
+                    // SAFETY: página abierta.
+                    let count = unsafe { (self.0.api.annot_count)(self.edit_page(i)?.handle) };
+                    if count > 0 {
+                        // PDFium da aspecto a un resaltado la primera vez que lo dibuja; sin él, no lo fijaría.
+                        self.render(self.region_at(i, 18.0)?, super::Purpose::Print)?;
+                    }
+                    self.forget_page();
                     let page = self.edit_page(i)?;
                     // SAFETY: página abierta; 0 es el modo de pantalla.
                     if unsafe { (self.0.api.page_flatten)(page.handle, 0) } == 0 {
@@ -829,19 +935,29 @@ impl Document {
     fn add_markup(&self, page: usize, kind: Markup, rects: &[Rect], color: Rgb) -> Result<(), PdfError> {
         let page = self.edit_page(page)?;
         let f = page.frame()?;
-        let Some(all) = rects.iter().copied().reduce(Rect::union) else {
-            return Err(failed("No hay texto seleccionado."));
-        };
         let subtype = match kind {
             Markup::Highlight => ANNOT_HIGHLIGHT,
             Markup::Underline => ANNOT_UNDERLINE,
             Markup::Squiggly => ANNOT_SQUIGGLY,
             Markup::StrikeOut => ANNOT_STRIKEOUT,
         };
+        let is_below = matches!(kind, Markup::Underline | Markup::Squiggly);
+        let mut marked = Vec::with_capacity(rects.len());
+        for r in rects {
+            // El recuadro ciñe las letras: la línea va por debajo de todas, también si ninguna baja de su base.
+            let bottom = if is_below { page.line_bottom(*r)? } else { r.y1 };
+            // La onda se dibuja hacia arriba desde el borde.
+            let bottom = if kind == Markup::Squiggly { bottom + (2.0 / f.size.1) as f32 } else { bottom };
+            marked.push(Rect { y1: bottom, ..*r });
+        }
+        // Justo lo que ocupan las marcas: si sobrara, se estirarían al fijarlas.
+        let Some(all) = marked.iter().copied().reduce(Rect::union) else {
+            return Err(failed("No hay texto seleccionado."));
+        };
         let annot = page.create(subtype, &f.rect(all))?;
         annot.color(color);
-        for r in rects {
-            let q = f.rect(*r);
+        for r in marked {
+            let q = f.rect(r);
             // Orden que esperan los visores: arriba izquierda y derecha, abajo izquierda y derecha.
             let quad = [q.left, q.top, q.right, q.top, q.left, q.bottom, q.right, q.bottom];
             // SAFETY: anotación abierta y arreglo local de ocho valores.
@@ -850,17 +966,28 @@ impl Document {
         Ok(())
     }
 
-    fn add_ink(&self, page: usize, strokes: &[Vec<(f32, f32)>], color: Rgb, width: f32) -> Result<(), PdfError> {
+    fn add_ink(&self, page: usize, strokes: &[Vec<(f32, f32)>], drawn: &Drawn) -> Result<(), PdfError> {
         let page = self.edit_page(page)?;
         let f = page.frame()?;
         let strokes: Vec<Vec<[f32; 2]>> =
             strokes.iter().filter(|s| s.len() > 1).map(|s| s.iter().map(|&p| f.point(p)).collect()).collect();
-        let rect = ink_rect(&strokes, width).ok_or_else(|| failed("El trazo está vacío."))?;
+        let rect = ink_rect(&strokes, drawn.width).ok_or_else(|| failed("El trazo está vacío."))?;
         let annot = page.create(ANNOT_INK, &rect)?;
-        annot.color(color);
-        annot.border(width);
         annot.set_strokes(&strokes);
-        Ok(())
+        annot.draw(drawn)
+    }
+
+    fn add_measure(&self, page: usize, measured: &Measured) -> Result<(), PdfError> {
+        let page = self.edit_page(page)?;
+        let f = page.frame()?;
+        let points: Vec<[f32; 2]> = measured.points.iter().map(|&p| f.point(p)).collect();
+        if points.len() < 2 {
+            return Err(failed("El trazo está vacío."));
+        }
+        let rect = ink_rect(std::slice::from_ref(&points), measured.drawn.width).unwrap_or_default();
+        let annot = page.create(ANNOT_INK, &rect)?;
+        annot.set_strokes(&[points]);
+        annot.draw_measure(measured)
     }
 
     fn add_text(&self, page: usize, typed: &Typed, frame: Option<Rect>) -> Result<(), PdfError> {
@@ -1028,12 +1155,23 @@ impl Document {
                     // Los visores ajustan el contenido al rectángulo nuevo.
                     ANNOT_STAMP => {}
                     ANNOT_INK => {
+                        let marker = annot.string(MARKER);
                         let strokes: Vec<Vec<[f32; 2]>> =
                             annot.strokes().into_iter().map(|s| s.into_iter().map(|p| apply(m, p)).collect()).collect();
                         // SAFETY: anotación abierta; enseguida se escriben los trazos nuevos.
                         unsafe { (self.0.api.annot_ink_clear)(annot.handle) };
                         annot.drop_appearance();
                         annot.set_strokes(&strokes);
+                        annot.set_rect(&new);
+                        if let Some(measured) = page.measured(&annot, &marker) {
+                            return annot.draw_measure(&measured);
+                        }
+                        return Drawn::parse(&marker).map_or(Ok(()), |drawn| annot.draw(&drawn));
+                    }
+                    ANNOT_SQUARE | ANNOT_CIRCLE => {
+                        annot.set_rect(&new);
+                        annot.drop_appearance();
+                        return Drawn::parse(&annot.string(MARKER)).map_or(Ok(()), |drawn| annot.draw(&drawn));
                     }
                     _ => annot.drop_appearance(),
                 }
@@ -1078,37 +1216,6 @@ impl Document {
             page.generate()?;
         }
         Ok(())
-    }
-
-    /// Texto pequeño centrado en un punto, sobre un fondo blanco para que se lea encima de un plano.
-    fn add_label(&self, page: usize, at: (f32, f32), text: &str, color: Rgb) -> Result<(), PdfError> {
-        const SIZE: f32 = 10.0;
-        const PAD: f64 = 2.5;
-        let page = self.edit_page(page)?;
-        let f = page.frame()?;
-        let style = TextStyle { family: Family::Sans, bold: true, italic: false, size: SIZE, color };
-        let font = self.load_font(&style, text, None)?;
-        let object = self.text_object(font.handle, SIZE, text)?;
-        page.fill(object, color, 255);
-        let width = f64::from(page.bounds(object).right);
-        let (w, h) = (width + PAD * 2.0, f64::from(SIZE) + PAD * 2.0);
-        let x = (f64::from(at.0) * f.size.0 - w / 2.0).clamp(0.0, (f.size.0 - w).max(0.0));
-        let y = (f64::from(at.1) * f.size.1 - h / 2.0).clamp(0.0, (f.size.1 - h).max(0.0));
-        let area = Rect {
-            x0: (x / f.size.0) as f32,
-            y0: (y / f.size.1) as f32,
-            x1: ((x + w) / f.size.0) as f32,
-            y1: ((y + h) / f.size.1) as f32,
-        };
-        let annot = page.create(ANNOT_STAMP, &f.rect(area))?;
-        let back = self.frame_object((w, h), 0.5, color)?;
-        page.fill(back, Rgb(255, 255, 255), 225);
-        // SAFETY: objeto propio, todavía suelto. El modo 1 rellena; el contorno se conserva.
-        unsafe { (self.0.api.path_mode)(back, 1, 1) };
-        annot.append(back, f.upright(x, y + h, 1.0, 1.0))?;
-        annot.append(object, f.upright(x + PAD, y + PAD + f64::from(SIZE) * 0.8, 1.0, 1.0))?;
-        annot.set_string(c"Contents", text)?;
-        annot.set_string(MARKER, MEASURE)
     }
 
     fn add_band(&self, band: &Band) -> Result<(), PdfError> {
@@ -1203,6 +1310,39 @@ impl Document {
             }
         }
         Ok(false)
+    }
+
+    /// Escribe una línea como parte de la página, igual que un documento de otro programa.
+    #[cfg(test)]
+    pub fn print_line(&self, index: usize, at: (f32, f32), size: f32, text: &str) -> Result<(), PdfError> {
+        let style = TextStyle { family: Family::Sans, bold: false, italic: false, size, color: Rgb(0, 0, 0) };
+        let page = self.edit_page(index)?;
+        let f = page.frame()?;
+        let font = self.load_font(&style, text, None)?;
+        let object = self.text_object(font.handle, size, text)?;
+        page.place(object, f.upright(f64::from(at.0) * f.size.0, f64::from(at.1) * f.size.1, 1.0, 1.0))?;
+        page.generate()
+    }
+
+    /// Lo que ocupa cada línea o figura dibujada en una página, de 0 a 1.
+    pub fn path_areas(&self, index: usize) -> Result<Vec<Rect>, PdfError> {
+        let page = self.edit_page(index)?;
+        let f = page.frame()?;
+        let view = |x: f32, y: f32| {
+            let (dx, dy) = (f64::from(x) - f.origin.0, f64::from(y) - f.origin.1);
+            let along = |axis: (f64, f64), size: f64| ((dx * axis.0 + dy * axis.1) / size) as f32;
+            (along(f.right, f.size.0), along(f.down, f.size.1))
+        };
+        let mut out = Vec::new();
+        for i in 0..page.object_count() {
+            let object = page.object(i)?;
+            if page.object_type(object) == OBJECT_PATH {
+                let b = page.bounds(object);
+                let ((ax, ay), (bx, by)) = (view(b.left, b.top), view(b.right, b.bottom));
+                out.push(Rect { x0: ax.min(bx), y0: ay.min(by), x1: ax.max(bx), y1: ay.max(by) });
+            }
+        }
+        Ok(out)
     }
 
     /// Datos sin descomprimir de cada imagen de una página, para saber si quedaron en otro archivo.
@@ -1305,7 +1445,7 @@ impl Document {
                 }
             }
             if !lines.is_empty() {
-                self.replace_lines(page, &lines, None)?;
+                self.replace_lines(page, &lines, None, None)?;
             }
         }
         Ok((seen, done))
@@ -1314,13 +1454,13 @@ impl Document {
     fn replace_line(
         &self,
         page: usize,
-        first: usize,
-        last: usize,
+        (first, last): (usize, usize),
         text: &str,
         font_data: Option<&[u8]>,
+        style: Option<&TextStyle>,
     ) -> Result<(), PdfError> {
         let info = LineInfo { first, last, ..self.line_info(page, first)? };
-        self.replace_lines(page, &[(info, text.to_owned())], font_data)
+        self.replace_lines(page, &[(info, text.to_owned())], font_data, style)
     }
 
     /// Sustituye varias líneas de una página. Todas se localizan antes de tocar ninguna.
@@ -1329,6 +1469,7 @@ impl Document {
         page: usize,
         lines: &[(LineInfo, String)],
         font_data: Option<&[u8]>,
+        style: Option<&TextStyle>,
     ) -> Result<(), PdfError> {
         let page = self.edit_page(page)?;
         let mut all: Vec<Vec<Handle>> = Vec::new();
@@ -1345,7 +1486,7 @@ impl Document {
             }
         }
         for ((info, text), objects) in lines.iter().zip(all) {
-            self.replace_objects(&page, info, text, objects, font_data)?;
+            self.replace_objects(&page, info, (text, style.unwrap_or(&info.style)), objects, font_data)?;
         }
         page.generate()
     }
@@ -1354,7 +1495,7 @@ impl Document {
         &self,
         page: &OpenPage<'_>,
         info: &LineInfo,
-        text: &str,
+        (text, style): (&str, &TextStyle),
         objects: Vec<Handle>,
         font_data: Option<&[u8]>,
     ) -> Result<(), PdfError> {
@@ -1368,16 +1509,24 @@ impl Document {
                 (api.text_size)(lead, &mut size);
                 (api.text_font)(lead)
             };
-            let same_font =
-                font_data.is_none() && !original.is_null() && text.chars().all(|c| c == ' ' || info.known.contains(&c));
-            let object = match same_font.then(|| self.text_object(original, size, text)) {
+            // El tamaño del objeto puede ir multiplicado por su matriz: se cambia en la misma proporción.
+            size *= style.size / info.style.size.max(0.1);
+            let same_font = font_data.is_none()
+                && (style.bold, style.italic) == (info.style.bold, info.style.italic)
+                && !original.is_null()
+                && text.chars().all(|c| c == ' ' || info.known.contains(&c));
+            // Cada fuente se queda con el espacio que tiene: el normal o el que no se parte.
+            let has_only_hard = info.known.contains(&'\u{A0}') && !info.known.contains(&' ');
+            let own = if has_only_hard { text.replace(' ', "\u{A0}") } else { text.to_owned() };
+            let object = match same_font.then(|| self.text_object(original, size, &own)) {
                 Some(Ok(object)) => object,
                 _ => {
-                    let font = self.load_font(&info.style, text, font_data)?;
-                    self.text_object(font.handle, size, text)?
+                    let text = text.replace('\u{A0}', " ");
+                    let font = self.load_font(style, &text, font_data)?;
+                    self.text_object(font.handle, size, &text)?
                 }
             };
-            page.fill(object, info.style.color, 255);
+            page.fill(object, style.color, 255);
             page.place(object, matrix.map(f64::from))?;
         }
         for o in objects {
@@ -1406,7 +1555,12 @@ impl Document {
                     ANNOT_STAMP => page.stamp(&annot, &contents, rect),
                     _ => (annot_name(kind), None),
                 };
+                let marker = annot.string(MARKER);
+                let measured = if kind == ANNOT_INK { page.measured(&annot, &marker) } else { None };
+                let kind_name = if measured.is_some() { "Medida" } else { kind_name };
                 Some(AnnotInfo {
+                    drawn: Drawn::parse(&marker),
+                    measured: measured.map(Box::new),
                     index: i,
                     rect,
                     is_note: kind == ANNOT_TEXT,
@@ -1493,6 +1647,12 @@ impl Document {
             })
             // Un fondo que cubre la página no debe tapar lo que hay encima.
             .find(|(_, r)| area(r) < 0.9))
+    }
+
+    /// Si ese objeto de la página es un texto.
+    pub fn is_text(&self, index: usize, object: usize) -> bool {
+        let page = self.edit_page(index);
+        page.is_ok_and(|p| p.object(object).is_ok_and(|o| matches!(p.object_type(o), OBJECT_TEXT | OBJECT_FORM)))
     }
 
     /// Tramos de texto de una página, separados por línea y por huecos amplios.
@@ -1659,7 +1819,7 @@ impl Document {
         }
         for (i, w) in new.iter().enumerate().filter(|(i, _)| !is_stuck[*i]) {
             let all: String = w.lines.iter().map(|l| l.1.as_str()).collect();
-            let font = self.load_font(&w.style, &all, None)?;
+            let font = self.load_font(&w.style, &all, w.face.as_deref())?;
             let first = old[i].1.unwrap_or_default();
             // Sobre un fondo oscuro, como el de un título, la letra va en blanco.
             let ink = covers.get(i).map_or(w.style.color, |c| {
@@ -1849,6 +2009,40 @@ impl OpenPage<'_> {
         if handle.is_null() { Err(failed("No se pudo leer el texto.")) } else { Ok(PageChars { page: self, handle }) }
     }
 
+    /// Línea por esos puntos, en coordenadas de la página.
+    fn path(&self, points: &[[f32; 2]], is_closed: bool, drawn: &Drawn) -> Result<Handle, PdfError> {
+        const ROUND: c_int = 1;
+        const WINDING: c_int = 2;
+        let api = &self.doc.0.api;
+        let first = points.first().ok_or_else(|| failed("El trazo está vacío."))?;
+        // SAFETY: objeto recién creado, que pasa a quien llama; la lista de rayas vive durante la llamada.
+        unsafe {
+            let object = (api.path_new)(first[0], first[1]);
+            if object.is_null() {
+                return Err(failed("No se pudo dibujar el trazo."));
+            }
+            for p in &points[1..] {
+                (api.path_line)(object, p[0], p[1]);
+            }
+            if is_closed {
+                (api.path_close)(object);
+            }
+            let (c, alpha) = (drawn.color, drawn.alpha().into());
+            (api.object_stroke)(object, c.0.into(), c.1.into(), c.2.into(), alpha);
+            (api.object_stroke_width)(object, drawn.width);
+            (api.object_cap)(object, ROUND);
+            (api.object_join)(object, ROUND);
+            if let Some((on, off)) = dashes(drawn) {
+                (api.object_dash)(object, [on, off].as_ptr(), 2, 0.0);
+            }
+            if let Some(fill) = drawn.fill {
+                self.fill(object, fill, drawn.alpha());
+            }
+            (api.path_mode)(object, if drawn.fill.is_some() { WINDING } else { 0 }, 1);
+            Ok(object)
+        }
+    }
+
     fn create(&self, subtype: c_int, rect: &RectF) -> Result<Annot<'_>, PdfError> {
         // SAFETY: página abierta.
         let handle = unsafe { (self.doc.0.api.annot_create)(self.handle, subtype) };
@@ -1869,6 +2063,50 @@ impl OpenPage<'_> {
     }
 
     /// Qué hay en un sello: su tipo y, si es un texto que se puede volver a editar, con qué se escribió.
+    /// Medida que guarda una anotación, con sus puntos tal como están ahora.
+    fn measured(&self, annot: &Annot<'_>, marker: &str) -> Option<Measured> {
+        let place = |p: &[f32; 2]| {
+            let r = self.doc.0.normalize(self.handle, p[0].into(), p[1].into(), p[0].into(), p[1].into());
+            (r.x0, r.y0)
+        };
+        if !marker.starts_with("trazo|") {
+            return None;
+        }
+        let points = annot.strokes().first()?.iter().map(place).collect();
+        Measured::parse(marker, &annot.string(c"Contents"), points)
+    }
+
+    /// Hasta dónde baja la línea de texto que ocupa ese recuadro, contando las letras que bajan de su base.
+    fn line_bottom(&self, r: Rect) -> Result<f32, PdfError> {
+        let chars = self.text()?;
+        let api = &self.doc.0.api;
+        // SAFETY: página de texto abierta; cada índice está dentro de su número de letras y los datos son locales.
+        unsafe {
+            let mut bottom = r.y1;
+            for i in 0..(api.text_count)(chars.handle) {
+                let (mut left, mut right, mut low, mut top) = (0.0, 0.0, 0.0, 0.0);
+                let mut loose = RectF::default();
+                if (api.text_box)(chars.handle, i, &mut left, &mut right, &mut low, &mut top) == 0
+                    || (api.text_loose_box)(chars.handle, i, &mut loose) == 0
+                {
+                    continue;
+                }
+                let tight = self.doc.0.normalize(self.handle, left, top, right, low);
+                if !tight.is_empty() && r.contains((tight.x0 + tight.x1) / 2.0, (tight.y0 + tight.y1) / 2.0) {
+                    let all = self.doc.0.normalize(
+                        self.handle,
+                        loose.left.into(),
+                        loose.top.into(),
+                        loose.right.into(),
+                        loose.bottom.into(),
+                    );
+                    bottom = bottom.max(all.y1);
+                }
+            }
+            Ok(bottom)
+        }
+    }
+
     fn stamp(&self, annot: &Annot<'_>, contents: &str, rect: Rect) -> (&'static str, Option<Typed>) {
         let marker = annot.string(MARKER);
         if marker == MEASURE {
@@ -2155,6 +2393,164 @@ impl OpenPage<'_> {
 }
 
 impl Annot<'_> {
+    /// Dibuja un trazo o una figura con su aspecto, y lo guarda para poder cambiarlo.
+    fn draw(&self, drawn: &Drawn) -> Result<(), PdfError> {
+        // PDFium no cambia el color mientras haya un dibujo hecho.
+        self.drop_appearance();
+        self.tint(drawn);
+        // Lo que sigue al texto y las notas solo tienen color: PDFium los dibuja.
+        if !matches!(self.subtype(), ANNOT_INK | ANNOT_SQUARE | ANNOT_CIRCLE) {
+            return Ok(());
+        }
+        self.border(drawn.width);
+        self.set_string(MARKER, &drawn.marker())?;
+        if self.subtype() == ANNOT_INK {
+            for (i, stroke) in self.strokes().iter().enumerate() {
+                // La punta de una flecha no se parte.
+                let dash = if i == 0 { drawn.dash } else { Dash::Solid };
+                self.append(self.page.path(stroke, false, &Drawn { dash, fill: None, ..*drawn })?, SAME)?;
+            }
+            return Ok(());
+        }
+        let content = wide(&self.shape_content(drawn));
+        // SAFETY: anotación abierta y contenido terminado en NUL.
+        let ok = unsafe { (self.page.doc.0.api.annot_set_ap)(self.handle, 0, content.as_ptr()) };
+        if ok != 0 { Ok(()) } else { Err(failed("No se pudo dibujar la figura.")) }
+    }
+
+    /// Órdenes de dibujo de un rectángulo o una elipse.
+    fn shape_content(&self, drawn: &Drawn) -> String {
+        /// Con esta proporción, cuatro curvas forman una elipse.
+        const CURVE: f32 = 0.5523;
+        let (r, w) = (self.rect(), drawn.width);
+        let unit = |c: Rgb| [c.0, c.1, c.2].map(|v| format!("{:.3}", f32::from(v) / 255.0)).join(" ");
+        let (x0, y0, x1, y1) = (r.left + w / 2.0, r.bottom + w / 2.0, r.right - w / 2.0, r.top - w / 2.0);
+        let mut out = format!("/GS gs {} RG {w} w 1 j ", unit(drawn.color));
+        if let Some(fill) = drawn.fill {
+            out.push_str(&format!("{} rg ", unit(fill)));
+        }
+        if let Some((on, off)) = dashes(drawn) {
+            out.push_str(&format!("1 J [{on} {off}] 0 d "));
+        }
+        if self.subtype() == ANNOT_SQUARE {
+            out.push_str(&format!("{x0} {y0} {} {} re ", x1 - x0, y1 - y0));
+        } else {
+            let (cx, cy, rx, ry) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0, (x1 - x0) / 2.0, (y1 - y0) / 2.0);
+            let (kx, ky) = (rx * CURVE, ry * CURVE);
+            out.push_str(&format!(
+                "{x1} {cy} m {x1} {} {} {y1} {cx} {y1} c {} {y1} {x0} {} {x0} {cy} c {x0} {} {} {y0} {cx} {y0} c \
+                 {} {y0} {x1} {} {x1} {cy} c h ",
+                cy + ky,
+                cx + kx,
+                cx - kx,
+                cy + ky,
+                cy - ky,
+                cx - kx,
+                cx + kx,
+                cy - ky,
+            ));
+        }
+        out.push(if drawn.fill.is_some() { 'B' } else { 'S' });
+        out
+    }
+
+    /// Dibuja una medida: su línea o contorno, los extremos y el valor.
+    fn draw_measure(&self, m: &Measured) -> Result<(), PdfError> {
+        const SIZE: f32 = 10.0;
+        const PAD: f64 = 3.0;
+        let (page, doc, w) = (self.page, self.page.doc, m.drawn.width);
+        let f = page.frame()?;
+        let points: Vec<[f32; 2]> = m.points.iter().map(|&p| f.point(p)).collect();
+        let (first, last) = (points[0], points[points.len() - 1]);
+        let style = TextStyle { family: Family::Sans, bold: true, italic: false, size: SIZE, color: m.drawn.color };
+        let font = doc.load_font(&style, &m.label, None)?;
+        let label = doc.text_object(font.handle, SIZE, &m.label)?;
+        page.fill(label, m.drawn.color, 255);
+        let (tw, th) = (f64::from(page.bounds(label).right) + PAD * 2.0, f64::from(SIZE) + PAD * 2.0);
+        let length = (last[0] - first[0]).hypot(last[1] - first[1]);
+        let head = (6.0 + w * 2.5).min(length / 2.5);
+        let middle = if m.is_area {
+            crate::measure::center(&m.points)
+        } else {
+            ((m.points[0].0 + m.points[1].0) / 2.0, (m.points[0].1 + m.points[1].1) / 2.0)
+        };
+        // En una línea corta el valor la taparía entera: va encima.
+        let is_short = !m.is_area && f64::from(length) < tw + f64::from(head) * 2.0 + 8.0;
+        let lift = if is_short { th / 2.0 + f64::from(head) } else { 0.0 };
+        let x = (f64::from(middle.0) * f.size.0 - tw / 2.0).clamp(0.0, (f.size.0 - tw).max(0.0));
+        let y = (f64::from(middle.1) * f.size.1 - th / 2.0 - lift).clamp(0.0, (f.size.1 - th).max(0.0));
+        let corner = |x: f64, y: f64| f.point(((x / f.size.0) as f32, (y / f.size.1) as f32));
+        let mut around = points.clone();
+        around.extend([corner(x, y), corner(x + tw, y + th)]);
+        self.drop_appearance();
+        self.tint(&m.drawn);
+        self.border(w);
+        self.set_string(MARKER, &m.marker())?;
+        self.set_string(c"Contents", &m.label)?;
+        self.set_rect(&ink_rect(&[around], w + head).unwrap_or_default());
+        let solid = Drawn { dash: Dash::Solid, fill: Some(m.drawn.color), ..m.drawn };
+        if m.is_area {
+            self.append(page.path(&points, true, &m.drawn)?, SAME)?;
+        } else {
+            let (ux, uy) = ((last[0] - first[0]) / length.max(0.01), (last[1] - first[1]) / length.max(0.01));
+            // La línea acaba en la base de la punta, para que no asome por delante.
+            let cut = if m.ends == Ends::Arrows { head * 0.8 } else { 0.0 };
+            let line = [[first[0] + ux * cut, first[1] + uy * cut], [last[0] - ux * cut, last[1] - uy * cut]];
+            self.append(page.path(&line, false, &Drawn { fill: None, ..m.drawn })?, SAME)?;
+            for (p, side) in [(first, 1.0), (last, -1.0)] {
+                let (ux, uy) = (ux * side, uy * side);
+                let at = |along: f32, across: f32| [p[0] + ux * along - uy * across, p[1] + uy * along + ux * across];
+                let thin = Drawn { width: 0.3, ..solid };
+                match m.ends {
+                    Ends::Arrows => {
+                        let tip = [p, at(head, head * 0.36), at(head, -head * 0.36)];
+                        self.append(page.path(&tip, true, &thin)?, SAME)?;
+                    }
+                    Ends::Ticks => {
+                        let tick = [at(0.0, head * 0.7), at(0.0, -head * 0.7)];
+                        self.append(page.path(&tick, false, &Drawn { fill: None, ..solid })?, SAME)?;
+                    }
+                    Ends::Dots => {
+                        let r = 1.6 + w;
+                        let dot: Vec<[f32; 2]> = (0..16)
+                            .map(|i| (i as f32 * std::f32::consts::TAU / 16.0).sin_cos())
+                            .map(|(s, c)| at(c * r, s * r))
+                            .collect();
+                        self.append(page.path(&dot, true, &thin)?, SAME)?;
+                    }
+                    Ends::Plain => {}
+                }
+            }
+        }
+        let back = doc.frame_object((tw, th), 0.1, Rgb(255, 255, 255))?;
+        page.fill(back, Rgb(255, 255, 255), 235);
+        // SAFETY: objeto propio, todavía suelto. El modo 1 rellena, y no se traza el contorno.
+        unsafe { (doc.0.api.path_mode)(back, 1, 0) };
+        self.append(back, f.upright(x, y + th, 1.0, 1.0))?;
+        self.append(label, f.upright(x + PAD, y + PAD + f64::from(SIZE) * 0.8, 1.0, 1.0))
+    }
+
+    /// Color, relleno y opacidad, para los visores que hacen su propio dibujo.
+    fn tint(&self, drawn: &Drawn) {
+        let set = |which: c_int, c: Rgb| {
+            // SAFETY: anotación abierta; 0 es el color principal y 1 el de dentro.
+            unsafe {
+                (self.page.doc.0.api.annot_color)(
+                    self.handle,
+                    which,
+                    c.0.into(),
+                    c.1.into(),
+                    c.2.into(),
+                    drawn.alpha().into(),
+                )
+            };
+        };
+        set(0, drawn.color);
+        if let Some(fill) = drawn.fill {
+            set(1, fill);
+        }
+    }
+
     fn subtype(&self) -> c_int {
         // SAFETY: anotación abierta.
         unsafe { (self.page.doc.0.api.annot_subtype)(self.handle) }
@@ -2252,6 +2648,18 @@ impl Annot<'_> {
                 })
                 .collect()
         }
+    }
+}
+
+const SAME: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+/// Largo de las rayas y de los huecos. Los extremos son redondos: un punto es una raya sin largo.
+fn dashes(drawn: &Drawn) -> Option<(f32, f32)> {
+    let w = drawn.width.max(0.5);
+    match drawn.dash {
+        Dash::Solid => None,
+        Dash::Dashed => Some((w * 2.0 + 3.0, w * 2.0 + 3.0)),
+        Dash::Dotted => Some((0.01, w * 2.0 + 0.8)),
     }
 }
 
@@ -2379,9 +2787,9 @@ mod tests {
         let blue = Rgb(0, 80, 220);
         let zigzag = vec![vec![(0.56, 0.56), (0.7, 0.64), (0.79, 0.56)]];
         let mut cases = vec![
-            Edit::Ink { page: 0, strokes: zigzag, color: blue, width: 2.0 },
-            Edit::Shape { page: 0, kind: Shape::Rectangle, rect: AREA, color: blue, width: 2.0 },
-            Edit::Shape { page: 0, kind: Shape::Ellipse, rect: AREA, color: blue, width: 2.0 },
+            Edit::Ink { page: 0, strokes: zigzag, drawn: Drawn::plain(blue, 2.0) },
+            Edit::Shape { page: 0, kind: Shape::Rectangle, rect: AREA, drawn: Drawn::plain(blue, 2.0) },
+            Edit::Shape { page: 0, kind: Shape::Ellipse, rect: AREA, drawn: Drawn::plain(blue, 2.0) },
             Edit::Note { page: 0, at: (AREA.x0, AREA.y0), text: "Revisión: ñandú".into(), color: Rgb(255, 210, 0) },
             Edit::Text {
                 page: 0,
@@ -2436,8 +2844,12 @@ mod tests {
                 style: style(14.0),
                 frame: None,
             },
-            Edit::Ink { page: 0, strokes: vec![vec![(0.56, 0.56), (0.79, 0.64)]], color: Rgb(0, 0, 200), width: 2.0 },
-            Edit::Shape { page: 0, kind: Shape::Ellipse, rect: AREA, color: Rgb(0, 0, 200), width: 2.0 },
+            Edit::Ink {
+                page: 0,
+                strokes: vec![vec![(0.56, 0.56), (0.79, 0.64)]],
+                drawn: Drawn::plain(Rgb(0, 0, 200), 2.0),
+            },
+            Edit::Shape { page: 0, kind: Shape::Ellipse, rect: AREA, drawn: Drawn::plain(Rgb(0, 0, 200), 2.0) },
         ] {
             let doc = fixture(&library);
             let before = draw(&doc, 0);
@@ -2517,20 +2929,24 @@ mod tests {
             Edit::Seal { pages: vec![0], at: (0.3, 0.7), seal },
             Edit::Measure {
                 page: 0,
-                strokes: ink(0.8),
-                label: "3 m".into(),
-                at: (0.2, 0.8),
-                color: Rgb(0, 0, 0),
-                width: 1.0,
+                measured: Measured {
+                    points: vec![(0.2, 0.8), (0.8, 0.8)],
+                    is_area: false,
+                    label: "3 m".into(),
+                    ends: Ends::Arrows,
+                    scale: Scale::default(),
+                    drawn: Drawn::plain(Rgb(0, 0, 0), 1.0),
+                },
+                replaces: None,
             },
-            Edit::Ink { page: 0, strokes: ink(0.9), color: Rgb(0, 0, 200), width: 1.0 },
+            Edit::Ink { page: 0, strokes: ink(0.9), drawn: Drawn::plain(Rgb(0, 0, 200), 1.0) },
         ] {
             doc.apply(&edit).expect("se aplica");
         }
         let doc = reopen(&library, &doc);
         let all = doc.annotations(0).expect("se leen");
         let kinds: Vec<_> = all.iter().map(|a| a.kind).collect();
-        assert_eq!(kinds, [IMAGE, "Sello", "Dibujo", "Medida", "Dibujo"]);
+        assert_eq!(kinds, [IMAGE, "Sello", "Medida", "Dibujo"]);
         let Image::Pixels { data, width, height } = doc.annot_image(0, all[0].index).expect("se lee") else {
             panic!("no es un JPEG")
         };
@@ -2541,12 +2957,104 @@ mod tests {
         assert!(doc.annot_image(0, all[1].index).is_err());
 
         let before = draw(&doc, 0);
-        let edit = Edit::Restyle { page: 0, annot: all[4].index, color: Some(Rgb(220, 0, 0)), width: Some(3.0) };
+        let drawn = Drawn::plain(Rgb(220, 0, 0), 3.0);
+        let edit = Edit::Restyle { page: 0, annot: all[3].index, drawn };
         doc.apply(&edit).expect("cambia el color");
         let after = draw(&reopen(&library, &doc), 0);
         let seen = difference(&before, &after, W as usize).expect("se ve");
-        assert!(inside(seen, all[4].rect), "{seen:?}");
+        assert!(inside(seen, all[3].rect), "{seen:?}");
         assert!(after.iter().any(|p| p & 0xFF_FFFF == 0xDC_0000), "quedó rojo");
+    }
+
+    #[test]
+    fn drawings_keep_their_look_and_can_be_changed() {
+        let _guard = TEST_LOCK.lock();
+        let library = library();
+        let ink = |doc: &Document, before: &[u32]| {
+            let after = draw(doc, 0);
+            after.iter().zip(before).filter(|(a, b)| a != b).count()
+        };
+        let blue = Drawn::plain(Rgb(0, 0, 200), 3.0);
+        let strokes = vec![vec![(0.56, 0.6), (0.79, 0.6)]];
+        for kind in [None, Some(Shape::Rectangle), Some(Shape::Ellipse)] {
+            let mut amounts = Vec::new();
+            let looks = [
+                blue,
+                Drawn { dash: Dash::Dashed, ..blue },
+                Drawn { opacity: 40, ..blue },
+                Drawn { fill: Some(Rgb(255, 255, 0)), ..blue },
+            ];
+            for drawn in looks {
+                let doc = fixture(&library);
+                let before = draw(&doc, 0);
+                let edit = match kind {
+                    None => Edit::Ink { page: 0, strokes: strokes.clone(), drawn: blue },
+                    Some(kind) => Edit::Shape { page: 0, kind, rect: AREA, drawn: blue },
+                };
+                doc.apply(&edit).expect("se dibuja");
+                let last = |d: &Document| d.annotations(0).expect("se leen").pop().expect("hay una");
+                doc.apply(&Edit::Restyle { page: 0, annot: last(&doc).index, drawn }).expect("se cambia");
+                let doc = reopen(&library, &doc);
+                assert_eq!(last(&doc).drawn, Some(drawn), "{kind:?}");
+                let pixels = draw(&doc, 0);
+                let is_solid = pixels.contains(&0xFF00_00C8) || pixels.contains(&0x0000_00C8);
+                assert_eq!(is_solid, drawn.opacity == 100, "{kind:?} {drawn:?}");
+                amounts.push(ink(&doc, &before));
+                // Al moverla conserva su aspecto.
+                let moved = Rect { x0: 0.1, y0: 0.8, x1: 0.4, y1: 0.9 };
+                let target = Target::Annot(last(&doc).index);
+                doc.apply(&Edit::Move { page: 0, target, rect: moved }).expect("se mueve");
+                let found = last(&reopen(&library, &doc));
+                assert!(found.drawn == Some(drawn) && (found.rect.x0 - 0.1).abs() < 0.01, "{kind:?} {found:?}");
+            }
+            assert!(amounts[1] < amounts[0] * 9 / 10, "la discontinua tiene huecos: {kind:?} {amounts:?}");
+            assert_eq!(kind.is_some(), amounts[3] > amounts[0] * 2, "el relleno se ve: {kind:?} {amounts:?}");
+        }
+    }
+
+    #[test]
+    fn measures_are_one_thing_and_open_again() {
+        let _guard = TEST_LOCK.lock();
+        let library = library();
+        let drawn = Drawn { dash: Dash::Dotted, ..Drawn::plain(Rgb(200, 0, 0), 1.5) };
+        let distance = vec![(0.2, 0.7), (0.7, 0.75)];
+        let area = vec![(0.2, 0.6), (0.6, 0.6), (0.4, 0.8)];
+        for page in [0, 1] {
+            for (points, is_area) in [(distance.clone(), false), (area.clone(), true)] {
+                let doc = fixture(&library);
+                let count = doc.annotations(page).expect("se leen").len();
+                let scale = Scale { ratio: 2.5, unit: 2 };
+                let measured = Measured { points, is_area, label: "2,98 cm".into(), ends: Ends::Ticks, scale, drawn };
+                let add = |replaces| Edit::Measure { page, measured: measured.clone(), replaces };
+                doc.apply(&add(None)).expect("se añade");
+                let doc = reopen(&library, &doc);
+                let all = doc.annotations(page).expect("se leen");
+                assert_eq!((all.len(), all[count].kind), (count + 1, "Medida"));
+                let read = all[count].measured.as_deref().expect("se lee");
+                let near = |a: &(f32, f32), b: &(f32, f32)| (a.0 - b.0).abs() < 0.002 && (a.1 - b.1).abs() < 0.002;
+                assert!(read.points.iter().zip(&measured.points).all(|(a, b)| near(a, b)), "{read:?}");
+                assert_eq!(Measured { points: measured.points.clone(), ..read.clone() }, measured);
+                doc.apply(&add(Some(all[count].index))).expect("se sustituye");
+                assert_eq!(doc.annotations(page).expect("se leen").len(), count + 1);
+            }
+        }
+    }
+
+    /// La línea va por debajo de las letras, también en una palabra sin letras que bajen.
+    #[test]
+    fn underlines_go_below_the_letters() {
+        let _guard = TEST_LOCK.lock();
+        let library = library();
+        for kind in [Markup::Underline, Markup::Squiggly] {
+            let doc = fixture(&library);
+            let text = doc.text(0).expect("hay texto");
+            let (a, _) = text.find("Línea 3")[0];
+            let word = text.rects(a, a + 4)[0];
+            let before = draw(&doc, 0);
+            doc.apply(&Edit::Markup { page: 0, kind, rects: vec![word], color: Rgb(255, 0, 0) }).expect("se aplica");
+            let seen = difference(&before, &draw(&doc, 0), W as usize).expect("se ve");
+            assert!(seen.y0 >= word.y1 - 0.001 && seen.y1 < word.y1 + 0.012, "{kind:?} {seen:?} {word:?}");
+        }
     }
 
     #[test]
@@ -2583,6 +3091,7 @@ mod tests {
             last: info.last,
             text: "Línea cambiada con ¿signos?".into(),
             font: None,
+            style: None,
         };
         doc.apply(&edit).expect("se aplica");
         let doc = reopen(&library, &doc);
@@ -2592,6 +3101,18 @@ mod tests {
         let r = after.rects(hit[0].0, hit[0].1)[0];
         assert!((r.y0 - info.rect.y0).abs() < 0.01 && (r.x0 - info.rect.x0).abs() < 0.01, "{r:?} {:?}", info.rect);
         assert!(after.find("Línea 3:").is_empty() && after.find("Línea 4:").len() == 1);
+        // Con otro aspecto: más grande, roja y en negrita, en el mismo sitio.
+        let line = doc.line_info(0, hit[0].0).expect("hay línea");
+        let style = TextStyle { size: line.style.size * 1.5, bold: true, color: Rgb(200, 0, 0), ..line.style.clone() };
+        let face = crate::fonts::face("Georgia", true, false, true).expect("viene con Windows");
+        let (first, last, text) = (line.first, line.last, line.text.clone());
+        let edit = Edit::ReplaceLine { page: 0, first, last, text, font: Some(face.data), style: Some(style.clone()) };
+        doc.apply(&edit).expect("se aplica");
+        let doc = reopen(&library, &doc);
+        let new = doc.line_info(0, doc.text(0).expect("hay texto").find("Línea cambiada")[0].0).expect("hay línea");
+        assert!((new.style.size - style.size).abs() < 0.1 && new.style.color == style.color, "{:?}", new.style);
+        assert!(new.font.contains("Georgia") && new.style.bold, "{} {:?}", new.font, new.style);
+        assert!((new.rect.x0 - line.rect.x0).abs() < 0.01 && new.rect.x1 > line.rect.x1, "{:?}", new.rect);
     }
 
     #[test]
@@ -2600,7 +3121,7 @@ mod tests {
         let library = library();
         let doc = fixture(&library);
         doc.apply(&Edit::InsertBlank { at: 1 }).expect("inserta");
-        doc.apply(&Edit::MovePage { from: 3, to: 0 }).expect("mueve");
+        doc.apply(&Edit::MovePages { pages: vec![3], to: 0 }).expect("mueve");
         doc.apply(&Edit::InsertPdf { at: 4, data: doc.to_bytes().expect("se guarda") }).expect("fusiona");
         assert_eq!(doc.page_count(), 8);
         doc.apply(&Edit::DeletePages(vec![7, 6, 5, 4])).expect("elimina");
@@ -2616,6 +3137,25 @@ mod tests {
             assert!(!t.find("BORRADOR").is_empty() && !t.find(&format!("{} / 4", i + 1)).is_empty(), "página {i}");
         }
         assert!(doc.apply(&Edit::DeletePages(vec![0, 1, 2, 3])).is_err());
+    }
+
+    #[test]
+    fn moves_several_pages_together() {
+        let _guard = TEST_LOCK.lock();
+        let library = library();
+        let doc = fixture(&library);
+        doc.apply(&Edit::InsertPdf { at: 3, data: doc.to_bytes().expect("se guarda") }).expect("duplica");
+        doc.apply(&Edit::NumberPages).expect("numera");
+        let order = |doc: &Document| -> Vec<usize> {
+            let was = |i| (1..=6).find(|n| !doc.text(i).expect("texto").find(&format!("{n} / 6")).is_empty());
+            (0..6).map(|i| was(i).expect("está numerada")).collect()
+        };
+        assert_eq!(order(&doc), [1, 2, 3, 4, 5, 6]);
+        doc.apply(&Edit::MovePages { pages: vec![1, 4], to: 3 }).expect("mueve");
+        assert_eq!(order(&reopen(&library, &doc)), [1, 3, 4, 2, 5, 6]);
+        doc.apply(&Edit::MovePages { pages: vec![4, 5], to: 0 }).expect("mueve");
+        assert_eq!(order(&reopen(&library, &doc)), [5, 6, 1, 3, 4, 2]);
+        assert!(doc.apply(&Edit::MovePages { pages: vec![0, 9], to: 0 }).is_err());
     }
 
     #[test]
@@ -2780,27 +3320,6 @@ mod tests {
         // Sin coincidencias no cambia nada, y al distinguir mayúsculas «HOJA» no es «hoja».
         assert_eq!(doc.replace_text("no aparece", "x", false).expect("busca"), (0, 0));
         assert_eq!(doc.replace_text("HOJA", "x", true).expect("busca"), (0, 0));
-    }
-
-    #[test]
-    fn measures_keep_their_result_beside_the_line() {
-        let _guard = TEST_LOCK.lock();
-        let library = library();
-        let doc = fixture(&library);
-        let before = doc.annotations(2).expect("lista").len();
-        let measure = Edit::Measure {
-            page: 2,
-            strokes: vec![vec![(0.2, 0.5), (0.6, 0.5)]],
-            label: "12,50 m".into(),
-            at: (0.4, 0.5),
-            color: Rgb(200, 0, 0),
-            width: 1.5,
-        };
-        doc.apply(&measure).expect("dibuja");
-        let doc = reopen(&library, &doc);
-        let all = doc.annotations(2).expect("lista");
-        assert_eq!(all.len(), before + 2);
-        assert!(all[before..].iter().all(|a| a.contents == "12,50 m"), "{all:?}");
     }
 
     /// Las páginas copiadas deben seguir vivas cuando su documento de origen ya se cerró.

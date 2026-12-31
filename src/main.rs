@@ -11,6 +11,7 @@ mod cleanup;
 mod comments;
 mod compare;
 mod compress;
+mod console;
 mod convert;
 mod crypt;
 mod cutout;
@@ -18,6 +19,7 @@ mod details;
 mod dossier;
 mod download;
 mod emblem;
+mod fields;
 mod finder;
 mod fonts;
 mod forms;
@@ -30,12 +32,14 @@ mod links;
 mod log;
 mod lots;
 mod measure;
+mod merge;
 mod numbering;
 mod objects;
 mod ocr;
 mod office;
 mod orders;
 mod pdfium;
+mod picker;
 mod print;
 mod raster;
 mod recovery;
@@ -54,7 +58,9 @@ mod tables;
 mod text;
 mod theme;
 mod threats;
+mod timestamp;
 mod translate;
+mod trust;
 mod update;
 mod voice;
 mod watch;
@@ -73,10 +79,10 @@ use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, ClientToScreen, CreateSolidBrush, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DeleteObject, DrawTextW,
-    EndPaint, GetDC, GetMonitorInfoW, HDC, HGDIOBJ, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-    MonitorFromWindow, PAINTSTRUCT, ReleaseDC, ScreenToClient, SelectObject, SetBkColor, SetBkMode, SetTextColor,
-    TRANSPARENT,
+    BITMAPINFOHEADER, BeginPaint, ClientToScreen, CreateSolidBrush, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE,
+    DeleteObject, DrawTextW, EndPaint, GetDC, GetMonitorInfoW, HDC, HGDIOBJ, InvalidateRect, MONITOR_DEFAULTTONEAREST,
+    MONITORINFO, MonitorFromWindow, PAINTSTRUCT, ReleaseDC, ScreenToClient, SelectObject, SetBkColor, SetBkMode,
+    SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
 use windows_sys::Win32::System::DataExchange::{
@@ -84,7 +90,7 @@ use windows_sys::Win32::System::DataExchange::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
-use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
+use windows_sys::Win32::System::Ole::{CF_DIB, CF_UNICODETEXT};
 use windows_sys::Win32::System::Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy};
 use windows_sys::Win32::System::SystemInformation::GetWindowsDirectoryW;
 use windows_sys::Win32::UI::Controls::Dialogs::{
@@ -260,14 +266,21 @@ fn remove_tab(hwnd: HWND) {
 /// Texto UTF-16 terminado en NUL.
 fn main() {
     log::install();
-    let path = env::args_os().nth(1).map(|p| std::path::absolute(&p).unwrap_or_else(|_| p.into()));
+    let mut arguments = env::args_os().skip(1).peekable();
+    if arguments.next_if(|a| a == console::ORDER).is_some() {
+        std::process::exit(console::run(arguments));
+    }
+    // Lo pone el propio programa al abrir la segunda ventana.
+    let second =
+        arguments.next_if(|a| a.to_string_lossy().starts_with(SECOND)).and_then(|a| place(&a.to_string_lossy()));
+    let path = arguments.next().map(|p| std::path::absolute(&p).unwrap_or_else(|_| p.into()));
     // La carpeta actual suele ser la del PDF: ningún programa debe buscarse ahí.
     let _ = env::set_current_dir(windows_folder());
     let debug = env::var(DEBUG_POSITION).ok().and_then(|v| {
         let (x, y) = v.split_once(',')?;
         Some((x.trim().parse::<i32>().ok()?, y.trim().parse::<i32>().ok()?))
     });
-    if debug.is_none() && hand_over(path.as_deref()) {
+    if debug.is_none() && second.is_none() && hand_over(path.as_deref()) {
         return;
     }
     gfx::start();
@@ -290,7 +303,8 @@ fn main() {
             ..Default::default()
         };
         RegisterClassExW(&info);
-        let (x, y, w, h) = debug.map_or((CW_USEDEFAULT, 0, CW_USEDEFAULT, 0), |(x, y)| (x, y, 1240, 900));
+        let (x, y, w, h) =
+            second.or(debug.map(|(x, y)| (x, y, 1240, 900))).unwrap_or((CW_USEDEFAULT, 0, CW_USEDEFAULT, 0));
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
@@ -336,6 +350,8 @@ fn main() {
         };
         SetWindowSubclass(controls.search, Some(search_proc), 1, 0);
         let mut settings = Settings::load();
+        settings.is_second = second.is_some();
+        let reopens = settings.reopens && !settings.is_second;
         if settings.version != env!("CARGO_PKG_VERSION") {
             settings.version = env!("CARGO_PKG_VERSION").into();
             settings.save();
@@ -350,10 +366,19 @@ fn main() {
         ShowWindow(hwnd, if debug.is_some() { SW_SHOWNOACTIVATE } else { SW_SHOWNORMAL });
         with(|a| a.resume(GetDpiForWindow(hwnd), false));
         refresh(hwnd);
-        with(App::start_updates);
-        recover(hwnd);
+        if second.is_none() {
+            with(App::start_updates);
+            recover(hwnd);
+        }
+        if reopens {
+            reopen(hwnd);
+        }
         if let Some(path) = path {
             open(hwnd, path);
+        }
+        if let Some(r) = second {
+            HALF.set(r);
+            SetTimer(hwnd, TIMER_PLACE, 800, None);
         }
 
         let mut msg = MSG::default();
@@ -746,6 +771,18 @@ fn run(hwnd: HWND, action: Action) {
         Action::FullScreen => toggle_full_screen(hwnd),
         Action::Slides => toggle_slides(hwnd),
         Action::Copy(text) => copy(hwnd, &text),
+        Action::CopyImage(w, h, pixels) => {
+            let is_done = copy_image(hwnd, (w, h), &pixels);
+            with(|a| {
+                if is_done {
+                    a.tell("Zona copiada como imagen. Pégala donde quieras");
+                } else {
+                    a.warn("No se pudo copiar la imagen");
+                }
+            });
+        }
+        Action::TwoWindows => two_windows(hwnd),
+        Action::Reopen => reopen(hwnd),
         Action::Browse(uri) => browse(hwnd, &uri),
         Action::ShowError(e) => {
             log::error("aviso", &e);
@@ -765,7 +802,7 @@ fn run(hwnd: HWND, action: Action) {
                 with(|a| a.worker.scan(output, with_text));
             }
         }
-        Action::Compare => {
+        Action::Compare(look) => {
             let Some(old) = choose_files(hwnd, ("Versión anterior del documento", "*.pdf"), false).pop() else {
                 return;
             };
@@ -774,7 +811,7 @@ fn run(hwnd: HWND, action: Action) {
                 show_error(hwnd, "Elige otro nombre: ese archivo es uno de los originales.");
                 return;
             }
-            with(|a| a.worker.compare(old, output));
+            with(|a| a.worker.compare(old, output, look));
         }
         Action::Redact => {
             let question = "Se borrará para siempre lo que hay bajo las marcas.\n\n\
@@ -808,10 +845,10 @@ fn run(hwnd: HWND, action: Action) {
             }
         }
         Action::PickFont(at) => {
-            let Some(current) = with(|a| a.letter().0.to_owned()) else { return };
-            let names = fonts::families();
-            if let Some(name) = pick(hwnd, at, names, names.iter().position(|n| *n == current)) {
-                with(|a| a.set_look(Look::Font(names[name].clone())));
+            let Some((current, theme)) = with(|a| (a.letter().0.to_owned(), a.theme)) else { return };
+            let is_debug = env::var_os(DEBUG_POSITION).is_some();
+            if let Some(name) = picker::choose(hwnd, at, fonts::families(), &current, theme, !is_debug) {
+                with(|a| a.set_look(Look::Font(name)));
             }
         }
         Action::PickTab(at) => {
@@ -849,6 +886,17 @@ fn run(hwnd: HWND, action: Action) {
                     with(|a| a.ask_signing(certificate, files));
                 }
                 Ok(None) => {}
+                Err(e) => show_error(hwnd, &e),
+            }
+        }
+        Action::ChooseBook => {
+            let filter = ("Libro de Excel", "*.xlsx;*.xlsm;*.xls;*.ods");
+            let Some(path) = choose_files(hwnd, filter, false).pop() else { return };
+            match merge::read(&path) {
+                Ok(book) => {
+                    let folder = path.parent().map(Path::to_owned).unwrap_or_default();
+                    with(|a| a.ask_merge(book, folder));
+                }
                 Err(e) => show_error(hwnd, &e),
             }
         }
@@ -980,7 +1028,7 @@ fn run(hwnd: HWND, action: Action) {
                 with(|a| a.worker.edit(*edit));
             }
         }
-        Action::MissingFont { version, page, chars, text, font } => {
+        Action::MissingFont { version, edit, font } => {
             let question = format!(
                 "El documento no incluye todas las letras de la fuente «{}» y no está instalada en este equipo.\n\n\
                  ¿Buscarla en Google Fonts e instalarla para tu usuario?\n\nSi eliges No, se usará una fuente parecida.",
@@ -988,11 +1036,10 @@ fn run(hwnd: HWND, action: Action) {
             );
             match ask(hwnd, &question, MB_YESNOCANCEL) {
                 IDYES => {
-                    with(|a| a.worker.edit_with_download(version, page, chars, text, font));
+                    with(|a| a.worker.edit_with_download(version, *edit, font));
                 }
                 IDNO => {
-                    let edit = Edit::ReplaceLine { page, first: chars.0, last: chars.1, text, font: None };
-                    with(|a| a.worker.change(Change::EditVersion(version, edit)));
+                    with(|a| a.worker.change(Change::EditVersion(version, *edit)));
                 }
                 _ => {}
             }
@@ -1034,8 +1081,79 @@ fn is_open(path: &Path) -> bool {
 
 /// Cierra el programa, preguntando por cada documento con cambios.
 /// Cierra todos los documentos y termina. Si `then` es una instalación, la inicia justo antes de salir.
+/// Archivos abiertos, por orden de pestaña.
+fn open_paths() -> Vec<PathBuf> {
+    DESK.with_borrow(|d| d.tabs.iter().filter_map(|t| t.1.path().map(Path::to_owned)).collect())
+}
+
+fn remember_session(session: Vec<PathBuf>) {
+    if let Some((_, settings)) = with(|a| a.shared())
+        && !settings.borrow().is_second
+    {
+        settings.borrow_mut().session = session;
+        settings.borrow().save();
+    }
+}
+
+/// Abre lo que quedó abierto la última vez. Lo que ya no está se pasa por alto.
+fn reopen(hwnd: HWND) {
+    let session = with(|a| a.shared().1.borrow().session.clone()).unwrap_or_default();
+    let found: Vec<PathBuf> = session.into_iter().filter(|p| p.is_file()).collect();
+    if found.is_empty() {
+        with(|a| a.tell("Esos documentos ya no están en su sitio"));
+    }
+    for path in found {
+        open(hwnd, path);
+    }
+}
+
+/// Sitio de la segunda ventana, tal como lo recibe el programa.
+const SECOND: &str = "--ventana=";
+/// Hay organizadores de ventanas que centran toda la que aparece: al poco rato vuelve a su mitad, una sola vez.
+const TIMER_PLACE: usize = 5;
+
+thread_local! {
+    static HALF: Cell<(i32, i32, i32, i32)> = const { Cell::new((0, 0, 0, 0)) };
+}
+
+fn place(argument: &str) -> Option<(i32, i32, i32, i32)> {
+    let numbers: Vec<i32> = argument.strip_prefix(SECOND)?.split(',').filter_map(|n| n.parse().ok()).collect();
+    let [x, y, w, h] = numbers[..] else { return None };
+    (w > 0 && h > 0).then_some((x, y, w, h))
+}
+
+/// Pasa el documento a otra ventana y pone las dos una junto a otra.
+fn two_windows(hwnd: HWND) {
+    let Some(path) = with(|a| a.path().map(Path::to_owned)).flatten() else { return };
+    let mut monitor = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: ventana propia y estructura local con su tamaño.
+    let r = unsafe {
+        GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut monitor);
+        monitor.rcWork
+    };
+    let (half, height) = ((r.right - r.left) / 2, r.bottom - r.top);
+    let started = env::current_exe().and_then(|exe| {
+        let place = format!("{SECOND}{},{},{half},{height}", r.left + half, r.top);
+        std::process::Command::new(exe).arg(place).arg(&path).spawn()
+    });
+    if started.is_err() {
+        show_error(hwnd, "No se pudo abrir otra ventana.");
+        return;
+    }
+    // SAFETY: ventana propia.
+    unsafe {
+        ShowWindow(hwnd, SW_RESTORE);
+        SetWindowPos(hwnd, ptr::null_mut(), r.left, r.top, half, height, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    // Con otros documentos abiertos, este se queda solo en la ventana nueva.
+    if DESK.with_borrow(|d| d.tabs.len()) > 1 {
+        run(hwnd, Action::CloseTab(None));
+    }
+}
+
 fn close_all(hwnd: HWND, then: &Action) {
     commit(hwnd);
+    let session = open_paths();
     loop {
         let waiting = |a: &App| a.is_dirty() || a.is_saving() || a.worker.is_busy() || a.worker.is_printing();
         let Some(index) = DESK.with_borrow(|d| d.tabs.iter().position(|t| waiting(&t.1))) else { break };
@@ -1054,6 +1172,7 @@ fn close_all(hwnd: HWND, then: &Action) {
         show_error(hwnd, &e);
         return;
     }
+    remember_session(session);
     // SAFETY: ventana propia, desde su hilo.
     unsafe { DestroyWindow(hwnd) };
 }
@@ -1235,6 +1354,7 @@ fn make(hwnd: HWND, kind: orders::Make) {
         Make::Handwriting => (("Archivo de texto", "*.txt"), "txt", " transcripción"),
         Make::Translated(..) => (("Documento de Word", "*.docx"), "docx", " traducido"),
         Make::Signed(_) => (PDF, "pdf", " firmado"),
+        Make::Validation(..) => (("Página web", "*.html"), "html", " validación"),
         Make::Audit(_) => (("Página web", "*.html"), "html", " accesibilidad"),
     };
     let Some(output) = choose_output(hwnd, filter, extension, suffix) else { return };
@@ -1340,6 +1460,47 @@ fn browse(hwnd: HWND, uri: &str) {
     }
     if ask(hwnd, &format!("¿Abrir este enlace?\n\n{uri}"), MB_YESNO) == IDYES {
         shell(hwnd, &wide(uri), None);
+    }
+}
+
+/// Copia unos píxeles BGRX, de arriba abajo, como imagen.
+fn copy_image(hwnd: HWND, (w, h): (i32, i32), pixels: &[u32]) -> bool {
+    let header = BITMAPINFOHEADER {
+        biSize: size_of::<BITMAPINFOHEADER>() as u32,
+        biWidth: w,
+        biHeight: h,
+        biPlanes: 1,
+        biBitCount: 32,
+        // 300 puntos por pulgada: así mantiene su tamaño al pegarla.
+        biXPelsPerMeter: 11_811,
+        biYPelsPerMeter: 11_811,
+        ..Default::default()
+    };
+    // SAFETY: el bloque tiene sitio para la cabecera y todas las filas, que van de abajo arriba; pasa a ser de
+    // Windows si `SetClipboardData` lo acepta.
+    unsafe {
+        let block = GlobalAlloc(GMEM_MOVEABLE, size_of::<BITMAPINFOHEADER>() + mem::size_of_val(pixels));
+        let data = if block.is_null() { ptr::null_mut() } else { GlobalLock(block).cast::<BITMAPINFOHEADER>() };
+        if data.is_null() {
+            return false;
+        }
+        data.write_unaligned(header);
+        let mut row = data.add(1).cast::<u32>();
+        for line in pixels.chunks_exact(w as usize).rev() {
+            ptr::copy_nonoverlapping(line.as_ptr(), row, line.len());
+            row = row.add(line.len());
+        }
+        GlobalUnlock(block);
+        let mut is_done = false;
+        if OpenClipboard(hwnd) != 0 {
+            EmptyClipboard();
+            is_done = !SetClipboardData(CF_DIB.into(), block).is_null();
+            CloseClipboard();
+        }
+        if !is_done {
+            GlobalFree(block);
+        }
+        is_done
     }
 }
 
@@ -1582,7 +1743,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 return 1;
             }
-            WM_ENDSESSION if wp == 0 => {
+            WM_ENDSESSION if wp != 0 => remember_session(open_paths()),
+            WM_ENDSESSION => {
                 ShutdownBlockReasonDestroy(hwnd);
             }
             WM_ERASEBKGND => return 1,
@@ -1607,6 +1769,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let info = &mut *(lp as *mut MINMAXINFO);
                 let dpi = GetDpiForWindow(hwnd).max(96) as i32;
                 info.ptMinTrackSize = POINT { x: 960 * dpi / 96, y: 560 * dpi / 96 };
+            }
+            WM_TIMER if wp == TIMER_PLACE => {
+                KillTimer(hwnd, TIMER_PLACE);
+                let (x, y, w, h) = HALF.get();
+                SetWindowPos(hwnd, ptr::null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
             }
             WM_TIMER => {
                 with(|a| a.on_timer(wp));

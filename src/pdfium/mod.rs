@@ -6,8 +6,8 @@
 mod edit;
 
 pub use edit::{
-    Align, AnnotInfo, Band, Edit, Family, Folio, IMAGE, Image, LineInfo, Markup, OcrWord, Place, Rgb, Shape, Target,
-    TextSpan, TextStyle, Typed, Written,
+    Align, AnnotInfo, Band, Dash, Drawn, Edit, Ends, Family, Folio, IMAGE, Image, LineInfo, Markup, Measured, OcrWord,
+    Place, Rgb, Shape, Target, TextSpan, TextStyle, Typed, Written,
 };
 
 use std::cell::RefCell;
@@ -27,6 +27,7 @@ use windows_sys::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
 
+use crate::crypt::Rights;
 use crate::text::{PageText, Rect, TextChar};
 
 type Handle = *mut c_void;
@@ -201,6 +202,8 @@ pdfium_api! {
     last_error: FPDF_GetLastError() -> c_ulong;
     close_document: FPDF_CloseDocument(Handle);
     page_count: FPDF_GetPageCount(Handle) -> c_int;
+    rights: FPDF_GetDocPermissions(Handle) -> c_ulong;
+    reader_rights: FPDF_GetDocUserPermissions(Handle) -> c_ulong;
     page_size: FPDF_GetPageSizeByIndexF(Handle, c_int, *mut SizeF) -> c_int;
     load_page: FPDF_LoadPage(Handle, c_int) -> Handle;
     close_page: FPDF_ClosePage(Handle);
@@ -218,6 +221,7 @@ pdfium_api! {
     text_close: FPDFText_ClosePage(Handle);
     text_count: FPDFText_CountChars(Handle) -> c_int;
     text_unicode: FPDFText_GetUnicode(Handle, c_int) -> u32;
+    text_loose_box: FPDFText_GetLooseCharBox(Handle, c_int, *mut RectF) -> c_int;
     text_box: FPDFText_GetCharBox(Handle, c_int, *mut f64, *mut f64, *mut f64, *mut f64) -> c_int;
     link_next: FPDFLink_Enumerate(Handle, *mut c_int, *mut Handle) -> c_int;
     link_rect: FPDFLink_GetAnnotRect(Handle, *mut RectF) -> c_int;
@@ -278,6 +282,12 @@ pdfium_api! {
     object_get_fill: FPDFPageObj_GetFillColor(Handle, *mut u32, *mut u32, *mut u32, *mut u32) -> c_int;
     object_stroke: FPDFPageObj_SetStrokeColor(Handle, u32, u32, u32, u32) -> c_int;
     object_stroke_width: FPDFPageObj_SetStrokeWidth(Handle, f32) -> c_int;
+    object_dash: FPDFPageObj_SetDashArray(Handle, *const f32, usize, f32) -> c_int;
+    object_cap: FPDFPageObj_SetLineCap(Handle, c_int) -> c_int;
+    object_join: FPDFPageObj_SetLineJoin(Handle, c_int) -> c_int;
+    path_new: FPDFPageObj_CreateNewPath(f32, f32) -> Handle;
+    path_line: FPDFPath_LineTo(Handle, f32, f32) -> c_int;
+    path_close: FPDFPath_Close(Handle) -> c_int;
     rect_new: FPDFPageObj_CreateNewRect(f32, f32, f32, f32) -> Handle;
     path_mode: FPDFPath_SetDrawMode(Handle, c_int, c_int) -> c_int;
     text_new: FPDFPageObj_CreateTextObj(Handle, Handle, f32) -> Handle;
@@ -382,7 +392,7 @@ pub enum LinkTarget {
 }
 
 /// Datos de una firma digital leídos del PDF.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawSignature {
     /// Mensaje PKCS#7 con el certificado del firmante.
     pub contents: Vec<u8>,
@@ -687,6 +697,18 @@ impl Document {
         // SAFETY: documento abierto; PDFium valida el índice.
         let ok = unsafe { (self.0.api.page_size)(self.0.handle, c_int::try_from(index).ok()?, &mut s) } != 0;
         (ok && s.width >= 1.0 && s.height >= 1.0).then_some((s.width.into(), s.height.into()))
+    }
+
+    /// Lo que se puede hacer con la contraseña que se usó.
+    pub fn rights(&self) -> Rights {
+        // SAFETY: documento abierto.
+        Rights::from_bits(unsafe { (self.0.api.rights)(self.0.handle) })
+    }
+
+    /// Lo que puede hacer quien no tiene la contraseña de permisos.
+    pub fn reader_rights(&self) -> Rights {
+        // SAFETY: documento abierto.
+        Rights::from_bits(unsafe { (self.0.api.reader_rights)(self.0.handle) })
     }
 
     /// Tamaño de cada página en puntos (1/72 de pulgada).

@@ -10,10 +10,11 @@ use super::elements::Look;
 use super::*;
 use crate::assistant;
 use crate::dossier::Bookmark;
+use crate::fields;
 use crate::gfx::contains;
 use crate::languages::{self, LANGUAGES};
 use crate::measure::Scale;
-use crate::pdfium::{LinkTarget, Markup};
+use crate::pdfium::{Drawn, LinkTarget, Markup};
 use crate::text::unrotate_point;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,15 +35,45 @@ fn is_down(key: u16) -> bool {
 }
 
 impl App {
-    fn can_run(&self, cmd: Cmd) -> bool {
+    pub(super) fn can_run(&self, cmd: Cmd) -> bool {
         match cmd {
             Cmd::Undo => self.status.can_undo,
             Cmd::Redo => self.status.can_redo,
             Cmd::Save => self.is_ready() && !self.locked,
             Cmd::RedactApply | Cmd::RedactClear => self.is_ready() && !self.censor.is_empty(),
-            Cmd::Unlock => self.is_ready() && self.has_password,
+            Cmd::Unlock => self.is_ready() && (self.has_password || self.rights != Rights::ALL),
             _ if cmd.works_empty() => true,
             _ => self.is_ready() && !(self.locked && cmd.modifies()),
+        }
+    }
+
+    /// Quien protegió el documento no permite hacerlo sin la contraseña de los permisos.
+    fn is_forbidden(&self, cmd: Cmd) -> bool {
+        match cmd {
+            Cmd::Print => !self.rights.can_print(),
+            Cmd::Tool(Tool::Snapshot)
+            | Cmd::Copy
+            | Cmd::ToOffice(_)
+            | Cmd::ToText
+            | Cmd::ToImages
+            | Cmd::ExtractPages
+            | Cmd::Split
+            | Cmd::Translate
+            | Cmd::Handwriting => !self.rights.can_copy(),
+            Cmd::Protect => self.rights != Rights::ALL,
+            _ => false,
+        }
+    }
+
+    /// Qué no permite quien protegió el documento.
+    pub(super) fn restriction(&self) -> Option<&'static str> {
+        match (self.rights.can_print(), self.rights.can_copy()) {
+            (false, false) => {
+                Some("Documento protegido: no permite imprimir ni copiar. «Quitar contraseña» lo levanta")
+            }
+            (false, true) => Some("Documento protegido: no permite imprimir. «Quitar contraseña» lo levanta"),
+            (true, false) => Some("Documento protegido: no permite copiar. «Quitar contraseña» lo levanta"),
+            (true, true) => None,
         }
     }
 
@@ -56,7 +87,7 @@ impl App {
     /// Botón que corresponde al estado actual.
     pub(super) fn is_active(&self, cmd: Cmd) -> bool {
         match cmd {
-            Cmd::Tool(t) => self.is_ready() && self.tool == t,
+            Cmd::Tool(t) => self.is_ready() && self.again.unwrap_or(self.tool) == t,
             Cmd::SignDraw | Cmd::SignImage | Cmd::InsertImage => false,
             Cmd::Columns(n) => self.layout.columns() == n,
             Cmd::Tint(t) => self.tint == t,
@@ -65,6 +96,8 @@ impl App {
             Cmd::FitWidth => self.is_ready() && self.fit == Fit::Width,
             Cmd::FitPage => self.is_ready() && self.fit == Fit::Page,
             Cmd::Assistant => self.has_chat(),
+            Cmd::Reopens => self.settings.borrow().reopens,
+            Cmd::Elements => self.has_elements(),
             _ => false,
         }
     }
@@ -80,6 +113,12 @@ impl App {
             if self.locked && cmd.modifies() {
                 self.warn(LOCKED);
             }
+            return None;
+        }
+        if self.is_forbidden(cmd) {
+            self.warn(
+                self.restriction().unwrap_or("Hace falta la contraseña de los permisos. Usa «Quitar contraseña»"),
+            );
             return None;
         }
         if cmd != Cmd::Escape
@@ -123,8 +162,13 @@ impl App {
                 self.form = None;
                 match tool {
                     Tool::Markup(_) if self.selection.is_some() => self.mark_selection(),
+                    Tool::Paragraph => {
+                        self.tell("Haz clic en el párrafo que quieras cambiar. Intro aplica y Esc cancela")
+                    }
                     Tool::EditText => self.tell("Haz clic en la línea que quieras cambiar. Intro aplica y Esc cancela"),
                     Tool::Redact => self.tell("Arrastra sobre lo que quieras tapar. Un clic en una marca la quita"),
+                    Tool::Snapshot => self.tell("Arrastra sobre la zona que quieras copiar"),
+                    Tool::Field => self.tell("Arrastra donde irá el campo. Un clic sobre uno lo quita"),
                     Tool::Link => {
                         self.tell("Arrastra sobre lo que será el enlace. Haz clic en uno para cambiarlo o quitarlo")
                     }
@@ -167,6 +211,22 @@ impl App {
             Cmd::RedactApply => return Some(Action::Redact),
             Cmd::ShowLog => return Some(Action::ShowLog),
             Cmd::CloseTab => return Some(Action::CloseTab(None)),
+            Cmd::Elements => self.toggle_elements(),
+            Cmd::About => self.open_form(FormKind::About),
+            Cmd::TwoWindows if self.is_dirty() => self.warn("Guarda antes los cambios"),
+            Cmd::TwoWindows => return Some(Action::TwoWindows),
+            Cmd::Reopens => {
+                let mut settings = self.settings.borrow_mut();
+                settings.reopens = !settings.reopens;
+                settings.save();
+                let is_on = settings.reopens;
+                drop(settings);
+                self.tell(if is_on {
+                    "Al empezar se abrirá lo que quedó abierto"
+                } else {
+                    "Al empezar ya no se abrirá lo anterior"
+                });
+            }
             Cmd::NextTab | Cmd::PrevTab => return Some(Action::NextTab { forward: cmd == Cmd::NextTab }),
             Cmd::Ocr if self.worker.is_busy() => self.warn("Espera a que termine el trabajo en curso"),
             Cmd::Ocr => {
@@ -204,6 +264,7 @@ impl App {
                         | Cmd::FindInFolder
                         | Cmd::Archive
                         | Cmd::Audit
+                        | Cmd::Validate
                         | Cmd::SplitLot
                         | Cmd::Sheets
                         | Cmd::Repair
@@ -218,6 +279,8 @@ impl App {
                         | Cmd::Translate
                         | Cmd::Handwriting
                         | Cmd::FormData
+                        | Cmd::DetectFields
+                        | Cmd::FillFromExcel
                         | Cmd::SignDigital
                         | Cmd::SignMany
                         | Cmd::AutoBookmarks
@@ -268,7 +331,9 @@ impl App {
             Cmd::Translate => self.ask_translation(),
             Cmd::Handwriting => self.open_form(FormKind::Handwriting { missing: assistant::reading_size() }),
             Cmd::FormData => return Some(Action::ChooseForms),
-            Cmd::SignDigital if self.has_password => {
+            Cmd::FillFromExcel => return Some(Action::ChooseBook),
+            Cmd::DetectFields => self.worker.order(Order::Field(fields::Change::Detect)),
+            Cmd::SignDigital if self.has_password || self.rights != Rights::ALL => {
                 self.warn("Quita antes la contraseña con «Quitar contraseña»: cifrar el archivo rompería la firma");
             }
             Cmd::SignDigital => return Some(Action::ChooseCertificate),
@@ -293,8 +358,25 @@ impl App {
             Cmd::CleanScan => self.open_form(FormKind::Clean),
             Cmd::Scan => self.open_form(FormKind::Scan),
             Cmd::Batch => return Some(Action::ChooseBatch),
-            Cmd::Compare => return Some(Action::Compare),
+            Cmd::Compare => self.open_form(FormKind::Compare),
             Cmd::Protect => self.open_form(FormKind::Protect),
+            Cmd::TimeStamp => self.open_form(FormKind::TimeStamp),
+            Cmd::Validate if self.locked && self.raw_signatures.is_empty() => {
+                self.tell("Un momento: se están comprobando las firmas");
+            }
+            Cmd::Validate if !self.locked => self.tell("Este documento no tiene firmas digitales"),
+            Cmd::Validate => {
+                let name = self.path.as_ref().and_then(|p| p.file_name()).unwrap_or_default();
+                let name = name.to_string_lossy().into_owned();
+                return Some(Action::Make(Make::Validation(name, self.raw_signatures.clone())));
+            }
+            Cmd::Unlock if self.rights != Rights::ALL => {
+                if self.status.dirty {
+                    self.warn("Guarda antes los cambios");
+                } else {
+                    self.open_form(FormKind::Permissions);
+                }
+            }
             Cmd::Unlock => return export(Export::Unlock),
             Cmd::Split => return export(Export::Split),
             Cmd::ToOffice(Kind::Word) => return export(Export::Word),
@@ -363,7 +445,9 @@ impl App {
 
     /// Cancela lo más reciente, de una cosa en una.
     fn escape(&mut self) -> Option<Action> {
-        if self.inline.is_some() {
+        if matches!(self.drag, Drag::Pages { .. }) {
+            self.drag = Drag::None;
+        } else if self.inline.is_some() {
             self.close_inline();
             self.focus_document();
         } else if self.focused.take().is_some() {
@@ -372,6 +456,9 @@ impl App {
             self.set_auto_scroll(false);
         } else if self.toast.take().is_some() {
             self.place();
+        } else if self.dropped.take().is_some() {
+        } else if self.picked.is_some() && self.again.is_some() {
+            self.accept();
         } else if self.outline_drawn.take().is_some()
             || self.stop_narration()
             || self.picked.take().is_some()
@@ -406,7 +493,7 @@ impl App {
         if to >= self.layout.len() {
             return;
         }
-        self.worker.edit(Edit::MovePage { from, to });
+        self.worker.edit(Edit::MovePages { pages: vec![from], to });
         if !self.marked.is_empty() {
             self.marked = BTreeSet::from([to]);
         }
@@ -457,7 +544,9 @@ impl App {
             VK_SPACE => self.scroll_page(if is_down(VK_SHIFT) { -1.0 } else { 1.0 }),
             VK_HOME => self.scroll_ends(false),
             VK_END => self.scroll_ends(true),
-            VK_RETURN if self.outline_drawn.is_some() => self.finish_area(),
+            VK_RETURN if self.outline_drawn.is_some() || self.picked.is_some() => {
+                self.accept();
+            }
             _ => return false,
         }
         true
@@ -599,7 +688,7 @@ impl App {
     }
 
     fn item_at(&self, x: i32, y: i32) -> Option<Item> {
-        if let Some(hot) = self.bar().and_then(|b| b.1.into_iter().find(|h| contains(&h.rect, x, y))) {
+        if let Some(hot) = self.bar().and_then(|b| b.hots.into_iter().find(|h| contains(&h.rect, x, y))) {
             return Some(hot.item);
         }
         // Con un cuadro abierto lo demás no responde.
@@ -625,6 +714,7 @@ impl App {
                 return Some(Action::PickTab((hot.rect.left, hot.rect.bottom)));
             }
             Item::Color(c) => {
+                self.dropped = None;
                 if self.uses_highlight() {
                     self.highlight = c;
                 } else {
@@ -639,19 +729,29 @@ impl App {
                 let at = (hot.rect.left, hot.rect.bottom);
                 return Some(if item == Item::Font { Action::PickFont(at) } else { Action::PickSize(at) });
             }
-            Item::EditPicked => {
-                if let (Some((page, ..)), Some(info)) = (self.picked, self.picked_info().cloned()) {
-                    self.edit_element(page, info);
-                }
-            }
+            Item::EditPicked => match (self.picked, self.picked_info().cloned()) {
+                (Some((page, ..)), Some(info)) => self.edit_element(page, info),
+                _ => self.open_picked_line(),
+            },
             Item::DeletePicked => return self.command(Cmd::Delete),
+            Item::Drop(_)
+            | Item::Dash(_)
+            | Item::Fill(_)
+            | Item::Opacity(_)
+            | Item::Ends(_)
+            | Item::Unit(_)
+            | Item::Ratio(_)
+            | Item::MoreScales
+            | Item::Accept
+            | Item::CornerBack => return self.click_bar(item),
+            Item::ElementsClose => self.toggle_elements(),
             Item::Element(_) | Item::ElementEdit(_) | Item::ElementDelete(_) => self.click_element(item),
             Item::Side(side) => {
                 self.side = side;
-                self.request_elements();
                 self.scroll_side(0);
             }
             Item::Recent(i) => return self.settings.borrow().recent.get(i).map(|r| Action::OpenPath(r.path.clone())),
+            Item::Reopen => return Some(Action::Reopen),
             Item::Banner => {
                 self.settings.borrow_mut().shows_side = true;
                 self.side = Side::Signatures;
@@ -740,6 +840,12 @@ impl App {
             self.step_slide(true);
             return None;
         }
+        // Pulsar fuera de un desplegable solo lo cierra.
+        if self.dropped.is_some() && !self.is_on_bar(x, y) {
+            self.dropped = None;
+            self.redraw();
+            return None;
+        }
         if let Some(item) = self.item_at(x, y) {
             return if self.is_enabled(item) || self.locked { self.click_item(item) } else { None };
         }
@@ -786,6 +892,10 @@ impl App {
     }
 
     fn tool_down(&mut self, x: i32, y: i32) -> Option<Action> {
+        // Lo recién dibujado se da por bueno al empezar otra cosa con la misma herramienta.
+        if let Some(tool) = self.again.filter(|_| self.picked_grip(x, y).is_none()) {
+            self.set_tool(tool);
+        }
         if matches!(self.tool, Tool::Hand | Tool::Select) {
             match self.link_at(x, y).cloned() {
                 Some(LinkTarget::Page(page)) => {
@@ -807,8 +917,7 @@ impl App {
         };
         if matches!(self.tool, Tool::Select | Tool::EditObject) && !self.is_awaiting {
             if let Some((p, target, rect)) = self.picked
-                && self.can_move_picked()
-                && let Some(grip) = self.grip_at(p, rect, x, y)
+                && let Some(grip) = self.picked_grip(x, y)
             {
                 let from = self.point_in(p, x, y);
                 self.drag = Drag::Object { page: p, target, original: rect, grip, from, rect };
@@ -856,7 +965,14 @@ impl App {
                 }
                 _ => self.outline_drawn = Some((page, vec![at], at)),
             },
-            Tool::Rectangle | Tool::Ellipse | Tool::Line | Tool::Arrow | Tool::Callout | Tool::Distance => {
+            Tool::Snapshot
+            | Tool::Field
+            | Tool::Rectangle
+            | Tool::Ellipse
+            | Tool::Line
+            | Tool::Arrow
+            | Tool::Callout
+            | Tool::Distance => {
                 self.drag = Drag::Shape { page, from: at, to: at };
             }
             Tool::Redact => {
@@ -869,12 +985,14 @@ impl App {
             }
             Tool::Eraser => self.worker.change(Change::Erase { page, at }),
             // Hasta conocer el resultado del cambio anterior, el texto en pantalla puede ser el viejo.
-            Tool::EditText if self.worker.has_pending() => {
+            Tool::EditText | Tool::Paragraph if self.worker.has_pending() => {
                 self.warn("Un momento: se está aplicando el cambio anterior")
             }
-            Tool::EditText => {
+            Tool::EditText | Tool::Paragraph => {
                 if let Some((page, index)) = self.text_position(x, y) {
-                    self.worker.change(Change::Line { page, index });
+                    let is_line = self.tool == Tool::EditText;
+                    let whole = Change::Paragraph { page, index, at };
+                    self.worker.change(if is_line { Change::Line { page, index } } else { whole });
                 } else {
                     self.warn("Aquí no hay texto. Si es un escaneo, usa «Reconocer texto» o agrega texto encima");
                 }
@@ -920,7 +1038,7 @@ impl App {
             Stamp::Ink(strokes, _) => {
                 let place = |p: &Point| (x0 + p.0 * w, y0 + p.1 * h);
                 let strokes = strokes.iter().map(|s| s.iter().map(place).collect()).collect();
-                Edit::Ink { page, strokes, color: SIGNATURE_INK, width: 1.6 }
+                Edit::Ink { page, strokes, drawn: Drawn::plain(SIGNATURE_INK, 1.6) }
             }
         });
         // Queda seleccionada para ajustarla.
@@ -960,9 +1078,16 @@ impl App {
                     }
                     self.mark_anchor = page;
                 } else {
-                    self.marked = BTreeSet::from([page]);
+                    // La lista puede desplazarse para mostrar la página: cuenta dónde se pulsó.
+                    let from = y - self.side_scroll;
+                    // Varias marcadas se arrastran juntas: solo al soltar sin moverlas queda la elegida.
+                    if !self.marked.contains(&page) {
+                        self.marked = BTreeSet::from([page]);
+                    }
                     self.mark_anchor = page;
                     self.go_to(page);
+                    let pages = self.marked.iter().copied().collect();
+                    self.drag = Drag::Pages { pages, from, before: None };
                 }
             }
             Side::Outline => {
@@ -972,7 +1097,7 @@ impl App {
                     self.go_to(*page);
                 }
             }
-            Side::Signatures | Side::Elements => {}
+            Side::Signatures => {}
         }
         self.redraw();
     }
@@ -1001,6 +1126,12 @@ impl App {
             && let Some(info) = self.element_at(page, at, self.tool == Tool::Select).cloned()
         {
             self.edit_element(page, info);
+            return None;
+        }
+        // Lo que hay debajo no es algo insertado: si es texto del documento, también se edita.
+        if let Some((page, at)) = self.on_page(x, y).filter(|_| self.tool == Tool::EditObject && self.inline.is_none())
+            && self.open_line(page, at)
+        {
             return None;
         }
         if !matches!(self.tool, Tool::Select | Tool::Markup(_)) {
@@ -1087,6 +1218,19 @@ impl App {
                 }
                 self.drag = Drag::ScrollBar { offset };
             }
+            Drag::Pages { pages, from, .. } => {
+                let list = self.side_area();
+                let y = y - list.top;
+                let edge = self.px(24);
+                if y < edge {
+                    self.scroll_side(self.side_scroll - edge);
+                } else if y > list.bottom - list.top - edge {
+                    self.scroll_side(self.side_scroll + edge);
+                }
+                let can_move = !self.locked && pages.len() < self.layout.len();
+                let before = ((y - from).abs() > self.px(6) && can_move).then(|| self.gap_at(y + self.side_scroll));
+                self.drag = Drag::Pages { pages, from, before };
+            }
             Drag::Signature => {
                 let pad = self.pad();
                 if let Some(Modal::Signature { strokes, .. }) = &mut self.modal
@@ -1103,6 +1247,7 @@ impl App {
     pub fn mouse_up(&mut self) {
         /// Recorrido mínimo para que un arrastre cuente como figura.
         const MIN_DRAG: f32 = 0.004;
+        let measured = self.measure_shown();
         match std::mem::replace(&mut self.drag, Drag::None) {
             Drag::Text => {
                 if self.selection.is_some_and(|(a, b)| a == b) {
@@ -1112,11 +1257,24 @@ impl App {
                 }
             }
             Drag::Stroke { page, points } if points.len() > 1 => {
-                let edit = Edit::Ink { page, strokes: vec![points], color: self.color, width: self.width };
+                let edit = Edit::Ink { page, strokes: vec![points], drawn: Drawn { fill: None, ..self.drawn() } };
                 self.worker.edit(edit);
             }
             Drag::Shape { page, from, to } if (to.0 - from.0).abs().max((to.1 - from.1).abs()) > MIN_DRAG => {
                 self.finish_shape(page, from, to);
+            }
+            // Sin arrastrar, el clic quita el campo que haya debajo.
+            Drag::Shape { page, from, .. } if self.tool == Tool::Field => {
+                if self.worker.is_busy() {
+                    self.warn("Espera a que termine el trabajo en curso");
+                } else {
+                    self.worker.order(Order::Field(fields::Change::Remove { page, at: from }));
+                }
+            }
+            Drag::Object { original, rect, .. } if rect != original && measured.is_some() => {
+                if let Some((_, m)) = measured {
+                    self.replace_measure(m);
+                }
             }
             Drag::Object { page, target, original, rect, .. } if rect != original => {
                 self.picked = Some((page, target, rect));
@@ -1126,13 +1284,38 @@ impl App {
                     self.select(page, Some(annot));
                 }
             }
+            Drag::Pages { before: None, .. } => self.marked = BTreeSet::from([self.mark_anchor]),
+            Drag::Pages { pages, before: Some(before), .. } => self.drop_pages(pages, before),
             _ => {}
         }
         self.redraw();
     }
 
+    /// Página ante la que caería lo que se suelta a esa altura de la lista de miniaturas.
+    fn gap_at(&self, y: i32) -> usize {
+        let tops = self.thumb_tops();
+        (0..self.layout.len()).filter(|&p| tops[p] + self.thumb_size(p).1 / 2 < y).count()
+    }
+
+    /// Lleva las páginas, en orden, ante la indicada.
+    fn drop_pages(&mut self, pages: Vec<usize>, before: usize) {
+        let to = before - pages.iter().filter(|&&p| p < before).count();
+        if pages.iter().copied().eq(to..to + pages.len()) {
+            return;
+        }
+        if self.worker.is_busy() {
+            self.warn("Espera a que termine el trabajo en curso");
+            return;
+        }
+        self.marked = (to..to + pages.len()).collect();
+        self.mark_anchor = to;
+        self.worker.edit(Edit::MovePages { pages, to });
+        self.go_to(to);
+    }
+
     fn finish_shape(&mut self, page: usize, from: Point, to: Point) {
-        let (color, width) = (self.color, self.width);
+        let drawn = self.drawn();
+        let open = Drawn { fill: None, ..drawn };
         let rect = span(from, to);
         let edit = match self.tool {
             Tool::Redact => {
@@ -1143,45 +1326,48 @@ impl App {
                 self.ask_link(page, rect, None);
                 return;
             }
-            Tool::Distance => Edit::Measure {
-                page,
-                strokes: dimension(from, to, self.aspect(page)),
-                label: self.scale_used().distance(from, to, self.paper(page)),
-                at: ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0),
-                color,
-                width,
-            },
-            Tool::Rectangle => Edit::Shape { page, kind: crate::pdfium::Shape::Rectangle, rect, color, width },
-            Tool::Ellipse => Edit::Shape { page, kind: crate::pdfium::Shape::Ellipse, rect, color, width },
-            Tool::Arrow => Edit::Ink { page, strokes: arrow(from, to, self.aspect(page)), color, width },
+            Tool::Field => {
+                self.open_form(FormKind::Field { page, area: rect });
+                return;
+            }
+            Tool::Snapshot => {
+                self.worker.change(Change::Snapshot(page, rect, self.layout.rotation()));
+                return;
+            }
+            Tool::Distance => {
+                let measured = self.measured(page, vec![from, to], false);
+                Edit::Measure { page, measured, replaces: None }
+            }
+            Tool::Rectangle => Edit::Shape { page, kind: crate::pdfium::Shape::Rectangle, rect, drawn },
+            Tool::Ellipse => Edit::Shape { page, kind: crate::pdfium::Shape::Ellipse, rect, drawn },
+            Tool::Arrow => Edit::Ink { page, strokes: arrow(from, to, self.aspect(page)), drawn: open },
             Tool::Callout => {
                 self.start_inline(page, to, self.text_size, InlineKind::New { arrow_to: Some(from) }, "");
                 return;
             }
-            _ => Edit::Ink { page, strokes: vec![vec![from, to]], color, width },
+            _ => Edit::Ink { page, strokes: vec![vec![from, to]], drawn: open },
         };
         self.worker.edit(edit);
+        self.adjust_new(page);
     }
 
     /// Cierra el área marcada y escribe su medida.
-    fn finish_area(&mut self) {
+    pub(super) fn finish_area(&mut self) {
         let Some((page, points, _)) = self.outline_drawn.take() else { return };
         self.redraw();
         if points.len() < 3 {
             self.warn("Un área necesita al menos tres esquinas");
             return;
         }
-        let label = self.scale_used().area(&points, self.paper(page));
-        let at = crate::measure::center(&points);
-        let closed = points.iter().chain(points.first()).copied().collect();
-        self.worker.edit(Edit::Measure {
-            page,
-            strokes: vec![closed],
-            label,
-            at,
-            color: self.color,
-            width: self.width,
-        });
+        let measured = self.measured(page, points, true);
+        self.worker.edit(Edit::Measure { page, measured, replaces: None });
+        self.adjust_new(page);
+    }
+
+    fn measured(&self, page: usize, points: Vec<Point>, is_area: bool) -> crate::pdfium::Measured {
+        let drawn = Drawn { fill: self.fill.filter(|_| is_area), ..self.drawn() };
+        let (scale, label) = (self.scale_used(), String::new());
+        self.relabel(page, crate::pdfium::Measured { points, is_area, label, ends: self.ends, scale, drawn })
     }
 
     pub(super) fn scale_used(&self) -> Scale {
@@ -1204,6 +1390,8 @@ impl App {
                 slides.wheel = 0.0;
                 self.step_slide(forward);
             }
+        } else if self.has_elements() && (area.right..self.elements_panel().right).contains(&at.0) {
+            self.scroll_elements((-notches * self.line() * 1.5) as i32);
         } else if self.has_chat() && at.0 >= area.right {
             self.scroll_chat((-notches * self.line() * 1.5) as i32);
         } else if self.has_side() && at.0 < area.left {
@@ -1219,8 +1407,31 @@ impl App {
     }
 
     fn picked_grip(&self, x: i32, y: i32) -> Option<Grip> {
-        let (page, _, rect) = self.picked.filter(|_| self.can_move_picked())?;
-        self.grip_at(page, rect, x, y)
+        let (page, _, rect) = self.picked.filter(|_| self.can_move_picked() && !self.is_awaiting)?;
+        let Some((_, m)) = self.measure_shown() else { return self.grip_at(page, rect, x, y) };
+        let near = self.px(9);
+        let is_near = |p: &Point| {
+            self.rect_on_screen(page, Rect { x0: p.0, y0: p.1, x1: p.0, y1: p.1 })
+                .is_some_and(|r| (x - r.left).abs() <= near && (y - r.top).abs() <= near)
+        };
+        let point = m.points.iter().position(is_near).map(Grip::Point);
+        point.or_else(|| self.grip_at(page, rect, x, y).map(|_| Grip::Body))
+    }
+
+    /// Medida elegida, tal como quedaría si se suelta ahora lo que se arrastra.
+    pub(super) fn measure_shown(&self) -> Option<(usize, crate::pdfium::Measured)> {
+        let page = self.picked?.0;
+        let mut m = self.picked_info()?.measured.as_deref()?.clone();
+        if let Drag::Object { original, rect, grip, .. } = &self.drag {
+            let by = (rect.x0 - original.x0, rect.y0 - original.y0);
+            for (i, p) in m.points.iter_mut().enumerate() {
+                if matches!(grip, Grip::Point(g) if *g != i) {
+                    continue;
+                }
+                *p = ((p.0 + by.0).clamp(0.0, 1.0), (p.1 + by.1).clamp(0.0, 1.0));
+            }
+        }
+        Some((page, m))
     }
 
     fn is_over_element(&self, x: i32, y: i32) -> bool {
@@ -1267,8 +1478,8 @@ impl App {
             },
             Tool::Select | Tool::EditObject if self.is_over_element(x, y) => Pointer::Move,
             Tool::Select if self.link_at(x, y).is_some() => Pointer::Hand,
-            Tool::Select | Tool::Markup(_) | Tool::EditText if over_text() => Pointer::Text,
-            Tool::Select | Tool::Markup(_) | Tool::EditText => Pointer::Arrow,
+            Tool::Select | Tool::Markup(_) | Tool::EditText | Tool::Paragraph if over_text() => Pointer::Text,
+            Tool::Select | Tool::Markup(_) | Tool::EditText | Tool::Paragraph => Pointer::Arrow,
             Tool::TextBox => Pointer::Text,
             Tool::EditObject => Pointer::Arrow,
             _ => Pointer::Cross,
@@ -1350,6 +1561,8 @@ fn stretch(r: Rect, grip: Grip, (dx, dy): Point, keeps_shape: bool) -> Rect {
     const MIN: f32 = 0.01;
     let (w, h) = (r.x1 - r.x0, r.y1 - r.y0);
     match grip {
+        // Un punto se mueve libre: cada medida ya lo retiene dentro de la página.
+        Grip::Point(_) => Rect { x0: r.x0 + dx, y0: r.y0 + dy, x1: r.x1 + dx, y1: r.y1 + dy },
         Grip::Body => {
             let x0 = (r.x0 + dx).clamp(0.0, (1.0 - w).max(0.0));
             let y0 = (r.y0 + dy).clamp(0.0, (1.0 - h).max(0.0));

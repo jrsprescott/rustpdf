@@ -88,7 +88,7 @@ pub fn start(folder: PathBuf, task: Task, dll: PathBuf, ocr: PathBuf, tell: impl
                 // Aunque falle, no se repite sin fin: solo si el archivo cambia.
                 seen.done.insert(path, stamp);
                 tell(match result {
-                    Ok(()) => format!("Carpeta vigilada: «{name}» listo"),
+                    Ok(_) => format!("Carpeta vigilada: «{name}» listo"),
                     Err(e) => format!("Carpeta vigilada: «{name}» no se pudo procesar. {e}"),
                 });
             }

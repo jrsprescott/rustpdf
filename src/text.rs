@@ -28,7 +28,7 @@ impl Rect {
     }
 
     /// Distancia que prioriza la línea: alejarse en vertical cuesta más que en horizontal.
-    fn distance(&self, x: f32, y: f32) -> f32 {
+    pub fn distance(&self, x: f32, y: f32) -> f32 {
         let dx = (self.x0 - x).max(x - self.x1).max(0.0);
         let dy = (self.y0 - y).max(y - self.y1).max(0.0);
         dx + dy * 20.0

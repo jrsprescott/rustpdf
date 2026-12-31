@@ -35,7 +35,7 @@ pub fn folder() -> Option<PathBuf> {
 }
 
 /// Cifra o descifra con la cuenta de Windows del usuario.
-fn protect(data: &[u8], decrypt: bool) -> Option<Vec<u8>> {
+pub fn seal_for_user(data: &[u8], decrypt: bool) -> Option<Vec<u8>> {
     let input = CRYPT_INTEGER_BLOB { cbData: u32::try_from(data.len()).ok()?, pbData: data.as_ptr().cast_mut() };
     let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: ptr::null_mut() };
     let none = ptr::null_mut();
@@ -108,7 +108,7 @@ pub fn load(folder: &Path) -> Vec<Saved> {
     files
         .into_iter()
         .rev()
-        .filter_map(|file| Some(Saved { stamp: from_bytes(&protect(&fs::read(&file).ok()?, true)?)?, file }))
+        .filter_map(|file| Some(Saved { stamp: from_bytes(&seal_for_user(&fs::read(&file).ok()?, true)?)?, file }))
         .take(MAX_SAVED)
         .collect()
 }
@@ -120,7 +120,7 @@ pub fn save(folder: &Path, stamp: &Stamp) -> Result<(), String> {
     if saved.iter().any(|s| s.stamp == *stamp) {
         return Ok(());
     }
-    let data = to_bytes(stamp).and_then(|d| protect(&d, false)).ok_or_else(failed)?;
+    let data = to_bytes(stamp).and_then(|d| seal_for_user(&d, false)).ok_or_else(failed)?;
     fs::create_dir_all(folder).map_err(|_| failed())?;
     let name = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_micros());
     crate::convert::write_file(&folder.join(format!("{name:020}.firma")), &data)?;

@@ -12,18 +12,21 @@ use crate::cleanup::{self, Clean};
 use crate::comments::{self, Comment};
 use crate::compress::{self, LEVELS, Level};
 use crate::convert::{Finished, megabytes, write_file};
-use crate::crypt;
+use crate::crypt::{self, Lock};
 use crate::details::{self, Details, Hidden, Properties};
 use crate::dossier::{self, Bookmark};
+use crate::fields;
 use crate::headings;
 use crate::i18n::tr;
 use crate::links;
 use crate::lots::{self, Marker};
+use crate::merge::{self, Merge};
 use crate::numbering::{self, Report};
-use crate::pdfium::background_turn;
+use crate::pdfium::{RawSignature, background_turn};
 use crate::relayout;
 use crate::resize::{self, Resize};
 use crate::sign::{self, Signing};
+use crate::signature;
 use crate::threats::{self, Threat};
 use crate::translate;
 
@@ -40,6 +43,8 @@ pub enum Make {
     Archive,
     /// Informe de accesibilidad; lleva el nombre del documento.
     Audit(String),
+    /// Informe de validación de las firmas; lleva el nombre del documento.
+    Validation(String, Vec<RawSignature>),
     /// Lista de comentarios como hoja de cálculo.
     Comments,
     /// El documento en otro idioma: del primero al segundo.
@@ -86,6 +91,8 @@ pub enum Order {
     /// Revisar la numeración de las páginas.
     Numbering,
     Link(links::Change),
+    /// Crear, quitar o deducir campos rellenables.
+    Field(fields::Change),
     /// Reunir los comentarios.
     Comments,
     Resize(Resize),
@@ -98,6 +105,8 @@ pub enum Order {
     /// Cuánto ocuparía el documento con cada nivel de compresión.
     Estimate,
     Make(Make, PathBuf),
+    /// Un documento por cada fila de un libro de Excel, con este como plantilla.
+    Merge(Box<Merge>),
     Clean(Clean),
     /// Buscar contenido que pueda hacer daño.
     Review,
@@ -112,8 +121,8 @@ pub enum Order {
 /// Copia del documento, ya sin contraseña.
 pub struct Copy {
     pub data: Vec<u8>,
-    /// La que hay que volver a poner en los archivos nuevos.
-    pub password: Option<String>,
+    /// La protección que hay que volver a poner en los archivos nuevos.
+    pub lock: Option<Lock>,
     /// Tiene firma digital.
     pub is_signed: bool,
     /// Tamaño del archivo en el disco.
@@ -134,10 +143,10 @@ pub enum Outcome {
     Text(String),
 }
 
-/// Vuelve a cifrar un archivo nuevo si el original tenía contraseña.
-pub fn sealed(data: Vec<u8>, password: Option<&str>) -> Result<Vec<u8>, String> {
-    match password {
-        Some(p) => crypt::protect(&data, p),
+/// Vuelve a cifrar un archivo nuevo si el original estaba protegido.
+pub fn sealed(data: Vec<u8>, lock: Option<&Lock>) -> Result<Vec<u8>, String> {
+    match lock {
+        Some(lock) => crypt::protect(&data, lock),
         None => Ok(data),
     }
 }
@@ -174,6 +183,7 @@ pub fn run(tools: &Tools<'_>, copy: Copy, order: Order) -> Result<Outcome, Strin
             };
             links::change(&copy.data, &change).map(replaced(message))
         }
+        Order::Field(change) => fields::change(tools, copy.data, change).map(|(d, m)| Outcome::Replace(d, m)),
         Order::Comments => {
             (tools.report)("Reuniendo los comentarios", 0, 0);
             comments::list(tools, copy.data).map(Outcome::Comments)
@@ -181,7 +191,7 @@ pub fn run(tools: &Tools<'_>, copy: Copy, order: Order) -> Result<Outcome, Strin
         Order::Resize(how) => resize::resize(tools, copy.data, how),
         Order::SplitLot { marker, template, source, folder } => {
             let how = (marker, template.as_str(), source.as_str());
-            lots::split(tools, copy.data, copy.password.as_deref(), how, &folder).map(Outcome::Finished)
+            lots::split(tools, copy.data, copy.lock.as_ref(), how, &folder).map(Outcome::Finished)
         }
         Order::Clean(clean) => cleanup::clean(tools, copy.data, clean),
         Order::Review => {
@@ -192,6 +202,10 @@ pub fn run(tools: &Tools<'_>, copy: Copy, order: Order) -> Result<Outcome, Strin
         Order::Read(page) => assistant::read_handwriting(tools, copy.data, Some(page))
             .map(|found| Outcome::Text(found.into_iter().map(|p| p.1).collect())),
         Order::Consult(_) => Err("El encargo no empezó.".into()),
+        Order::Merge(_) if copy.is_signed => {
+            Err("Un documento con firma digital no sirve de plantilla: al rellenarlo dejaría de ser válida.".into())
+        }
+        Order::Merge(merge) => merge::run(tools, &copy.data, copy.lock.as_ref(), &merge).map(Outcome::Finished),
         Order::Make(kind, output) => make(tools, copy, &kind, &output).map(Outcome::Finished),
     }
 }
@@ -201,7 +215,7 @@ fn replaced(message: &'static str) -> impl FnOnce(Vec<u8>) -> Outcome {
 }
 
 fn make(tools: &Tools<'_>, copy: Copy, kind: &Make, output: &Path) -> Result<Finished, String> {
-    let Copy { data, password, is_signed, size } = copy;
+    let Copy { data, lock, is_signed, size } = copy;
     let (data, message) = match kind {
         Make::Compressed(level) => {
             let data = compress_with_report(tools, data, *level)?;
@@ -214,7 +228,7 @@ fn make(tools: &Tools<'_>, copy: Copy, kind: &Make, output: &Path) -> Result<Fin
             (data, message)
         }
         Make::Archive if is_signed => return Err(archive::SIGNED.into()),
-        Make::Archive if password.is_some() => {
+        Make::Archive if lock.is_some() => {
             return Err("PDF/A no admite contraseña. Crea antes una copia con «Quitar contraseña».".into());
         }
         Make::Archive => (archive::convert(tools, data)?, "Copia PDF/A-2b guardada".to_owned()),
@@ -222,6 +236,12 @@ fn make(tools: &Tools<'_>, copy: Copy, kind: &Make, output: &Path) -> Result<Fin
             let items = audit::check(tools, data)?;
             write_file(output, audit::page(name, &items).as_bytes())?;
             let message = "Informe de accesibilidad guardado".to_owned();
+            return Ok(Finished { message, path: output.to_owned() });
+        }
+        Make::Validation(name, raw) => {
+            (tools.report)("Validando las firmas", 0, 0);
+            write_file(output, signature::report(name, raw, &data).as_bytes())?;
+            let message = "Informe de validación guardado".to_owned();
             return Ok(Finished { message, path: output.to_owned() });
         }
         Make::Comments => {
@@ -257,7 +277,7 @@ fn make(tools: &Tools<'_>, copy: Copy, kind: &Make, output: &Path) -> Result<Fin
             let message = "Transcripción guardada. Revísala antes de usarla".to_owned();
             return Ok(Finished { message, path: output.to_owned() });
         }
-        Make::Signed(_) if password.is_some() => {
+        Make::Signed(_) if lock.is_some() => {
             return Err(
                 "Quita antes la contraseña con «Quitar contraseña»: cifrar el archivo rompería la firma.".into()
             );
@@ -278,7 +298,7 @@ fn make(tools: &Tools<'_>, copy: Copy, kind: &Make, output: &Path) -> Result<Fin
             (sheets.to_bytes().map_err(error)?, format!("{} hojas creadas", sheets.page_count()))
         }
     };
-    write_file(output, &sealed(data, password.as_deref())?)?;
+    write_file(output, &sealed(data, lock.as_ref())?)?;
     Ok(Finished { message, path: output.to_owned() })
 }
 

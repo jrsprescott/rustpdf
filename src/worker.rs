@@ -13,8 +13,10 @@ use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
 
 use crate::batch::{self, MIN_CHARS};
+use crate::compare::Look;
 use crate::compress::LEVELS;
 use crate::convert::{self, Export, Finished, Job, Progress, Temporary};
+use crate::crypt::{Lock, Rights};
 use crate::details::Details;
 use crate::dossier::Dossier;
 use crate::orders::{self, Ask, Copy, Make, Order, Outcome};
@@ -24,9 +26,11 @@ use crate::pdfium::{
 };
 use crate::print::Printer;
 use crate::recovery::{self, Backup, Orphan};
-use crate::signature::{self, Revocation, Signature};
+use crate::relayout::Unit;
+use crate::signature::{self, Integrity, Revocation, Signature, Trust};
 use crate::text::{PageText, Personal, Rect};
 use crate::threats::{self, Threat};
+use crate::trust::TrustList;
 use crate::update::{Installer, Release};
 
 /// Tope de coincidencias que se conservan.
@@ -59,6 +63,8 @@ pub enum Change {
         with: String,
         exact: bool,
     },
+    /// Dibuja una zona de una página, con la vista girada esos cuartos de vuelta.
+    Snapshot(usize, Rect, u8),
     /// Busca datos personales en todas las páginas.
     FindPersonal,
     /// Resultado de un encargo hecho sobre una versión concreta.
@@ -99,6 +105,12 @@ pub enum Change {
         page: usize,
         index: usize,
     },
+    /// Pide el párrafo que contiene un carácter y un punto.
+    Paragraph {
+        page: usize,
+        index: usize,
+        at: (f32, f32),
+    },
     /// Leer la imagen de una anotación, para volver a prepararla.
     Grab {
         page: usize,
@@ -114,6 +126,7 @@ impl Change {
             Self::Pick { .. }
                 | Self::Select { .. }
                 | Self::Line { .. }
+                | Self::Paragraph { .. }
                 | Self::Grab { .. }
                 | Self::Save(_)
                 | Self::FindPersonal
@@ -135,8 +148,11 @@ pub enum Event {
         outline: Outline,
         /// Con firma digital: solo lectura.
         locked: bool,
+        /// Lo que permite quien lo protegió.
+        rights: Rights,
     },
-    Signatures(Vec<Signature>),
+    /// Firmas comprobadas, con lo que se leyó del archivo.
+    Signatures(Vec<Signature>, Vec<RawSignature>),
     /// Respuesta de la entidad emisora sobre la firma con ese número.
     Revocation(usize, Revocation),
     /// Comentarios de todo el documento.
@@ -176,6 +192,8 @@ pub enum Event {
     Installer(Result<Installer, String>),
     /// Marcadores del documento, tras un cambio que pudo tocarlos.
     Outline(Outline),
+    /// Zona de una página, dibujada: ancho, alto y puntos.
+    Snapshot(i32, i32, Vec<u32>),
     /// Zonas que podrían tener datos personales.
     Personal(Vec<(usize, Rect)>),
     /// Cambió una página, o todo el documento si `page` es `None`.
@@ -191,6 +209,8 @@ pub enum Event {
         found: Option<(Target, Rect)>,
         /// Sus datos, si es una anotación.
         info: Option<AnnotInfo>,
+        /// Es un texto del propio documento.
+        is_text: bool,
     },
     /// Lo que hay insertado en una página.
     Elements {
@@ -204,7 +224,7 @@ pub enum Event {
         image: Image,
     },
     /// Línea para editar y versión del documento a la que pertenece.
-    Line(LineInfo, u64),
+    Line(LineInfo, Option<Unit>, u64),
     /// Si el punto pulsado es un campo de formulario que acepta teclado.
     FormFocus(bool),
     Thumb {
@@ -270,7 +290,7 @@ enum JobRequest {
     /// Los temporales se borran al terminar.
     Combine(Vec<PathBuf>, PathBuf, Vec<Temporary>),
     /// Versión anterior y archivo de resultado.
-    Compare(PathBuf, PathBuf),
+    Compare(PathBuf, PathBuf, Look),
     Ocr,
     Order(Order),
 }
@@ -450,8 +470,8 @@ impl Worker {
     }
 
     /// Compara el documento con su versión anterior y deja las marcas en `output`.
-    pub fn compare(&self, old: PathBuf, output: PathBuf) {
-        self.update(|q| q.job = Some(JobRequest::Compare(old, output)));
+    pub fn compare(&self, old: PathBuf, output: PathBuf, look: Look) {
+        self.update(|q| q.job = Some(JobRequest::Compare(old, output, look)));
     }
 
     pub fn batch(&self, folder: PathBuf, task: batch::Task) {
@@ -644,22 +664,17 @@ impl Worker {
 
     /// Cambia una línea con una fuente que antes se descarga de Google Fonts.
     /// Hasta que llega se puede seguir editando: `version` evita aplicarlo a otra línea.
-    pub fn edit_with_download(
-        &self,
-        version: u64,
-        page: usize,
-        (first, last): (usize, usize),
-        text: String,
-        font: FontRequest,
-    ) {
+    pub fn edit_with_download(&self, version: u64, mut edit: Edit, request: FontRequest) {
         self.pending.set(self.pending.get() + 1);
         let (shared, publish, doc) = (Arc::clone(&self.shared), Arc::clone(&self.publish), self.doc);
         thread::spawn(move || {
-            let data = crate::fonts::download(&font.family, font.bold, font.italic);
+            let data = crate::fonts::download(&request.family, request.bold, request.italic);
             if let Err(e) = &data {
                 publish(doc, Event::ChangeFailed(format!("{e} Se usó una fuente parecida.")));
             }
-            let edit = Edit::ReplaceLine { page, first, last, text, font: data.ok() };
+            if let Edit::ReplaceLine { font, .. } = &mut edit {
+                *font = data.ok();
+            }
             let mut q = shared.lock();
             if q.current != doc {
                 return;
@@ -845,6 +860,8 @@ struct Session {
     doc: Option<Document>,
     path: PathBuf,
     password: Option<String>,
+    /// La protección que lleva, para volver a ponerla al cambiar todo el contenido.
+    lock: Option<Lock>,
     locked: bool,
     signatures: Vec<RawSignature>,
     /// Copia recuperada de la que salió: se borra cuando exista otra más reciente.
@@ -917,8 +934,8 @@ impl Session {
             return Err("El resultado quedaría sin páginas; no se cambió nada.".into());
         }
         drop(check);
-        if let Some(password) = &self.password {
-            data = crate::crypt::protect(&data, password)?;
+        if let Some(lock) = &self.lock {
+            data = crate::crypt::protect(&data, lock)?;
         }
         let before = self.snapshot()?;
         self.restore(data)?;
@@ -1069,8 +1086,8 @@ fn run(shared: &Arc<Shared>, dll: &Path, ocr_folder: &Path, publish: &Publish) {
                 match open(&mut library, dll, source) {
                     Ok(session) => {
                         if let Ok(doc) = session.doc() {
-                            let (sizes, outline) = (doc.page_sizes(), doc.outline());
-                            send(id, Event::Opened { sizes, outline, locked: session.locked });
+                            let (sizes, outline, rights) = (doc.page_sizes(), doc.outline(), doc.rights());
+                            send(id, Event::Opened { sizes, outline, locked: session.locked, rights });
                             if session.locked {
                                 verify(session.signatures.clone(), &session.path, id, publish);
                             }
@@ -1244,11 +1261,14 @@ fn open(
     }
     // Un documento firmado nunca se modifica, así que una copia recuperada no lo está.
     let signatures = if orphan.is_some() { Vec::new() } else { signature::in_document(&doc, &path) };
+    // Una copia recuperada conserva la protección del original.
+    let lock = found_lock(&library, &doc, password.as_deref());
     Ok(Session {
         library,
         doc: Some(doc),
         path,
         password,
+        lock,
         locked: !signatures.is_empty(),
         signatures,
         // Lo recuperado está sin guardar.
@@ -1262,15 +1282,39 @@ fn open(
     })
 }
 
+/// Protección de un documento recién abierto con esa contraseña.
+fn found_lock(library: &Library, doc: &Document, password: Option<&str>) -> Option<Lock> {
+    let password = password.unwrap_or_default().to_owned();
+    let rights = doc.reader_rights();
+    if rights == Rights::ALL {
+        return (!password.is_empty()).then(|| Lock { open: password.clone(), owner: password, rights });
+    }
+    if doc.rights() == Rights::ALL {
+        // Es la contraseña de permisos; si además hace falta otra para abrirlo, no hay forma de saber cuál es.
+        let is_free = doc.to_bytes().is_ok_and(|data| library.open_bytes(data, None).is_ok());
+        return Some(Lock { open: if is_free { String::new() } else { password.clone() }, owner: password, rights });
+    }
+    // Sin conocer la contraseña de permisos, en lo que se cree nadie podrá levantar las restricciones.
+    let owner = crate::crypt::random_token().ok()?;
+    Some(Lock { open: password, owner, rights })
+}
+
 /// Comprueba las firmas en otro hilo: Windows puede tardar en construir la cadena de confianza.
 /// Después pregunta por Internet si el certificado fue anulado, sin hacer esperar lo demás.
 fn verify(raw: Vec<RawSignature>, path: &Path, id: DocId, publish: &Publish) {
     let (path, publish) = (path.to_owned(), Arc::clone(publish));
     thread::spawn(move || {
         let file = fs::read(path).unwrap_or_default();
-        let found: Vec<Signature> = raw.iter().map(|r| signature::verify(r, &file)).collect();
+        let mut found: Vec<Signature> = raw.iter().map(|r| signature::verify(r, &file)).collect();
+        // A quien Windows no conoce se le busca en la lista oficial, que puede haber que descargar.
+        let is_known = |s: &Signature| s.trust != Trust::UnknownIssuer && s.clock.as_ref().is_none_or(|c| c.is_trusted);
+        if !found.iter().all(|s| s.integrity == Integrity::Broken || is_known(s)) {
+            publish(id, Event::Signatures(found, raw.clone()));
+            let list = TrustList::current();
+            found = raw.iter().map(|r| signature::verify_with(r, &file, &list)).collect();
+        }
         let ask: Vec<usize> = (0..found.len()).filter(|&i| found[i].revocation == Revocation::Pending).collect();
-        publish(id, Event::Signatures(found));
+        publish(id, Event::Signatures(found, raw.clone()));
         for i in ask {
             publish(id, Event::Revocation(i, signature::revocation(&raw[i], &file)));
         }
@@ -1323,11 +1367,11 @@ fn start_job(
                 job()
             })))
         }
-        JobRequest::Compare(old, output) => {
+        JobRequest::Compare(old, output, look) => {
             let session = session?;
             session.end_filling();
             let password = session.password.as_deref();
-            crate::compare::compare(library, session.doc()?, password, &old, output).map(Active::Job)
+            crate::compare::compare(library, session.doc()?, password, &old, output, look).map(Active::Job)
         }
         JobRequest::Export(kind, output) => {
             let session = session?;
@@ -1364,15 +1408,14 @@ fn start_order(
 ) -> Result<(), String> {
     let session = session.ok_or("Abre primero un documento.")?;
     session.end_filling();
-    let data = if session.locked && matches!(order, Order::Make(Make::Signed(_), _)) {
+    let data = if session.locked && matches!(order, Order::Make(Make::Signed(_) | Make::Validation(..), _)) {
         // Las firmas que ya tiene solo valen con el archivo tal cual.
         fs::read(&session.path).map_err(|e| format!("No se pudo leer el documento: {e}"))?
     } else {
         session.doc()?.to_bytes_unlocked().map_err(|e| e.to_string())?
     };
     let size = fs::metadata(&session.path).map_or(data.len() as u64, |m| m.len());
-    let (copy, version) =
-        (Copy { data, password: session.password.clone(), is_signed: session.locked, size }, session.version);
+    let (copy, version) = (Copy { data, lock: session.lock.clone(), is_signed: session.locked, size }, session.version);
     let (dll, ocr) = (dll.to_owned(), ocr.to_owned());
     let (shared, publish) = (Arc::clone(shared), Arc::clone(publish));
     thread::spawn(move || {
@@ -1555,14 +1598,15 @@ fn on_change(session: &mut Session, change: Change, is_ocr: bool, send: &dyn Fn(
                 Target::Annot(i) => session.doc().ok()?.annotations(page).ok()?.into_iter().find(|a| a.index == i),
                 Target::Object(_) => None,
             });
-            send(Event::Picked { page, found, info });
+            let is_text = matches!((found, session.doc()), (Some((Target::Object(i), _)), Ok(d)) if d.is_text(page, i));
+            send(Event::Picked { page, found, info, is_text });
             Ok(None)
         }
         Change::Select { page, annot } => {
             let all = session.doc().ok().filter(|_| !session.locked).and_then(|d| d.annotations(page).ok());
             let info = all.and_then(|a| a.into_iter().rfind(|a| annot.is_none_or(|i| a.index == i)));
             let found = info.as_ref().map(|a| (Target::Annot(a.index), a.rect));
-            send(Event::Picked { page, found, info });
+            send(Event::Picked { page, found, info, is_text: false });
             Ok(None)
         }
         Change::Grab { page, annot } => {
@@ -1571,9 +1615,42 @@ fn on_change(session: &mut Session, change: Change, is_ocr: bool, send: &dyn Fn(
                 None
             })
         }
+        Change::Snapshot(page, rect, turns) => {
+            /// Se ve bien impresa y pegada en otro documento.
+            const DPI: f64 = 300.0;
+            let draw = |d: &Document| {
+                let all = d.region_at(page, DPI)?;
+                let full = if turns % 2 == 1 { (all.full.1, all.full.0) } else { all.full };
+                let (r, (w, h)) = (rect.rotated(turns), (full.0 as f32, full.1 as f32));
+                let (x, y) = ((r.x0.max(0.0) * w) as i32, (r.y0.max(0.0) * h) as i32);
+                let (right, bottom) = ((r.x1.min(1.0) * w).ceil() as i32, (r.y1.min(1.0) * h).ceil() as i32);
+                let (w, h) = ((right - x).max(1), (bottom - y).max(1));
+                let zone = Region { page, full, x, y, w, h, rotation: turns };
+                Ok((w, h, d.render(zone, Purpose::Print)?))
+            };
+            session.doc().and_then(|d| draw(d).map_err(|e: crate::pdfium::PdfError| e.to_string())).map(
+                |(w, h, pixels)| {
+                    send(Event::Snapshot(w, h, pixels));
+                    None
+                },
+            )
+        }
         Change::Line { page, index } => {
             session.doc().and_then(|d| d.line_info(page, index).map_err(|e| e.to_string())).map(|line| {
-                send(Event::Line(line, session.version));
+                send(Event::Line(line, None, session.version));
+                None
+            })
+        }
+        Change::Paragraph { page, index, at } => {
+            let find = |d: &Document| {
+                let unit = crate::relayout::paragraph_at(d, page, at)?;
+                let line = d.line_info(page, index).map_err(|e| e.to_string())?;
+                // De la línea se aprovecha la fuente; lo demás es del párrafo entero.
+                let (rect, text, style) = (unit.rect, unit.text.clone(), unit.style.clone());
+                Ok((LineInfo { rect, text, style, ..line }, unit))
+            };
+            session.doc().and_then(find).map(|(line, unit)| {
+                send(Event::Line(line, Some(unit), session.version));
                 None
             })
         }
@@ -1969,7 +2046,7 @@ mod tests {
         let mut w = worker();
         let (closed, plain) = (temp("protegido.pdf"), temp("libre.pdf"));
         open(&mut w, fixture("basico.pdf"), None).expect("se abre");
-        w.export(Export::Protect("Clave ñ 2026".into()), closed.clone());
+        w.export(Export::Protect(Box::new(Lock::simple("Clave ñ 2026"))), closed.clone());
         finished(&w).expect("protege");
         assert_eq!(open(&mut w, closed.clone(), None), Err(PdfError::Password));
         assert_eq!(open(&mut w, closed.clone(), Some("clave ñ 2026")), Err(PdfError::Password));
@@ -2069,7 +2146,7 @@ mod tests {
         let original = fs::read(&path).expect("existe");
         w.open(Source { path: path.clone(), password: None, orphan: None });
         assert!(wait(&w, |e| if let Event::Opened { locked, .. } = e { Some(locked) } else { None }));
-        assert_eq!(wait(&w, |e| if let Event::Signatures(s) = e { Some(s.len()) } else { None }), 2);
+        assert_eq!(wait(&w, |e| if let Event::Signatures(s, _) = e { Some(s.len()) } else { None }), 2);
         w.edit(Edit::NumberPages);
         assert_eq!(changed(&w), Err(LOCKED.to_owned()));
         w.ocr();

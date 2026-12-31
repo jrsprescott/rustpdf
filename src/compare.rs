@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::convert::{Finished, Job, Progress, write_file};
 use crate::i18n::tr;
-use crate::pdfium::{Document, Edit, Library, Markup, PdfError, Rgb};
+use crate::pdfium::{Document, Edit, Family, Library, Markup, PdfError, Rgb, TextStyle};
 use crate::text::{PageText, Rect};
 
 const ADDED: Rgb = Rgb(120, 220, 130);
@@ -174,18 +174,33 @@ fn read(doc: &Document) -> Result<(Vec<PageText>, Vec<Word>), PdfError> {
     Ok((texts, words))
 }
 
-/// Compara `doc` (la versión nueva) con `other` (la anterior) y deja las marcas en una copia.
+/// Cómo se entrega la comparación.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    /// Cada hoja lleva la página anterior a la izquierda y la nueva a la derecha.
+    Sides,
+    /// La versión nueva con marcas y notas.
+    Marks,
+}
+
+/// Compara `doc` (la versión nueva) con `other` (la anterior) y deja el resultado en `output`.
 pub fn compare(
     library: &Library,
     doc: &Document,
     password: Option<&str>,
     other: &Path,
     output: PathBuf,
+    look: Look,
 ) -> Result<Job, String> {
     let error = |e: PdfError| e.to_string();
     let copy = library.open_bytes(doc.to_bytes().map_err(error)?, password).map_err(error)?;
     let name = other.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let old = library.open(other, None).map_err(|e| format!("«{name}»: {e}"))?;
+    if !old.rights().can_copy() {
+        return Err(format!("«{name}» {}", tr(crate::convert::NO_COPY)));
+    }
+    let library = library.clone();
+    let mut pairs = Vec::new();
     let mut edits: Option<std::vec::IntoIter<Edit>> = None;
     let (mut done, mut total, mut summary) = (0, 1, String::new());
     Ok(Box::new(move || {
@@ -227,7 +242,14 @@ pub fn compare(
             if skipped > 0 {
                 summary.push_str(&tr(&format!(" ({skipped} páginas sin texto no se compararon)")));
             }
-            let found = marks(&changes, &old_words, &new_words, &texts);
+            let found = if look == Look::Sides {
+                let gone = highlights(changes.iter().map(|c| &c.old), &old_words, &old_texts, REMOVED);
+                gone.iter().try_for_each(|e| old.apply(e)).map_err(error)?;
+                pairs = paired(&changes, (&old_words, old_texts.len()), (&new_words, texts.len()));
+                highlights(changes.iter().map(|c| &c.new), &new_words, &texts, ADDED)
+            } else {
+                marks(&changes, &old_words, &new_words, &texts)
+            };
             total = found.len().max(1);
             edits = Some(found.into_iter());
             return Ok(Progress::Working { done: 0, total });
@@ -235,7 +257,11 @@ pub fn compare(
         // Varias por paso: cada una es rápida.
         for _ in 0..10 {
             let Some(edit) = list.next() else {
-                write_file(&output, &copy.to_bytes().map_err(error)?)?;
+                let data = match look {
+                    Look::Sides => beside(&library, &old, &copy, &pairs).and_then(|d| d.to_bytes()),
+                    Look::Marks => copy.to_bytes(),
+                };
+                write_file(&output, &data.map_err(error)?)?;
                 return Ok(Progress::Done(Finished { message: summary.clone(), path: output.clone() }));
             };
             copy.apply(&edit).map_err(error)?;
@@ -245,18 +271,90 @@ pub fn compare(
     }))
 }
 
+/// Resalta esas palabras. Un tramo puede cruzar de página: cada parte va en la suya.
+fn highlights<'a>(
+    spans: impl Iterator<Item = &'a std::ops::Range<usize>>,
+    words: &[Word],
+    texts: &[PageText],
+    color: Rgb,
+) -> Vec<Edit> {
+    let mut out = Vec::new();
+    for span in spans {
+        for part in words[span.clone()].chunk_by(|a, b| a.page == b.page && b.index == a.index + 1) {
+            let (page, first, last) = (part[0].page, part[0].chars.0, part[part.len() - 1].chars.1);
+            let rects = texts[page].rects(first, last);
+            if !rects.is_empty() {
+                out.push(Edit::Markup { page, kind: Markup::Highlight, rects, color });
+            }
+        }
+    }
+    out
+}
+
+/// Páginas anterior y nueva que van en cada hoja. Se emparejan por el texto que comparten, para que una página
+/// insertada no descoloque las siguientes; lo que solo está en una versión queda frente a una hoja en blanco.
+fn paired(changes: &[Change], old: (&[Word], usize), new: (&[Word], usize)) -> Vec<(Option<usize>, Option<usize>)> {
+    let mut shared: Vec<HashMap<usize, usize>> = vec![HashMap::new(); new.1];
+    let (mut i, mut j) = (0, 0);
+    let end = Change { old: old.0.len()..old.0.len(), new: new.0.len()..new.0.len() };
+    for change in changes.iter().chain([&end]) {
+        // Entre un cambio y el siguiente las palabras son las mismas.
+        for (a, b) in old.0[i..change.old.start].iter().zip(&new.0[j..change.new.start]) {
+            *shared[b.page].entry(a.page).or_default() += 1;
+        }
+        (i, j) = (change.old.end, change.new.end);
+    }
+    let mut out = Vec::new();
+    let (mut from_old, mut from_new) = (0, 0);
+    let mut gap = |old: std::ops::Range<usize>, new: std::ops::Range<usize>| {
+        for k in 0..old.len().max(new.len()) {
+            out.push((old.clone().nth(k), new.clone().nth(k)));
+        }
+    };
+    for (page, found) in shared.iter().enumerate() {
+        let best = found.iter().max_by_key(|&(&p, &n)| (n, std::cmp::Reverse(p))).map(|(&p, _)| p);
+        if let Some(best) = best.filter(|&p| p >= from_old) {
+            gap(from_old..best, from_new..page);
+            gap(best..best + 1, page..page + 1);
+            (from_old, from_new) = (best + 1, page + 1);
+        }
+    }
+    gap(from_old..old.1, from_new..new.1);
+    out
+}
+
+/// Pone cada pareja de páginas en una hoja.
+fn beside(
+    library: &Library,
+    old: &Document,
+    new: &Document,
+    pairs: &[(Option<usize>, Option<usize>)],
+) -> Result<Document, PdfError> {
+    let all = library.create()?;
+    for &(a, b) in pairs {
+        let size = b.and_then(|b| new.page_size(b)).or_else(|| old.page_size(a?)).unwrap_or((595.0, 842.0));
+        for (doc, page) in [(old, a), (new, b)] {
+            let at = all.page_count();
+            match page {
+                Some(page) => all.import(doc, Some(&[page]), at)?,
+                None => all.new_page(at, size)?,
+            }
+        }
+    }
+    for page in 0..all.page_count() {
+        let (name, color) = if page % 2 == 0 { ("Anterior", Rgb(200, 40, 40)) } else { ("Nueva", Rgb(20, 130, 60)) };
+        let style = TextStyle { family: Family::Sans, bold: true, italic: false, size: 9.0, color };
+        let lines = vec![tr(name).into_owned()];
+        all.apply(&Edit::Text { page, at: (0.015, 0.008), lines, style, frame: None })?;
+    }
+    all.per_sheet(library, 2)
+}
+
 /// Verde para lo añadido y nota roja donde falta algo.
 fn marks(changes: &[Change], old: &[Word], new: &[Word], texts: &[PageText]) -> Vec<Edit> {
     let mut out = Vec::new();
     for c in changes {
-        // Un cambio puede cruzar de página.
-        for part in new[c.new.clone()].chunk_by(|a, b| a.page == b.page && b.index == a.index + 1) {
-            let (page, first, last) = (part[0].page, part[0].chars.0, part[part.len() - 1].chars.1);
-            let rects = texts[page].rects(first, last);
-            if !rects.is_empty() {
-                out.push(Edit::Markup { page, kind: Markup::Highlight, rects, color: ADDED });
-            }
-        }
+        out.extend(highlights([&c.new].into_iter(), new, texts, ADDED));
         if c.old.is_empty() {
             continue;
         }
@@ -306,35 +404,76 @@ mod tests {
     }
 
     #[test]
+    fn an_inserted_page_does_not_shift_the_rest() {
+        let words = |pages: &[&str]| -> Vec<Word> {
+            let all = pages.iter().enumerate().flat_map(|(p, t)| t.split(' ').map(move |w| (p, w)));
+            all.enumerate().map(|(index, (page, t))| Word { text: t.into(), page, chars: (0, 0), index }).collect()
+        };
+        let (old, new) = (words(&["a b c", "d e f"]), words(&["a b c", "x y z", "d e f"]));
+        let plain = |w: &[Word]| w.iter().map(|w| w.text.clone()).collect::<Vec<_>>();
+        let (a, b) = (plain(&old), plain(&new));
+        let changes = diff(&a.iter().map(|s| &**s).collect::<Vec<_>>(), &b.iter().map(|s| &**s).collect::<Vec<_>>());
+        // La tercera página nueva no tiene texto, como un escaneo.
+        let found = paired(&changes, (&old, 2), (&new, 4));
+        assert_eq!(found, [(Some(0), Some(0)), (None, Some(1)), (Some(1), Some(2)), (None, Some(3))]);
+    }
+
+    #[test]
     fn marks_differences_in_a_copy() {
         let _guard = TEST_LOCK.lock();
         let library = Library::load(&test_dll()).expect("pdfium.dll está en vendor");
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/basico.pdf");
         let doc = library.open(&fixture, None).expect("el PDF es válido");
         let output = std::env::temp_dir().join(format!("rustpdf-comparado-{}.pdf", std::process::id()));
-        let run = |doc: &Document| {
-            let mut job = compare(&library, doc, None, &fixture, output.clone())?;
+        let run = |doc: &Document, look| {
+            let mut job = compare(&library, doc, None, &fixture, output.clone(), look)?;
             loop {
                 if let Progress::Done(f) = job()? {
                     return Ok::<_, String>(f);
                 }
             }
         };
-        assert!(run(&doc).expect_err("son iguales").contains("mismo texto"));
+        assert!(run(&doc, Look::Marks).expect_err("son iguales").contains("mismo texto"));
         let line = |text: &str| {
             let t = doc.text(0).expect("texto");
             doc.line_info(0, t.find(text)[0].0).expect("hay línea")
         };
         let info = line("Línea 3:");
         let text = info.text.replace("ejemplo", "muestra");
-        doc.apply(&Edit::ReplaceLine { page: 0, first: info.first, last: info.last, text, font: None })
+        doc.apply(&Edit::ReplaceLine { page: 0, first: info.first, last: info.last, text, font: None, style: None })
             .expect("cambia");
-        let done = run(&doc).expect("compara");
+        let done = run(&doc, Look::Marks).expect("compara");
         let marked = library.open(&output, None).expect("se abre");
         let notes = marked.annotations(0).expect("se leen");
         assert!(notes.iter().any(|a| a.contents == "Antes decía: ejemplo"), "{notes:?} {}", done.message);
         assert_eq!(notes.len(), 2);
         drop(marked);
+        std::fs::remove_file(&output).expect("se limpia");
+        run(&doc, Look::Sides).expect("compara");
+        let sides = library.open(&output, None).expect("se abre");
+        assert_eq!(sides.page_count(), doc.page_count());
+        let (w, h) = sides.page_size(0).expect("tiene página");
+        assert!(w > h, "las dos versiones van una junto a otra");
+        let text = sides.text(0).expect("texto");
+        let left = |t: &str| text.rects(text.find(t)[0].0, text.find(t)[0].1)[0].x0 < 0.5;
+        assert!(left("Línea 3: texto de ejemplo") && !left("Línea 3: texto de muestra"));
+        let region = sides.region_at(0, 72.0).expect("existe");
+        let pixels = sides.render(region, crate::pdfium::Purpose::Print).expect("se dibuja");
+        let seen = |left: bool, wanted: &dyn Fn(i32, i32, i32) -> bool| {
+            let half = |i: &usize| (i % region.w as usize) * 2 < region.w as usize;
+            let part = |p: u32, shift: u32| i32::from((p >> shift) as u8);
+            let is_wanted = |&p: &u32| wanted(part(p, 16), part(p, 8), part(p, 0));
+            pixels.iter().enumerate().filter(|(i, _)| half(i) == left).filter(|(_, p)| is_wanted(p)).count()
+        };
+        assert!(seen(true, &|r, g, _| r > 150 && r - g > 80) > 60, "lo quitado se ve en rojo");
+        // La marca ciñe la palabra: ni baja a la línea siguiente ni se estira.
+        let marked = |&(_, &p): &(usize, &u32)| (p >> 16 & 0xFF) as i32 - (p >> 8 & 0xFF) as i32 > 80;
+        let rows: Vec<usize> = pixels.iter().enumerate().filter(marked).map(|(i, _)| i / region.w as usize).collect();
+        let rows: Vec<usize> = rows.into_iter().filter(|&y| y > region.h as usize / 20).collect();
+        let tall = rows.iter().max().expect("hay marca") - rows.iter().min().expect("hay marca");
+        assert!(tall < 14, "la marca mide {tall} puntos de alto");
+        assert!(seen(false, &|r, g, _| g > 150 && g - r > 60) > 60, "lo añadido se ve en verde");
+        drop(sides);
         std::fs::remove_file(&output).expect("se limpia");
     }
 }

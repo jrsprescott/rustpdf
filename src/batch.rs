@@ -85,12 +85,12 @@ impl Tools<'_> {
         if self.is_active() { Ok(()) } else { Err("Trabajo cancelado.".into()) }
     }
 
-    fn finish(&self, make: impl FnOnce() -> Result<Job, String>) -> Result<(), String> {
+    pub fn finish(&self, make: impl FnOnce() -> Result<Job, String>) -> Result<Finished, String> {
         let mut job = Held::new(make)?;
         loop {
             self.check()?;
-            if let Progress::Done(_) = job.with(|j| j())? {
-                return Ok(());
+            if let Progress::Done(finished) = job.with(|j| j())? {
+                return Ok(finished);
             }
         }
     }
@@ -134,17 +134,19 @@ pub fn run(tools: &Tools<'_>, folder: &Path, task: Task) -> Result<Finished, Str
     }
     let label = TASKS.iter().find(|t| discriminant(&t.0) == discriminant(&task)).map_or("", |t| t.1);
     let library = load(tools)?;
-    each(tools, &files, folder, label, |file, output| one(tools, &library, file, task, output).map_err(Stop::Never))
+    each(tools, &files, folder, label, |file, output| {
+        one(tools, &library, file, task, output).map(drop).map_err(Stop::Never)
+    })
 }
 
 /// Error de un archivo, y si también impide seguir con los demás.
-enum Stop {
+pub enum Stop {
     Never(String),
     Here(String),
 }
 
 /// Hace lo mismo con cada archivo. Los resultados van a una carpeta nueva dentro de `folder`, con un resumen.
-fn each(
+pub fn each(
     tools: &Tools<'_>,
     files: &[PathBuf],
     folder: &Path,
@@ -225,12 +227,18 @@ pub fn load(tools: &Tools<'_>) -> Result<Library, String> {
     Library::load(tools.dll).map_err(|e| e.to_string())
 }
 
-/// Aplica una tarea a un solo archivo y deja el resultado en `folder`.
-pub fn one_file(tools: &Tools<'_>, file: &Path, task: Task, folder: &Path) -> Result<(), String> {
+/// Aplica una tarea a un solo archivo y deja el resultado en `folder`. Devuelve su ruta.
+pub fn one_file(tools: &Tools<'_>, file: &Path, task: Task, folder: &Path) -> Result<PathBuf, String> {
     one(tools, &load(tools)?, file, task, folder)
 }
 
-fn one(tools: &Tools<'_>, library: &Library, file: &Path, task: Task, folder: &Path) -> Result<(), String> {
+/// Abre un archivo del que se va a sacar contenido, si quien lo protegió lo permite.
+pub fn open_to_copy(library: &Library, file: &Path) -> Result<Document, String> {
+    let doc = library.open(file, None).map_err(|e| e.to_string())?;
+    if doc.rights().can_copy() { Ok(doc) } else { Err(convert::NO_COPY.into()) }
+}
+
+fn one(tools: &Tools<'_>, library: &Library, file: &Path, task: Task, folder: &Path) -> Result<PathBuf, String> {
     let stem = file.file_stem().unwrap_or_default().to_string_lossy();
     let output = |kind| free_path(folder, &stem, kind);
     let kind_of = |kind: &Export| match kind {
@@ -242,14 +250,16 @@ fn one(tools: &Tools<'_>, library: &Library, file: &Path, task: Task, folder: &P
     let kind = match task {
         Task::Ocr => {
             let data = fs::read(file).map_err(|e| e.to_string())?;
-            return recognize(tools, library, data, &output("pdf"));
+            let output = output("pdf");
+            return recognize(tools, library, data, &output).map(|()| output);
         }
         Task::ToPdf if OFFICE_EXTENSIONS.contains(&extension(file).as_str()) => {
-            return office::to_pdf(file, &output("pdf"));
+            let output = output("pdf");
+            return office::to_pdf(file, &output).map(|()| output);
         }
         Task::ToPdf => {
             let (input, output) = (vec![file.to_owned()], output("pdf"));
-            return tools.finish(|| convert::combine(library, input, output));
+            return tools.finish(|| convert::combine(library, input, output)).map(|f| f.path);
         }
         Task::Compress(level) => {
             let data = fs::read(file).map_err(|e| e.to_string())?;
@@ -257,21 +267,24 @@ fn one(tools: &Tools<'_>, library: &Library, file: &Path, task: Task, folder: &P
                 return Err(SIGNED.into());
             }
             // PDFium la reescribe antes: así llega sin objetos borrados ni estructura dañada.
-            let mut doc = Held::new(|| library.open_bytes(data, None).map_err(|e| e.to_string()))?;
+            let mut doc = Held::new(|| open_to_copy(library, file))?;
             let data = doc.with(|d| d.to_bytes_unlocked()).map_err(|e| e.to_string())?;
             drop(doc);
             let data = orders::compress_with_report(tools, data, level)?;
-            return write_file(&output("pdf"), &data);
+            let output = output("pdf");
+            return write_file(&output, &data).map(|()| output);
         }
         Task::ToWord => Export::Word,
         Task::ToExcel => Export::Excel,
         Task::ToText => Export::Text,
     };
     let output = output(kind_of(&kind));
-    tools.finish(|| {
-        let doc = library.open(file, None).map_err(|e| e.to_string())?;
-        convert::export(library, &doc, None, kind, output)
-    })
+    tools
+        .finish(|| {
+            let doc = open_to_copy(library, file)?;
+            convert::export(library, &doc, None, kind, output)
+        })
+        .map(|f| f.path)
 }
 
 const SIGNED: &str = "tiene firma digital y no se modificó";
@@ -290,6 +303,9 @@ fn recognize(tools: &Tools<'_>, library: &Library, data: Vec<u8>, output: &Path)
     let mut doc = Held::new(|| library.open_bytes(data, None).map_err(error))?;
     if doc.with(|d| !d.signatures().is_empty()) {
         return Err(SIGNED.into());
+    }
+    if doc.with(|d| !d.rights().can_copy()) {
+        return Err(convert::NO_COPY.into());
     }
     let is_image = |d: &Document, p: usize| d.text(p).map_or(0, |t| t.chars.len()) < MIN_CHARS;
     let mut pending: VecDeque<usize> = doc.with(|d| (0..d.page_count()).filter(|&p| is_image(d, p)).collect());
@@ -398,6 +414,7 @@ mod tests {
             mark: Some((sign::Sheet::Last, sign::Corner::BottomLeft)),
             emblem: None,
             owner: 0,
+            clock: None,
         };
         let names = ["basico.pdf", "clave.pdf", "firmado.pdf"];
         for name in &names[..2] {

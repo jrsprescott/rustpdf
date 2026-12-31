@@ -5,6 +5,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use accesskit::{Action as Request, Live, Node, NodeId, Role, Toggled, TreeId, TreeInfo, TreeUpdate};
 
+use super::bar::Drop;
 use super::form::Look;
 use super::*;
 use crate::i18n::tr;
@@ -20,8 +21,33 @@ fn bounds(r: RECT) -> accesskit::Rect {
 
 /// Nombre de un color de la paleta.
 fn color_name(c: Rgb) -> &'static str {
-    const NAMES: [&str; 7] = ["Amarillo", "Verde", "Celeste", "Rosado", "Rojo", "Azul", "Negro"];
-    COLORS.iter().position(|x| *x == c).map_or("Color", |i| NAMES[i])
+    const NAMES: [&str; 24] = [
+        "Amarillo",
+        "Verde",
+        "Celeste",
+        "Rosado",
+        "Rojo",
+        "Azul",
+        "Negro",
+        "Blanco",
+        "Ámbar",
+        "Naranja",
+        "Violeta",
+        "Fucsia",
+        "Turquesa",
+        "Verde oscuro",
+        "Marrón",
+        "Gris",
+        "Amarillo claro",
+        "Naranja claro",
+        "Rojo claro",
+        "Rosado claro",
+        "Violeta claro",
+        "Azul claro",
+        "Turquesa claro",
+        "Gris claro",
+    ];
+    super::bar::PALETTE.iter().position(|x| *x == c).map_or("Color", |i| NAMES[i])
 }
 
 impl App {
@@ -43,6 +69,37 @@ impl App {
             Item::Size => format!("Letra de {} puntos", self.text_size),
             Item::Bold => "Negrita".into(),
             Item::Italic => "Cursiva".into(),
+            Item::Drop(d) => match d {
+                Drop::Color => "Color",
+                Drop::Line => "Tipo y grosor de línea",
+                Drop::Fill => "Relleno",
+                Drop::Opacity => "Opacidad",
+                Drop::Ends => "Remates",
+                Drop::Scale => "Escala y unidad",
+            }
+            .into(),
+            Item::Dash(d) => match d {
+                Dash::Solid => "Línea continua",
+                Dash::Dashed => "Línea de rayas",
+                Dash::Dotted => "Línea de puntos",
+            }
+            .into(),
+            Item::Fill(None) => "Sin relleno".into(),
+            Item::Fill(Some(c)) => format!("Relleno {}", color_name(c).to_lowercase()),
+            Item::Opacity(o) => format!("Opacidad {o} %"),
+            Item::Ends(e) => match e {
+                Ends::Arrows => "Remates con flechas",
+                Ends::Ticks => "Remates con topes",
+                Ends::Dots => "Remates con puntos",
+                Ends::Plain => "Sin remates",
+            }
+            .into(),
+            Item::Unit(u) => format!("Unidad {}", crate::measure::UNITS[u].0),
+            Item::Ratio(r) => format!("Escala 1:{r}"),
+            Item::MoreScales => "Otra escala…".into(),
+            Item::Accept => "Listo (Intro)".into(),
+            Item::CornerBack => "Quitar la última esquina".into(),
+            Item::ElementsClose => "Cerrar el panel de elementos".into(),
             Item::EditPicked => self.edit_label().into(),
             Item::DeletePicked | Item::ElementDelete(_) => "Eliminar".into(),
             Item::ElementEdit(_) => "Editar".into(),
@@ -50,11 +107,11 @@ impl App {
             Item::Side(Side::Thumbs) => "Panel de páginas".into(),
             Item::Side(Side::Outline) => "Panel de índice".into(),
             Item::Side(Side::Signatures) => "Panel de firmas".into(),
-            Item::Side(Side::Elements) => "Panel de elementos insertados".into(),
             Item::Recent(i) => {
                 let settings = self.settings.borrow();
                 settings.recent.get(i).map_or_else(String::new, |r| format!("Reciente: {}", r.path.display()))
             }
+            Item::Reopen => "Reabrir los documentos de la última vez".into(),
             Item::Banner => self.signature_summary().1,
             Item::Doc(i) => format!("Documento {}", self.docs.get(i).map_or("", String::as_str)),
             Item::DocClose(i) => format!("Cerrar {}", self.docs.get(i).map_or("", String::as_str)),
@@ -107,6 +164,13 @@ impl App {
             Item::Doc(i) => Some(self.doc_at == i),
             Item::Color(c) => Some(c == if self.uses_highlight() { self.highlight } else { self.color }),
             Item::Width(w) => Some(self.width == w),
+            Item::Dash(_)
+            | Item::Fill(_)
+            | Item::Opacity(_)
+            | Item::Ends(_)
+            | Item::Unit(_)
+            | Item::Ratio(_)
+            | Item::Drop(_) => Some(self.is_chosen(item)),
             Item::Bold => Some(self.bold),
             Item::Italic => Some(self.italic),
             Item::Element(i) => Some(self.is_element_picked(i)),

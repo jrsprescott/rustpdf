@@ -324,7 +324,7 @@ mod tests {
             descending: true,
             in_words: false,
         };
-        let moved = data(&[blank(), blank(), Edit::Folio(folio), Edit::MovePage { from: total - 1, to: 0 }]);
+        let moved = data(&[blank(), blank(), Edit::Folio(folio), Edit::MovePages { pages: vec![total - 1], to: 0 }]);
         let moved = check(&tools, moved).expect("revisa");
         assert_eq!(moved.findings.len(), 1, "{moved:?}");
         assert!(matches!(moved.findings[0], Finding { page: 0, problem: Problem::Misplaced(_) }), "{moved:?}");

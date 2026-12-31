@@ -74,6 +74,8 @@
             <RegistryValue Root="HKLM" Key="SOFTWARE\Classes\RustPDF.Documento\shellex\{8895b1c6-b41f-4c1c-a562-0d564250836f}" Type="string" Value="{3F1C7A52-8D0E-4B6A-9C41-5E2D7B90A6F3}" />
             <RegistryValue Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\PreviewHandlers" Name="{3F1C7A52-8D0E-4B6A-9C41-5E2D7B90A6F3}" Type="string" Value="Vista previa de RustPDF" />
           </Component>
+          <!-- Órdenes para la consola y las tareas programadas. -->
+          <Component Id="Consola" Guid="*" Win64="yes"><File Source="$(var.Dist)\rustpdf.com" KeyPath="yes" /></Component>
           <Component Id="Pdfium" Guid="*" Win64="yes"><File Source="$(var.Dist)\pdfium.dll" KeyPath="yes" /></Component>
           <Component Id="Licencias" Guid="*" Win64="yes"><File Source="$(var.Dist)\licencias.txt" KeyPath="yes" /></Component>
           <Directory Id="Ocr" Name="ocr">
@@ -119,6 +121,7 @@
       <ComponentRef Id="Acceso" />
       <ComponentRef Id="Escritorio" />
       <ComponentRef Id="Vista" />
+      <ComponentRef Id="Consola" />
       <ComponentRef Id="Pdfium" />
       <ComponentRef Id="Licencias" />
       <ComponentRef Id="Tesseract" />
