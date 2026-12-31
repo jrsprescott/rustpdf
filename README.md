@@ -12,12 +12,12 @@ una huella de la firma, nunca el documento.
 
 | Caso | Cómo |
 |---|---|
-| Una PC | Descargar `RustPDF-1.11.1-x64.msi` de [Releases](https://github.com/jrsprescott/rustpdf/releases) y abrirlo (pide administrador e instala para todos los usuarios) |
-| Muchas PC, sin ventanas | `msiexec /i RustPDF-1.11.1-x64.msi /qn` |
+| Una PC | Descargar `RustPDF-1.11.2-x64.msi` de [Releases](https://github.com/jrsprescott/rustpdf/releases) y abrirlo (pide administrador e instala para todos los usuarios) |
+| Muchas PC, sin ventanas | `msiexec /i RustPDF-1.11.2-x64.msi /qn` |
 | Actualizar | Pulsar «Actualizar» en el aviso, o instalar el MSI nuevo encima; reemplaza la versión anterior |
-| Sin avisos de versiones nuevas | `msiexec /i RustPDF-1.11.1-x64.msi /qn ACTUALIZAR=0` (se recuerda en las siguientes; `ACTUALIZAR=1` los devuelve) |
-| Sin icono en el escritorio | `msiexec /i RustPDF-1.11.1-x64.msi /qn ESCRITORIO=0` (se recuerda en las siguientes; `ESCRITORIO=1` lo devuelve) |
-| Desinstalar | *Configuración → Aplicaciones*, o `msiexec /x RustPDF-1.11.1-x64.msi /qn` |
+| Sin avisos de versiones nuevas | `msiexec /i RustPDF-1.11.2-x64.msi /qn ACTUALIZAR=0` (se recuerda en las siguientes; `ACTUALIZAR=1` los devuelve) |
+| Sin icono en el escritorio | `msiexec /i RustPDF-1.11.2-x64.msi /qn ESCRITORIO=0` (se recuerda en las siguientes; `ESCRITORIO=1` lo devuelve) |
+| Desinstalar | *Configuración → Aplicaciones*, o `msiexec /x RustPDF-1.11.2-x64.msi /qn` |
 | Sin instalar | Copiar `rustpdf.exe`, `pdfium.dll` y las carpetas `ocr` e `ia` juntos (sin vista previa en el Explorador) |
 
 Al abrirse, y como mucho una vez al día, RustPDF pregunta a GitHub si hay una versión nueva y lo muestra en una franja
@@ -45,7 +45,7 @@ Cada función está en una sola pestaña, según lo que se quiere hacer. «Inici
 | Inicio | Mano, seleccionar, abrir, guardar, imprimir y lo más usado de las demás pestañas |
 | Editar | Cambiar una línea o un párrafo de texto, buscar y reemplazar; crear campos rellenables o detectarlos en un formulario impreso; agregar texto con la fuente, el tamaño y el color que elijas, subrayado, tachado, alineado o justificado, con viñetas o numeración, interlineado y cambio de mayúsculas; imágenes sin fondo y enlaces; mover, editar con doble clic y borrar lo insertado; fijar cambios |
 | Comentar | Resaltar, subrayar, tachar, nota, llamada, lista de comentarios, lápiz, formas, borrador, medir distancias y áreas con el tamaño de letra que elijas |
-| Páginas | Insertar, eliminar, extraer, girar, mover (también arrastrando las miniaturas), fusionar, dividir; encabezado y pie, marca de agua, numerar (1, a, A, i, I; «Página 1 de 9»), ajustar a A4, recortar márgenes, 2 o 4 por hoja |
+| Páginas | Unir y separar PDF; insertar, quitar, extraer, girar y mover hojas (también arrastrando las miniaturas); encabezado y pie, marca de agua, numerar (1, a, A, i, I; «Página 1 de 9»), ajustar a A4, recortar márgenes, 2 o 4 por hoja |
 | Convertir | PDF a Word, Excel, PowerPoint, JPG, texto y PDF/A; Office e imágenes a PDF; copiar una zona como imagen |
 | Firmar | Firma dibujada o con imagen y sello; firmar uno o varios documentos con certificado o DNI electrónico; hora certificada; validar firmas |
 | Proteger | Poner y quitar contraseña, impedir imprimir o copiar; censurar zonas, búsquedas o datos personales; quitar datos ocultos; revisar si trae contenido peligroso |

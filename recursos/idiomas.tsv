@@ -686,16 +686,16 @@ Insertar una página en blanco después de la actual	Insert a blank page after t
 Insertar PDF	Insert PDF	Inserir PDF	Insérer PDF	PDF einfügen	Inserisci PDF
 Insertar las páginas de otro PDF o imagen	Insert pages from another PDF or image	Inserir as páginas de outro PDF ou imagem	Insérer les pages d’un autre PDF ou d’une image	Seiten eines anderen PDFs oder Bilds einfügen	Inserisci le pagine di un altro PDF o un'immagine
 Eliminar	Delete	Excluir	Supprimer	Löschen	Elimina
+Quitar hojas	Delete pages	Excluir páginas	Supprimer pages	Seiten löschen	Elimina pagine
 Eliminar las páginas marcadas en el panel	Delete the pages selected in the panel	Excluir as páginas marcadas no painel	Supprimer les pages sélectionnées dans le volet	Im Bereich markierte Seiten löschen	Elimina le pagine selezionate nel riquadro
-Extraer	Extract	Extrair	Extraire	Extrahieren	Estrai
+Extraer hojas	Extract pages	Extrair páginas	Extraire pages	Seiten extrahieren	Estrai pagine
 Guardar las páginas marcadas en otro PDF	Save the selected pages to another PDF	Salvar as páginas marcadas em outro PDF	Enregistrer les pages sélectionnées dans un autre PDF	Markierte Seiten in einem anderen PDF speichern	Salva le pagine selezionate in un altro PDF
 Girar	Rotate	Girar	Pivoter	Drehen	Ruota
 Girar las páginas marcadas	Rotate the selected pages	Girar as páginas marcadas	Pivoter les pages sélectionnées	Markierte Seiten drehen	Ruota le pagine selezionate
 Subir	Move Up	Subir	Monter	Nach vorn	Su
 Bajar	Move Down	Descer	Descendre	Nach hinten	Giù
-Fusionar	Merge	Mesclar	Fusionner	Verbinden	Unisci
 Unir varios archivos en un PDF	Combine several files into one PDF	Unir vários arquivos em um PDF	Réunir plusieurs fichiers en un PDF	Mehrere Dateien zu einem PDF zusammenfügen	Unisci più file in un PDF
-Dividir	Split	Dividir	Fractionner	Teilen	Dividi
+Separar PDF	Split PDF	Separar PDF	Diviser PDF	PDF teilen	Dividi PDF
 Crear un PDF por página	Create one PDF per page	Criar um PDF por página	Créer un PDF par page	Ein PDF je Seite erstellen	Crea un PDF per pagina
 Ajustar	Adjust	Ajustar	Ajuster	Anpassen	Adatta
 Pasar a A4, recortar márgenes o varias por hoja	Resize to A4, crop margins or multiple per sheet	Passar para A4, cortar margens ou várias por folha	Passer en A4, rogner les marges ou plusieurs par feuille	Auf A4 bringen, Ränder zuschneiden oder mehrere pro Blatt	Porta in A4, ritaglia i margini o più pagine per foglio
@@ -720,7 +720,7 @@ JPG a PDF	JPG to PDF	JPG para PDF	JPG en PDF	JPG zu PDF	JPG in PDF
 Unir imágenes en un PDF	Combine images into a PDF	Unir imagens em um PDF	Réunir des images en un PDF	Bilder zu einem PDF zusammenfügen	Unisci immagini in un PDF
 Digitalizar hojas a un PDF	Scan sheets to a PDF	Digitalizar folhas para um PDF	Numériser des feuilles en PDF	Blätter in ein PDF scannen	Scansiona fogli in un PDF
 Aplicar una tarea a todos los archivos de una carpeta	Apply a task to all files in a folder	Aplicar uma tarefa a todos os arquivos de uma pasta	Appliquer une tâche à tous les fichiers d’un dossier	Eine Aufgabe auf alle Dateien eines Ordners anwenden	Applica un'attività a tutti i file di una cartella
-Fusionar PDF	Merge PDF	Mesclar PDF	Fusionner PDF	PDFs verbinden	Unisci PDF
+Unir PDF	Merge PDF	Unir PDF	Fusionner PDF	PDFs verbinden	Unisci PDF
 Quitar hojas en blanco, enderezar e intercalar caras	Remove blank sheets, straighten and interleave sides	Remover folhas em branco, endireitar e intercalar lados	Supprimer les feuilles vierges, redresser et intercaler les faces	Leere Blätter entfernen, begradigen und Seiten einsortieren	Rimuovi fogli vuoti, raddrizza e alterna le facciate
 Idiomas	Languages	Idiomas	Langues	Sprachen	Lingue
 Elegir o descargar los idiomas que se reconocen	Choose or download the recognition languages	Escolher ou baixar os idiomas reconhecidos	Choisir ou télécharger les langues reconnues	Erkennungssprachen wählen oder herunterladen	Scegli o scarica le lingue da riconoscere
@@ -1143,7 +1143,7 @@ Notas	Notes	Notas	Notes	Notizen	Note
 Dibujar	Draw	Desenhar	Dessiner	Zeichnen	Disegna
 Medir	Measure	Medir	Mesurer	Messen	Misura
 Páginas marcadas	Marked pages	Páginas marcadas	Pages cochées	Markierte Seiten	Pagine selezionate
-Unir y dividir	Merge and split	Unir e dividir	Fusionner et diviser	Verbinden und teilen	Unisci e dividi
+Unir y separar	Merge and split	Unir e separar	Fusionner et diviser	Verbinden und teilen	Unisci e dividi
 Todas las páginas	All pages	Todas as páginas	Toutes les pages	Alle Seiten	Tutte le pagine
 Convertir este PDF	Convert this PDF	Converter este PDF	Convertir ce PDF	Dieses PDF umwandeln	Converti questo PDF
 Firma a mano y sello	Handwritten signature and stamp	Assinatura à mão e carimbo	Signature manuscrite et tampon	Handschriftliche Unterschrift und Stempel	Firma a mano e timbro

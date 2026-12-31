@@ -3,17 +3,17 @@
 2 ICON "documento.ico"
 
 1 VERSIONINFO
-FILEVERSION 1,11,1,0
-PRODUCTVERSION 1,11,1,0
+FILEVERSION 1,11,2,0
+PRODUCTVERSION 1,11,2,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
     BLOCK "0C0A04B0"
     BEGIN
       VALUE "FileDescription", "RustPDF, lector y editor de PDF"
-      VALUE "FileVersion", "1.11.1"
+      VALUE "FileVersion", "1.11.2"
       VALUE "ProductName", "RustPDF"
-      VALUE "ProductVersion", "1.11.1"
+      VALUE "ProductVersion", "1.11.2"
       VALUE "OriginalFilename", "rustpdf.exe"
     END
   END
