@@ -385,7 +385,7 @@ impl App {
                 }
             }
             Cmd::Unlock => return export(Export::Unlock),
-            Cmd::Split => return export(Export::Split),
+            Cmd::Split => self.open_form(FormKind::Split),
             Cmd::ToOffice(Kind::Word) => return export(Export::Word),
             Cmd::ToOffice(Kind::Excel) => return export(Export::Excel),
             Cmd::ToOffice(Kind::PowerPoint) => return export(Export::PowerPoint),

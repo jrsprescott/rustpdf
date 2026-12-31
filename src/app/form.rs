@@ -8,7 +8,7 @@ use crate::cleanup::{Backs, Clean};
 use crate::comments::Comment;
 use crate::compress::LEVELS;
 use crate::contents::{self, Leader};
-use crate::convert::megabytes;
+use crate::convert::{megabytes, page_ranges};
 use crate::details::{Details, HIDDEN, Hidden, Properties};
 use crate::dossier::{Bookmark, Dossier, display_name};
 use crate::emblem::Emblem;
@@ -45,6 +45,8 @@ pub(super) enum FormKind {
     Clean,
     Dossier(Vec<PathBuf>),
     Resize,
+    /// Separar el documento en varios.
+    Split,
     Compare,
     SplitLot,
     Sheets,
@@ -289,7 +291,7 @@ impl Form {
             FormKind::Dossier(_) => "\u{E8F1}",
             FormKind::Resize => "\u{E7A8}",
             FormKind::Compare => "\u{E8AB}",
-            FormKind::SplitLot => "\u{E8C6}",
+            FormKind::Split | FormKind::SplitLot => "\u{E8C6}",
             FormKind::Sheets => "\u{ED14}",
             FormKind::Search(_) | FormKind::Found(_) => "\u{E721}",
             FormKind::Watch(_) => "\u{E890}",
@@ -557,6 +559,13 @@ impl App {
                 "Recortar solo oculta los márgenes; no borra nada. Varias por hoja crea un archivo nuevo.",
                 Vec::new(),
                 vec![row("Qué hacer", &["Todas en A4", "Recortar márgenes", "2 por hoja", "4 por hoja"])],
+            ),
+            FormKind::Split => (
+                "Separar PDF",
+                "Cada rango será un archivo: con 1-3, 4-8 se crean dos. Las páginas que no escribas no se copian. El \
+                 original no cambia.",
+                vec![Field::new("Rangos", "")],
+                vec![row("Cómo separar", &["Un archivo por página", "Por rangos"])],
             ),
             FormKind::SplitLot => (
                 "Separar un lote por códigos QR",
@@ -1061,6 +1070,11 @@ impl App {
                     return None;
                 }
             },
+            FormKind::Split if chosen(0) == 0 => return Some(Action::Export(Export::Split)),
+            FormKind::Split => match page_ranges(&text, self.layout.len()) {
+                Ok(ranges) => return Some(Action::Export(Export::Ranges(ranges))),
+                Err(e) => e,
+            },
             FormKind::SplitLot if value(0).is_empty() => "Escribe cómo se llamarán los archivos.",
             FormKind::SplitLot => {
                 let marker = if chosen(0) == 0 { Marker::Sheet } else { Marker::AnyCode };
@@ -1432,11 +1446,11 @@ impl App {
             self.refresh_functions(&now);
         }
         if let Some(Modal::Form(form)) = &mut self.modal
-            && matches!(form.kind, FormKind::Questions)
+            && matches!(form.kind, FormKind::Questions | FormKind::Split)
             && !now.trim().is_empty()
             && let Some(action) = form.rows.first_mut().filter(|r| r.chosen == 0)
         {
-            // Quien escribe una pregunta nueva quiere guardarla.
+            // Quien escribe una pregunta nueva quiere guardarla; quien escribe rangos, separar por ellos.
             action.chosen = 1;
             self.redraw();
         }

@@ -696,7 +696,16 @@ Subir	Move Up	Subir	Monter	Nach vorn	Su
 Bajar	Move Down	Descer	Descendre	Nach hinten	Giù
 Unir varios archivos en un PDF	Combine several files into one PDF	Unir vários arquivos em um PDF	Réunir plusieurs fichiers en un PDF	Mehrere Dateien zu einem PDF zusammenfügen	Unisci più file in un PDF
 Separar PDF	Split PDF	Separar PDF	Diviser PDF	PDF teilen	Dividi PDF
-Crear un PDF por página	Create one PDF per page	Criar um PDF por página	Créer un PDF par page	Ein PDF je Seite erstellen	Crea un PDF per pagina
+Crear un PDF por página o por rangos, como 1-3 y 4-8	Create one PDF per page or per range, such as 1-3 and 4-8	Criar um PDF por página ou por intervalos, como 1-3 e 4-8	Créer un PDF par page ou par plage, comme 1-3 et 4-8	Ein PDF je Seite oder je Bereich erstellen, etwa 1-3 und 4-8	Crea un PDF per pagina o per intervalli, come 1-3 e 4-8
+páginas	pages	páginas	pages	Seiten	pagine
+Rangos	Ranges	Intervalos	Plages	Bereiche	Intervalli
+Cómo separar	How to split	Como separar	Mode de division	Aufteilung	Come dividere
+Un archivo por página	One file per page	Um arquivo por página	Un fichier par page	Eine Datei je Seite	Un file per pagina
+Por rangos	By ranges	Por intervalos	Par plages	Nach Bereichen	Per intervalli
+Cada rango será un archivo: con 1-3, 4-8 se crean dos. Las páginas que no escribas no se copian. El original no cambia.	Each range becomes a file: 1-3, 4-8 creates two. Pages you leave out are not copied. The original does not change.	Cada intervalo será um arquivo: com 1-3, 4-8 são criados dois. As páginas que você não escrever não são copiadas. O original não muda.	Chaque plage devient un fichier : 1-3, 4-8 en crée deux. Les pages non indiquées ne sont pas copiées. L'original ne change pas.	Jeder Bereich wird eine Datei: 1-3, 4-8 ergibt zwei. Nicht genannte Seiten werden nicht kopiert. Das Original bleibt unverändert.	Ogni intervallo diventa un file: con 1-3, 4-8 se ne creano due. Le pagine non indicate non vengono copiate. L'originale non cambia.
+Escribe los rangos separados por comas, por ejemplo 1-3, 4-8.	Enter the ranges separated by commas, for example 1-3, 4-8.	Escreva os intervalos separados por vírgulas, por exemplo 1-3, 4-8.	Saisissez les plages séparées par des virgules, par exemple 1-3, 4-8.	Geben Sie die Bereiche durch Kommas getrennt ein, zum Beispiel 1-3, 4-8.	Scrivi gli intervalli separati da virgole, per esempio 1-3, 4-8.
+Hay un rango que pasa de la última página del documento.	One range goes beyond the last page of the document.	Há um intervalo que passa da última página do documento.	Une plage dépasse la dernière page du document.	Ein Bereich geht über die letzte Seite des Dokuments hinaus.	Un intervallo supera l'ultima pagina del documento.
+En cada rango, la primera página va antes que la última.	In each range, the first page comes before the last.	Em cada intervalo, a primeira página vem antes da última.	Dans chaque plage, la première page précède la dernière.	In jedem Bereich steht die erste Seite vor der letzten.	In ogni intervallo, la prima pagina viene prima dell'ultima.
 Ajustar	Adjust	Ajustar	Ajuster	Anpassen	Adatta
 Pasar a A4, recortar márgenes o varias por hoja	Resize to A4, crop margins or multiple per sheet	Passar para A4, cortar margens ou várias por folha	Passer en A4, rogner les marges ou plusieurs par feuille	Auf A4 bringen, Ränder zuschneiden oder mehrere pro Blatt	Porta in A4, ritaglia i margini o più pagine per foglio
 Comparar	Compare	Comparar	Comparer	Vergleich	Confronta

@@ -38,7 +38,7 @@ const SYNONYMS: [(Cmd, &str); 54] = [
     (Cmd::Seal, "sellar tampon recibido mesa partes visto bueno"),
     (Cmd::Compress, "reducir peso achicar tamano ligero correo megas"),
     (Cmd::Merge, "juntar combinar unir fusionar concatenar varios"),
-    (Cmd::Split, "separar dividir partir hojas"),
+    (Cmd::Split, "separar dividir partir hojas rangos"),
     (Cmd::ExtractPages, "sacar separar guardar paginas sueltas"),
     (Cmd::DeletePages, "borrar eliminar quitar hoja pagina"),
     (Cmd::RotatePages, "rotar voltear enderezar vuelta"),

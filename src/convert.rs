@@ -35,6 +35,33 @@ pub enum Export {
     Extract(Vec<usize>),
     /// Un PDF por página.
     Split,
+    /// Un PDF por cada rango: primera y última página, contadas desde 1.
+    Ranges(Vec<(usize, usize)>),
+}
+
+/// Lee rangos como «1-3, 5, 8-»; el último llega al final. Repetir uno no crea dos archivos.
+pub fn page_ranges(text: &str, total: usize) -> Result<Vec<(usize, usize)>, &'static str> {
+    const UNCLEAR: &str = "Escribe los rangos separados por comas, por ejemplo 1-3, 4-8.";
+    let number = |s: &str| s.trim().parse::<usize>().ok().filter(|n| *n > 0).ok_or(UNCLEAR);
+    let mut out = Vec::new();
+    for part in text.split([',', ';']).map(str::trim).filter(|p| !p.is_empty()) {
+        // Al pegar desde Word, el guion puede ser una raya.
+        let (first, last) = match part.split_once(['-', '–', '—']) {
+            Some((first, last)) if last.trim().is_empty() => (number(first)?, total),
+            Some((first, last)) => (number(first)?, number(last)?),
+            None => (number(part)?, number(part)?),
+        };
+        if first.max(last) > total {
+            return Err("Hay un rango que pasa de la última página del documento.");
+        }
+        if first > last {
+            return Err("En cada rango, la primera página va antes que la última.");
+        }
+        if !out.contains(&(first, last)) {
+            out.push((first, last));
+        }
+    }
+    if out.is_empty() { Err(UNCLEAR) } else { Ok(out) }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +88,13 @@ fn numbered(path: &Path, n: usize, total: usize) -> PathBuf {
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let digits = total.to_string().len().max(2);
     path.with_file_name(format!("{stem}_{n:0digits$}.{}", extension(path)))
+}
+
+/// Archivo de un rango junto al elegido: `informe.pdf` → `informe_1-3.pdf`.
+fn ranged(path: &Path, (first, last): (usize, usize)) -> PathBuf {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let pages = if first == last { first.to_string() } else { format!("{first}-{last}") };
+    path.with_file_name(format!("{stem}_{pages}.{}", extension(path)))
 }
 
 /// Escribe en un temporal y lo renombra, para no dejar un archivo a medias.
@@ -163,12 +197,14 @@ pub fn export(
     let bytes = doc.to_bytes().map_err(|e| e.to_string())?;
     let doc = library.open_bytes(bytes, password).map_err(|e| e.to_string())?;
     let (library, total) = (library.clone(), doc.page_count());
-    if matches!(kind, Export::Images | Export::Split) {
-        // El diálogo solo pregunta por el nombre elegido, no por los numerados.
-        let taken = (1..=total).map(|n| numbered(&output, n, total)).find(|p| p.exists());
-        if let Some(name) = taken.as_ref().and_then(|p| p.file_name()) {
-            return Err(format!("Ya existe «{}». Elige otro nombre u otra carpeta.", name.to_string_lossy()));
-        }
+    // El diálogo solo pregunta por el nombre elegido, no por los numerados.
+    let taken = match &kind {
+        Export::Images | Export::Split => (1..=total).map(|n| numbered(&output, n, total)).find(|p| p.exists()),
+        Export::Ranges(ranges) => ranges.iter().map(|r| ranged(&output, *r)).find(|p| p.exists()),
+        _ => None,
+    };
+    if let Some(name) = taken.as_ref().and_then(|p| p.file_name()) {
+        return Err(format!("Ya existe «{}». Elige otro nombre u otra carpeta.", name.to_string_lossy()));
     }
     let mut page = 0;
     let (mut contents, mut sheets, mut slides, mut text) = (Vec::new(), Vec::new(), Vec::new(), String::new());
@@ -180,6 +216,18 @@ pub fn export(
             new.import(&doc, Some(pages), 0).map_err(error)?;
             write_file(&output, &new.to_bytes().map_err(error)?)?;
             return done(format!("Se extrajeron {} páginas", pages.len()));
+        }
+        if let Export::Ranges(ranges) = &kind {
+            let count = ranges.len();
+            let Some(&(first, last)) = ranges.get(page) else {
+                let path = ranges.first().map_or_else(|| output.clone(), |r| ranged(&output, *r));
+                return Ok(Progress::Done(Finished { message: format!("Se crearon {count} archivos"), path }));
+            };
+            let new = library.create().map_err(error)?;
+            new.import(&doc, Some(&(first - 1..last).collect::<Vec<_>>()), 0).map_err(error)?;
+            write_file(&ranged(&output, (first, last)), &new.to_bytes().map_err(error)?)?;
+            page += 1;
+            return Ok(Progress::Working { done: page, total: count });
         }
         if page < total {
             let i = page;
@@ -211,7 +259,7 @@ pub fn export(
                     new.import(&doc, Some(&[i]), 0).map_err(error)?;
                     write_file(&numbered(&output, i + 1, total), &new.to_bytes().map_err(error)?)?;
                 }
-                Export::Extract(_) | Export::Protect(_) | Export::Unlock => {}
+                Export::Extract(_) | Export::Ranges(_) | Export::Protect(_) | Export::Unlock => {}
             }
             return Ok(Progress::Working { done: page, total });
         }
@@ -238,7 +286,7 @@ pub fn export(
                 let plain = library.open_bytes(doc.to_bytes_unlocked().map_err(error)?, None).map_err(error)?;
                 (plain.to_bytes().map_err(error)?, "Copia sin contraseña".to_owned())
             }
-            Export::Images | Export::Split | Export::Extract(_) => {
+            Export::Images | Export::Split | Export::Extract(_) | Export::Ranges(_) => {
                 let first = numbered(&output, 1, total);
                 return Ok(Progress::Done(Finished { message: format!("Se crearon {total} archivos"), path: first }));
             }
@@ -433,6 +481,15 @@ mod tests {
     }
 
     #[test]
+    fn reads_page_ranges() {
+        assert_eq!(page_ranges("1-3, 4-8", 8), Ok(vec![(1, 3), (4, 8)]));
+        assert_eq!(page_ranges(" 2 – 4 ;6; 7-, 6,", 9), Ok(vec![(2, 4), (6, 6), (7, 9)]));
+        for wrong in ["", " , ", "0-2", "a", "1-2-3", "1-3 4-8", "3-1", "-3", "7-9", "9-", "99999999999999999999999"] {
+            assert!(page_ranges(wrong, 8).is_err(), "«{wrong}»");
+        }
+    }
+
+    #[test]
     fn creates_every_kind_of_file() {
         let _guard = TEST_LOCK.lock();
         let dir = std::env::temp_dir().join(format!("rustpdf-prueba-{}", std::process::id()));
@@ -449,6 +506,12 @@ mod tests {
         assert_eq!(count(&run(Export::Extract(vec![2, 0]), "e.pdf")), 2);
         assert_eq!(run(Export::Split, "s.pdf"), dir.join("s_01.pdf"));
         assert_eq!(count(&dir.join("s_03.pdf")), 1);
+        assert_eq!(run(Export::Ranges(vec![(1, 2), (3, 3)]), "r.pdf"), dir.join("r_1-2.pdf"));
+        assert_eq!((count(&dir.join("r_1-2.pdf")), count(&dir.join("r_3.pdf"))), (2, 1));
+        let text = |path: &Path| library.open(path, None).expect("es un PDF").text(0).expect("se lee").slice(0, 200);
+        assert_eq!(text(&dir.join("r_3.pdf")), text(&dir.join("s_03.pdf")), "lleva la página pedida");
+        let again = export(&library, &doc, None, Export::Ranges(vec![(2, 2), (3, 3)]), dir.join("r.pdf"));
+        assert!(again.is_err() && !dir.join("r_2.pdf").exists(), "no se pisa nada");
         let jpg = run(Export::Images, "i.jpg");
         assert!(matches!(load_image(&jpg), Ok(Image::Jpeg { width: 1653, .. })));
 

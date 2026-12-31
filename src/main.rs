@@ -1353,6 +1353,7 @@ fn export(hwnd: HWND, kind: Export) {
         Export::Images => (("Imágenes JPG", "*.jpg"), "jpg", ""),
         Export::Extract(_) => (PDF, "pdf", " extracto"),
         Export::Split => (PDF, "pdf", " página"),
+        Export::Ranges(_) => (PDF, "pdf", " páginas"),
         Export::Protect(_) => (PDF, "pdf", " protegido"),
         Export::Unlock => (PDF, "pdf", " sin contraseña"),
     };
