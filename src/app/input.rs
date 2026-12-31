@@ -734,6 +734,7 @@ impl App {
             Item::Italic => self.set_look(Look::Italic),
             Item::Underline => self.set_look(Look::Underline),
             Item::Strike => self.set_look(Look::Strike),
+            Item::Above(is_above) => self.set_look(Look::Above(is_above)),
             Item::Font | Item::Size => {
                 let hot = self.all_hots().into_iter().rev().find(|h| h.item == item && self.is_near(h.rect))?;
                 let r = zone(hot.rect);
@@ -1429,7 +1430,16 @@ impl App {
         let (scale, label) = (self.scale_used(), String::new());
         self.relabel(
             page,
-            crate::pdfium::Measured { points, is_area, label, ends: self.ends, scale, drawn, size: self.label_size },
+            crate::pdfium::Measured {
+                points,
+                is_area,
+                label,
+                ends: self.ends,
+                scale,
+                drawn,
+                size: self.label_size,
+                is_above: self.is_above,
+            },
         )
     }
 

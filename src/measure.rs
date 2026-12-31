@@ -89,12 +89,6 @@ impl Scale {
     }
 }
 
-/// Punto donde se escribe el área: el centro del contorno.
-pub fn center(outline: &[Point]) -> Point {
-    let n = outline.len().max(1) as f32;
-    (outline.iter().map(|p| p.0).sum::<f32>() / n, outline.iter().map(|p| p.1).sum::<f32>() / n)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,7 +115,6 @@ mod tests {
         // El sentido en que se marca no cambia el resultado.
         let back: Vec<_> = half.iter().rev().copied().collect();
         assert_eq!(plan.area(&back, size), plan.area(&half, size));
-        assert_eq!(center(&half), (0.25, 0.5));
         assert_eq!(written(1_234_567.8), "1\u{A0}234\u{A0}568");
         assert_eq!(written(1234.0), "1234");
     }

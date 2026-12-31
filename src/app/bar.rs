@@ -281,6 +281,9 @@ impl App {
                 cells.push((Some(Item::Drop(Drop::Opacity)), self.px(70)));
                 if measured.is_some() {
                     cells.extend([space, (Some(Item::Size), self.px(56))]);
+                    if measured.is_some_and(|m| m.is_area) {
+                        cells.extend([true, false].map(|a| (Some(Item::Above(a)), tall)));
+                    }
                     let width = plain_width(self.fonts.note, &self.scale_text()) + self.px(36);
                     cells.push((Some(Item::Drop(Drop::Scale)), width));
                 }
@@ -489,6 +492,7 @@ impl App {
             Item::Fill(f) => self.fill == f,
             Item::Opacity(o) => self.opacity == o,
             Item::Ends(e) => self.ends == e,
+            Item::Above(a) => self.is_above == a,
             Item::Underline => self.flow.underline,
             Item::Strike => self.flow.strike,
             Item::Flush(f) => self.flow.flush == f,
@@ -663,6 +667,15 @@ impl App {
             Item::Ends(e) => {
                 back();
                 self.paint_ends(c, RECT { left: r.left + self.px(18), right: r.right - self.px(18), ..r }, e, ink);
+            }
+            Item::Above(is_above) => {
+                back();
+                // La figura y, a un lado, el renglón con su valor.
+                let (x, y, side) = ((r.left + r.right) as f32 / 2.0, middle as f32, if is_above { 1.0 } else { -1.0 });
+                let at = |dx: f32, dy: f32| (x + dx * unit, y + dy * side * unit);
+                let shape = [at(-7.0, 7.0), at(-5.0, -2.0), at(6.0, -2.0), at(8.0, 7.0), at(-7.0, 7.0)];
+                c.line(&shape, ink, 1.4 * unit);
+                c.line(&[at(-7.0, -7.0), at(7.0, -7.0)], ink, 2.4 * unit);
             }
             Item::Underline | Item::Strike => {
                 back();

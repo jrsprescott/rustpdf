@@ -233,6 +233,8 @@ enum Item {
     Fill(Option<Rgb>),
     Opacity(u8),
     Ends(Ends),
+    /// Valor de un área encima de la figura, o debajo.
+    Above(bool),
     Unit(usize),
     Ratio(u32),
     MoreScales,
@@ -623,6 +625,7 @@ pub struct App {
     uncovered: std::cell::Cell<[Zone; 3]>,
     /// Letra de las medidas, en puntos.
     label_size: f32,
+    is_above: bool,
     /// Desplegable abierto en la barra de lo elegido.
     dropped: Option<bar::Drop>,
     /// Herramienta con la que se dibujó lo elegido: vuelve al aceptarlo.
@@ -751,6 +754,7 @@ impl App {
             flow: Flow::default(),
             uncovered: Default::default(),
             label_size: crate::pdfium::MEASURE_SIZE,
+            is_above: false,
             dropped: None,
             again: None,
             font: letter.font,

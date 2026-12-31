@@ -3,7 +3,7 @@ members = ["consola", "vista"]
 
 [package]
 name = "rustpdf"
-version = "1.11.0"
+version = "1.11.1"
 edition = "2024"
 description = "Lector y editor de PDF ligero para Windows"
 license = "MIT"

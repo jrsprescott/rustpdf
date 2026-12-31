@@ -640,14 +640,17 @@ pub struct Measured {
     pub drawn: Drawn,
     /// Letra del valor, en puntos.
     pub size: f32,
+    /// En un área, si el valor va encima de la figura en vez de debajo.
+    pub is_above: bool,
 }
 
 impl Measured {
     fn marker(&self) -> String {
         let kind = if self.is_area { "area" } else { "distancia" };
         let Scale { ratio, unit } = self.scale;
-        // El tamaño va antes: las versiones que no lo conocen leen los últimos datos.
-        format!("{}|{}|{kind}|{}|{ratio}|{unit}", self.drawn.marker(), self.size, self.ends as u8)
+        // Lo más nuevo va antes: las versiones que no lo conocen leen los últimos datos.
+        let above = u8::from(self.is_above);
+        format!("{}|{above}|{}|{kind}|{}|{ratio}|{unit}", self.drawn.marker(), self.size, self.ends as u8)
     }
 
     fn parse(marker: &str, label: &str, points: Vec<(f32, f32)>) -> Option<Self> {
@@ -664,6 +667,7 @@ impl Measured {
                 unit: unit.parse().ok().filter(|u| *u < UNITS.len())?,
             },
             drawn: Drawn::parse(marker)?,
+            is_above: parts.len() > 11 && parts[parts.len() - 6] == "1",
             size: size.filter(|s| (1.0..=500.0).contains(s)).unwrap_or(MEASURE_SIZE),
             points: (points.len() >= 2).then_some(points)?,
         })
@@ -2798,16 +2802,27 @@ impl Annot<'_> {
         let (tw, th) = (f64::from(page.bounds(label).right) + PAD * 2.0, f64::from(m.size) + PAD * 2.0);
         let length = (last[0] - first[0]).hypot(last[1] - first[1]);
         let head = (6.0 + w * 2.5).min(length / 2.5);
-        let middle = if m.is_area {
-            crate::measure::center(&m.points)
-        } else {
-            ((m.points[0].0 + m.points[1].0) / 2.0, (m.points[0].1 + m.points[1].1) / 2.0)
+        let span = |of: fn(&(f32, f32)) -> f32| {
+            let all = m.points.iter().map(of);
+            (all.clone().fold(f32::MAX, f32::min), all.fold(f32::MIN, f32::max))
         };
+        let ((left, right), (top, bottom)) = (span(|p| p.0), span(|p| p.1));
+        let middle = (f64::from(left + right) / 2.0 * f.size.0, f64::from(top + bottom) / 2.0 * f.size.1);
         // En una línea corta el valor la taparía entera: va encima.
         let is_short = !m.is_area && f64::from(length) < tw + f64::from(head) * 2.0 + 8.0;
         let lift = if is_short { th / 2.0 + f64::from(head) } else { 0.0 };
-        let x = (f64::from(middle.0) * f.size.0 - tw / 2.0).clamp(0.0, (f.size.0 - tw).max(0.0));
-        let y = (f64::from(middle.1) * f.size.1 - th / 2.0 - lift).clamp(0.0, (f.size.1 - th).max(0.0));
+        let x = (middle.0 - tw / 2.0).clamp(0.0, (f.size.0 - tw).max(0.0));
+        let y = if m.is_area {
+            // Fuera de la figura, en el lado elegido; si ahí no cabe en la página, en el otro.
+            let gap = f64::from(w) + PAD;
+            let (above, below) = (f64::from(top) * f.size.1 - gap - th, f64::from(bottom) * f.size.1 + gap);
+            let (has_above, has_below) = (above >= 0.0, below + th <= f.size.1);
+            let goes_above = if m.is_above { has_above || !has_below } else { has_above && !has_below };
+            if goes_above { above } else { below }
+        } else {
+            middle.1 - th / 2.0 - lift
+        };
+        let y = y.clamp(0.0, (f.size.1 - th).max(0.0));
         let corner = |x: f64, y: f64| f.point(((x / f.size.0) as f32, (y / f.size.1) as f32));
         let mut around = points.clone();
         around.extend([corner(x, y), corner(x + tw, y + th)]);
@@ -2816,7 +2831,9 @@ impl Annot<'_> {
         self.border(w);
         self.set_string(MARKER, &m.marker())?;
         self.set_string(c"Contents", &m.label)?;
-        self.set_rect(&ink_rect(&[around], w + head).unwrap_or_default());
+        // Un área no tiene remates que sobresalgan.
+        let margin = if m.is_area { w } else { w + head };
+        self.set_rect(&ink_rect(&[around], margin).unwrap_or_default());
         let solid = Drawn { dash: Dash::Solid, fill: Some(m.drawn.color), ..m.drawn };
         if m.is_area {
             self.append(page.path(&points, true, &m.drawn)?, SAME)?;
@@ -3316,6 +3333,7 @@ mod tests {
                     scale: Scale::default(),
                     drawn: Drawn::plain(Rgb(0, 0, 0), 1.0),
                     size: MEASURE_SIZE,
+                    is_above: false,
                 },
                 replaces: None,
             },
@@ -3404,8 +3422,16 @@ mod tests {
                 let doc = fixture(&library);
                 let count = doc.annotations(page).expect("se leen").len();
                 let scale = Scale { ratio: 2.5, unit: 2 };
-                let measured =
-                    Measured { points, is_area, label: "2,98 cm".into(), ends: Ends::Ticks, scale, drawn, size: 24.0 };
+                let measured = Measured {
+                    points,
+                    is_area,
+                    label: "2,98 cm".into(),
+                    ends: Ends::Ticks,
+                    scale,
+                    drawn,
+                    size: 24.0,
+                    is_above: false,
+                };
                 let add = |replaces| Edit::Measure { page, measured: measured.clone(), replaces };
                 doc.apply(&add(None)).expect("se añade");
                 let doc = reopen(&library, &doc);
@@ -3417,6 +3443,38 @@ mod tests {
                 assert_eq!(Measured { points: measured.points.clone(), ..read.clone() }, measured);
                 doc.apply(&add(Some(all[count].index))).expect("se sustituye");
                 assert_eq!(doc.annotations(page).expect("se leen").len(), count + 1);
+            }
+        }
+    }
+
+    /// El valor de un área va en el lado elegido, o en el otro si no cabe en la página, y nunca tapa la figura.
+    #[test]
+    fn area_values_stay_off_the_outline() {
+        let _guard = TEST_LOCK.lock();
+        let library = library();
+        for page in [0, 1] {
+            for (top, is_above, is_below) in
+                [(0.5, false, true), (0.5, true, false), (0.9, false, false), (0.01, true, true)]
+            {
+                let doc = fixture(&library);
+                let points = vec![(0.4, top), (0.5, top + 0.02), (0.45, top + 0.09)];
+                let measured = Measured {
+                    points,
+                    is_area: true,
+                    label: "A = 0,78 cm² · P = 4,78 cm".into(),
+                    ends: Ends::Plain,
+                    scale: Scale { ratio: 1.0, unit: 0 },
+                    drawn: Drawn::plain(Rgb(200, 0, 0), 1.5),
+                    size: 24.0,
+                    is_above,
+                };
+                doc.apply(&Edit::Measure { page, measured, replaces: None }).expect("se añade");
+                let info = doc.annotations(page).expect("se leen").pop().expect("está");
+                assert_eq!(info.measured.expect("se lee").is_above, is_above);
+                let rect = info.rect;
+                let (over, under) = (top - rect.y0, rect.y1 - (top + 0.09));
+                let (near, far) = if is_below { (over, under) } else { (under, over) };
+                assert!(near < 0.015 && far > 0.03, "{page} {top}: {rect:?}");
             }
         }
     }

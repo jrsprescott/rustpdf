@@ -71,6 +71,7 @@ impl App {
             Item::Italic => "Cursiva".into(),
             Item::Underline => "Subrayado".into(),
             Item::Strike => "Tachado".into(),
+            Item::Above(is_above) => if is_above { "Valor arriba" } else { "Valor abajo" }.into(),
             Item::Flush(f) => match f {
                 Flush::Left => "Alinear a la izquierda",
                 Flush::Center => "Centrar",
@@ -194,6 +195,7 @@ impl App {
             | Item::Fill(_)
             | Item::Opacity(_)
             | Item::Ends(_)
+            | Item::Above(_)
             | Item::Unit(_)
             | Item::Ratio(_)
             | Item::Flush(_)
@@ -256,7 +258,7 @@ impl App {
             let role = match hot.item {
                 Item::Tab(_) | Item::Side(_) | Item::Doc(_) => Role::Tab,
                 Item::Choice(row, _) if self.has_marks(row) => Role::CheckBox,
-                Item::Choice(..) | Item::Color(_) | Item::Width(_) => Role::RadioButton,
+                Item::Choice(..) | Item::Color(_) | Item::Width(_) | Item::Above(_) => Role::RadioButton,
                 Item::Bold | Item::Italic | Item::Underline | Item::Strike => Role::CheckBox,
                 Item::ModalKeep => Role::CheckBox,
                 _ => Role::Button,

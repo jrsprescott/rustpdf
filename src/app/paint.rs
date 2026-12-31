@@ -971,6 +971,7 @@ impl App {
             | Item::Drop(_)
             | Item::Dash(_)
             | Item::Ends(_)
+            | Item::Above(_)
             | Item::Accept
             | Item::CornerBack
             | Item::ElementsClose

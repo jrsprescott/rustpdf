@@ -67,6 +67,7 @@ pub enum Look {
     Fill(Option<Rgb>),
     Opacity(u8),
     Ends(Ends),
+    Above(bool),
     Underline,
     Strike,
     Flush(Flush),
@@ -209,6 +210,7 @@ impl App {
             Look::Fill(fill) => self.fill = *fill,
             Look::Opacity(opacity) => self.opacity = *opacity,
             Look::Ends(ends) => self.ends = *ends,
+            Look::Above(is_above) => self.is_above = *is_above,
             Look::Underline => self.flow.underline = !self.flow.underline,
             Look::Strike => self.flow.strike = !self.flow.strike,
             Look::Flush(flush) => {
@@ -271,7 +273,13 @@ impl App {
             return;
         }
         if let Some(m) = info.measured.as_deref() {
-            self.replace_measure(Measured { drawn: self.drawn(), ends: self.ends, size: self.label_size, ..m.clone() });
+            self.replace_measure(Measured {
+                drawn: self.drawn(),
+                ends: self.ends,
+                size: self.label_size,
+                is_above: self.is_above,
+                ..m.clone()
+            });
             return;
         }
         if !is_drawn(info.kind) && !(has_color(info) && matches!(look, Look::Color(_))) {
@@ -375,7 +383,7 @@ impl App {
             (self.dash, self.opacity, self.fill) = (drawn.dash, drawn.opacity, drawn.fill);
         }
         if let Some(m) = info.as_ref().and_then(|i| i.measured.as_deref()) {
-            (self.ends, self.label_size) = (m.ends, m.size);
+            (self.ends, self.label_size, self.is_above) = (m.ends, m.size, m.is_above);
         }
         self.dropped = self.dropped.filter(|_| self.picked.is_some());
         self.picked_data = info;
