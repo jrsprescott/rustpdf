@@ -55,7 +55,9 @@ fn module_address() -> *const u16 {
     module as fn() -> _ as *const u16
 }
 
-#[implement(IPreviewHandler, IInitializeWithStream, IObjectWithSite, IOleWindow)]
+// `Agile = false`: si el objeto se declara apto para cualquier hilo, Windows lo llama desde uno de trabajo, que no
+// atiende mensajes, y la ventana se queda en blanco y sin responder.
+#[implement(IPreviewHandler, IInitializeWithStream, IObjectWithSite, IOleWindow, Agile = false)]
 #[derive(Default)]
 struct Preview {
     stream: RefCell<Option<IStream>>,
@@ -195,7 +197,7 @@ impl IOleWindow_Impl for Preview_Impl {
     }
 }
 
-#[implement(IClassFactory)]
+#[implement(IClassFactory, Agile = false)]
 struct Factory;
 
 impl IClassFactory_Impl for Factory_Impl {
@@ -282,6 +284,13 @@ mod tests {
             ReleaseDC(None, screen);
             (total, coloured)
         }
+    }
+
+    #[test]
+    fn stays_in_the_thread_that_attends_its_window() {
+        let preview: IUnknown = Preview::default().into();
+        assert!(preview.cast::<windows_core::imp::IAgileObject>().is_err());
+        assert!(IUnknown::from(Factory).cast::<windows_core::imp::IAgileObject>().is_err());
     }
 
     #[test]
